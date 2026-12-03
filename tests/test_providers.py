@@ -1,0 +1,141 @@
+"""Configurable LLM providers (AI_PROVIDERS_JSON): parsing, ordering, adapters, failover. Mocked HTTP only."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+from pydantic import BaseModel
+
+from zerkalo.config import Models
+from zerkalo.google_ai import GoogleAPIError
+from zerkalo.provider_config import load_specs, parse_specs
+from zerkalo.providers import ConfiguredLLM, build_chain
+
+M = Models()
+OPENAI = {"name": "mistral", "kind": "openai", "baseUrl": "https://api.mistral.ai/v1/", "apiKeyEnv": "MISTRAL_API_KEY",
+          "smart": ["big"], "fast": ["small"], "priority": 20}
+ANTH = {"name": "claude", "kind": "anthropic", "baseUrl": "https://api.anthropic.com/v1", "apiKeyEnv": "ANTHROPIC_API_KEY",
+        "smart": ["c-big"], "fast": "auto"}
+
+
+class Note(BaseModel):
+    headline: str
+
+
+class Base:
+    def __init__(self):
+        self.calls = 0
+
+    async def text(self, system, messages, *, role, hint=None):
+        self.calls += 1
+        return "base"
+
+    async def structured(self, system, prompt, schema, *, role, hint=None):
+        self.calls += 1
+        return schema(headline="base")
+
+
+def spec(raw, monkeypatch, key="secret-k"):
+    monkeypatch.setenv(raw.get("apiKeyEnv") or "UNUSED_VAR", key)
+    return parse_specs(json.dumps([raw]))[0]
+
+
+def test_parse_valid_and_bad_entries_skipped_with_one_warning():
+    warns = []
+    out = parse_specs(json.dumps([OPENAI, {"name": "x", "kind": "weird"}, "nope", {**ANTH, "enabled": False}, ANTH]), warns.append)
+    assert [s.name for s in out] == ["mistral", "claude"] and len(warns) == 2
+    assert out[0].base_url == "https://api.mistral.ai/v1" and out[0].priority == 20 and out[1].fast == "auto"
+    assert parse_specs("not json", warns.append) == [] and len(warns) == 3
+
+
+def test_literal_keys_rejected_and_never_logged():
+    warns = []
+    bad = [{**OPENAI, "apiKey": "sk-LIVE123"}, {**OPENAI, "apiKeyEnv": "sk-LIVE123"},
+           {**OPENAI, "headers": {"Authorization": "Bearer sk-LIVE123"}}, {**OPENAI, "headers": {"x-api-key": "sk-LIVE123"}}]
+    assert parse_specs(json.dumps(bad), warns.append) == [] and len(warns) == 4
+    assert not any("LIVE123" in w for w in warns)
+
+
+def test_load_specs_from_env_and_file(tmp_path):
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps([ANTH]))
+    got = load_specs({"AI_PROVIDERS_JSON": json.dumps([OPENAI]), "AI_PROVIDERS_FILE": str(f)})
+    assert [s.name for s in got] == ["mistral", "claude"]
+    assert load_specs({"AI_PROVIDERS_FILE": str(tmp_path / "missing.json")}, lambda m: None) == []
+
+
+def test_priority_order_google_first_base_last(monkeypatch):
+    monkeypatch.setenv("MISTRAL_API_KEY", "k")
+    early = {**OPENAI, "name": "early", "priority": 5}
+    late = {**OPENAI, "name": "late", "priority": 99}
+    mid = {**OPENAI, "name": "mid", "priority": 20}
+    specs = parse_specs(json.dumps([late, mid, early]))
+    base = Base()
+    from zerkalo.google_ai import GoogleLLM
+
+    chain, names = build_chain(base, M, specs, lambda nxt: GoogleLLM(M, nxt)), []
+    while chain is not base:
+        names.append(getattr(chain, "spec", None) and chain.spec.name or "google")
+        chain = chain.fallback
+    assert names == ["early", "google", "mid", "late"]
+
+
+def test_provider_without_its_key_is_skipped(monkeypatch):
+    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    base = Base()
+    assert build_chain(base, M, parse_specs(json.dumps([OPENAI]))) is base
+
+
+def test_openai_adapter_request_and_structured(monkeypatch):
+    sent = []
+
+    def post(url, headers, body):
+        sent.append((url, headers, body))
+        return {"choices": [{"message": {"content": '{"headline": "hi"}'}}], "usage": {"prompt_tokens": 2, "completion_tokens": 3}}
+
+    llm = ConfiguredLLM(spec(OPENAI, monkeypatch), M, Base(), post=post)
+    assert asyncio.run(llm.structured("sys", "p", Note, role="agent")).headline == "hi"
+    url, headers, body = sent[0]
+    assert url == "https://api.mistral.ai/v1/chat/completions" and headers["authorization"] == "Bearer secret-k"
+    assert body["model"] == "small" and body["messages"][0] == {"role": "system", "content": "sys"} and "response_format" in body
+    assert llm.usage.input_tokens == 2 and llm.usage.output_tokens == 3
+
+
+def test_anthropic_adapter_headers_and_message_mapping(monkeypatch):
+    sent = []
+
+    def post(url, headers, body):
+        sent.append((url, headers, body))
+        return {"content": [{"type": "text", "text": "```json\n{\"headline\": \"a\"}\n```"}], "usage": {"input_tokens": 4, "output_tokens": 5}}
+
+    llm = ConfiguredLLM(spec(ANTH, monkeypatch), M, Base(), post=post, get=lambda u, h: {"data": [{"id": "claude-haiku-x"}, {"id": "claude-big"}]})
+    assert asyncio.run(llm.text("sys", [{"role": "user", "content": "q"}], role="analyst")) .startswith("```")
+    out = asyncio.run(llm.structured("sys", "q", Note, role="analyst"))
+    url, headers, body = sent[-1]
+    assert out.headline == "a" and url.endswith("/messages") and headers["x-api-key"] == "secret-k"
+    assert headers["anthropic-version"] and body["model"] == "c-big" and "JSON" in body["system"]
+    assert body["messages"] == [{"role": "user", "content": "q"}] and llm.usage.output_tokens == 10
+    assert llm.candidates("agent")[0] == "claude-haiku-x"  # "auto": discovered, small first for agents
+
+
+def test_failover_custom_to_next_provider_and_24h_cooldown(monkeypatch):
+    now = [0.0]
+    calls = []
+
+    def post(url, headers, body):
+        calls.append(body["model"])
+        raise GoogleAPIError(429, "quota exceeded, check your plan and billing")
+
+    nxt = Base()
+    llm = ConfiguredLLM(spec(OPENAI, monkeypatch), M, nxt, post=post, clock=lambda: now[0])
+    assert asyncio.run(llm.text("s", [], role="agent")) == "base" and nxt.calls == 1 and calls == ["small"]
+    assert asyncio.run(llm.text("s", [], role="agent")) == "base" and calls == ["small"]  # cooled, not retried
+    now[0] = 86400 + 1
+    assert llm.candidates("agent") == ["small"]
+
+
+def test_503_cools_a_minute_and_bad_json_falls_through(monkeypatch):
+    llm = ConfiguredLLM(spec(OPENAI, monkeypatch), M, Base(), post=lambda u, h, b: {"choices": [{"message": {"content": "no json"}}]})
+    assert asyncio.run(llm.structured("s", "p", Note, role="analyst")).headline == "base"
+    assert GoogleAPIError(503, "high demand").cooldown == 60

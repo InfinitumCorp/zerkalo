@@ -145,3 +145,47 @@ pytest -q
 
 ---
 Proprietary. © Reflexive Control. All rights reserved.
+
+
+## Google free AI models (Gemini API free tier)
+
+Set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), a Google AI Studio key from the company Google
+account, and every LLM call (`make_llm`) goes to Google first. Models are picked
+automatically from the live model list (cached ~6 h): agents use the fast tier
+(Flash-Lite, Flash, Gemma), analysts the smart tier (Pro, Flash, Gemma), newest stable
+version first. On 429, 403, 404, 5xx, timeouts or a geo-block the model is cooled down and
+the next one is tried, then the existing backend (Claude or open-weight) answers.
+`GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL` pin a model; `ZERKALO_LLM` set to another
+backend wins over Google.
+
+- The Gemini API does not serve Russia; there is no proxying around that. A "User location
+  is not supported" error just fails over for an hour.
+- The free tier lets Google use prompts to improve its products. Never send end-to-end
+  encrypted content or keys through it.
+- Clients never hold the key; only the server running zerkalo reads `GEMINI_API_KEY`.
+
+## Add any LLM (by configuration)
+
+Set `AI_PROVIDERS_JSON` (a JSON array) and/or `AI_PROVIDERS_FILE` (path to such a file). No
+code change. Each entry: `name`, `kind` (`openai` for any OpenAI-compatible host, `anthropic`
+for the Messages API, `gemini`), `baseUrl`, `apiKeyEnv` (the NAME of the env var holding the
+key), `smart` / `fast` (a list tried in order, or `"auto"` to discover via `GET /models`),
+`priority` (lower runs first; Google is 10, built-in Claude/open-weight backends come last),
+optional `headers` and `enabled`. Entries with a literal key (`apiKey`, auth headers, a key
+in `apiKeyEnv`) are rejected; a bad entry is skipped with one warning. Providers fail over
+with the same cool-downs as Google (24 h for a zero-quota 429, `Retry-After` or ~60 s
+otherwise), then the next provider answers. A provider whose `apiKeyEnv` is unset is skipped.
+
+```bash
+# 1. OpenAI-compatible host (Mistral; same shape for OpenRouter, Groq, Together, DeepSeek, xAI, vLLM)
+export MISTRAL_API_KEY=...
+export AI_PROVIDERS_JSON='[{"name":"mistral","kind":"openai","baseUrl":"https://api.mistral.ai/v1","apiKeyEnv":"MISTRAL_API_KEY","smart":["mistral-large-latest"],"fast":["mistral-small-latest"],"priority":20}]'
+
+# 2. Anthropic Messages API, models discovered automatically
+export AI_PROVIDERS_JSON='[{"name":"claude","kind":"anthropic","baseUrl":"https://api.anthropic.com/v1","apiKeyEnv":"ANTHROPIC_API_KEY","smart":"auto","fast":"auto","priority":30}]'
+
+# 3. Local Ollama (no key)
+export AI_PROVIDERS_JSON='[{"name":"ollama","kind":"openai","baseUrl":"http://localhost:11434/v1","smart":["qwen3:14b"],"fast":["qwen3:8b"],"priority":40}]'
+```
+
+`ZERKALO_LLM` pinned to a specific backend still wins over this chain.
