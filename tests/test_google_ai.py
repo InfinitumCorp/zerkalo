@@ -7,7 +7,7 @@ import asyncio
 from pydantic import BaseModel
 
 from zerkalo.config import Models
-from zerkalo.google_ai import GoogleAPIError, GoogleLLM, GoogleRouter, rank_models
+from zerkalo.google_ai import GoogleAPIError, GoogleLLM, GoogleRouter, ThoughtStream, rank_models, strip_thoughts
 from zerkalo.llm import make_llm
 
 GEN = ["generateContent"]
@@ -52,13 +52,83 @@ def llm(post, fb=None, listing=LISTING):
     return GoogleLLM(Models(), fb or Fallback(), r, post)
 
 
+BAD = ["gemini-3-tts", "gemini-3-image", "nano-banana-pro", "lyria-3", "gemini-omni-flash", "gemini-3-transcribe",
+       "gemini-robotics-er", "gemini-3-computer-use", "gemini-antigravity", "deep-research-pro", "gemini-3-customtools",
+       "gemini-embedding-001", "gemini-3-live", "gemini-3-native-audio"]
+LISTING4 = [{"name": f"models/{n}", "supportedGenerationMethods": GEN} for n in [
+    "gemini-pro-latest", "gemini-3.1-pro-preview", "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest", "gemma-4-31b-it", "gemma-4-26b-a4b-it", "gemini-4-hydrogen", "gemini-4-neon", *BAD]]
+
+
+def test_filter_excludes_non_chat_models():
+    ids = rank_models(LISTING4, "smart") + rank_models(LISTING4, "fast")
+    assert not set(ids) & set(BAD)
+    assert "gemma-4-31b-it" in ids and "gemini-4-neon" in ids
+
+
+def test_new_order_smart_and_fast():
+    smart = rank_models(LISTING4, "smart")
+    assert smart[:2] == ["gemini-4-neon", "gemini-4-hydrogen"] or smart[:2] == ["gemini-4-hydrogen", "gemini-4-neon"]
+    assert smart[2:] == ["gemini-3.8-flash", "gemini-flash-latest", "gemini-pro-latest", "gemini-3.1-pro-preview",
+                         "gemma-4-31b-it", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemma-4-26b-a4b-it"]
+    fast = rank_models(LISTING4, "fast")
+    assert fast == ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemma-4-26b-a4b-it", "gemma-4-31b-it",
+                    "gemini-3.8-flash", "gemini-flash-latest"]
+
+
 def test_ranking_tiers():
     smart = rank_models(LISTING, "smart")
-    assert smart[0] == "gemini-2.5-pro" and smart[1] == "gemini-3-pro-preview"  # stable before preview
+    assert smart[0] == "gemini-2.5-flash" and "gemini-2.5-pro" in smart  # Flash before Pro now
     fast = rank_models(LISTING, "fast")
-    assert fast[0] == "gemini-2.5-flash-lite" and fast[1] == "gemini-2.5-flash"
-    assert fast[-1] == "gemma-3-27b-it"
+    assert fast[0] == "gemini-2.5-flash-lite" and fast[-1] == "gemini-2.5-flash"
     assert not any("tts" in m or "embedding" in m for m in smart + fast)
+
+
+def test_zero_quota_429_cools_24h_and_503_about_a_minute():
+    assert GoogleAPIError(429, "quota exceeded, limit: 0").cooldown == 86400
+    assert GoogleAPIError(429, "Please check your plan and billing details", 5).cooldown == 86400
+    assert GoogleAPIError(429, "rate", 30).cooldown == 30
+    assert GoogleAPIError(503, "high demand").cooldown == 60
+    now = [0.0]
+    r = GoogleRouter(key="k", get=lambda u, h: {"models": LISTING}, clock=lambda: now[0])
+    first = r.candidates("smart")[0]
+    r.cool(first, GoogleAPIError(429, "limit: 0").cooldown)
+    now[0] = 3600 * 23
+    assert first not in r.candidates("smart")
+    now[0] = 3600 * 25
+    assert first in r.candidates("smart")
+
+
+def test_503_fails_over_to_next_model_then_answers():
+    seen = []
+
+    def post(url, headers, body):
+        seen.append(body["model"])
+        if len(seen) < 3:
+            raise GoogleAPIError(503, "model is overloaded: high demand")
+        return reply("ok")
+
+    fb = Fallback()
+    assert run(llm(post, fb, LISTING4).text("s", [], role="agent")) == "ok"
+    assert fb.calls == 0 and len(set(seen)) == 3
+
+
+def test_all_google_fail_ends_on_fallback():
+    fb = Fallback()
+    g = llm(lambda u, h, b: (_ for _ in ()).throw(GoogleAPIError(503, "high demand")), fb, LISTING4)
+    assert run(g.text("s", [], role="analyst")) == "fallback" and fb.calls == 1
+
+
+def test_gemma_thought_stripped_plain_and_streaming():
+    assert strip_thoughts("<thought>plan\nmore</thought>\nAnswer") == "Answer"
+    assert strip_thoughts("<think>x</think><thought>y</thought>Hi") == "Hi"
+    g = llm(lambda u, h, b: reply("<thought>hmm</thought>{\"headline\": \"z\"}"))
+    assert run(g.structured("s", "p", Note, role="agent")).headline == "z"
+    s = ThoughtStream()
+    out = "".join(s.feed(c) for c in ["<tho", "ught>hid", "den</thou", "ght>Hel", "lo ", "world"]) + s.flush()
+    assert out == "Hello world"
+    s = ThoughtStream()
+    assert "".join(s.feed(c) for c in ["Plain ", "text"]) + s.flush() == "Plain text"
 
 
 def test_failover_on_429_to_next_model():

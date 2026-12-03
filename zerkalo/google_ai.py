@@ -3,8 +3,8 @@
 Uses a Google AI Studio key (GEMINI_API_KEY or GOOGLE_API_KEY; the key belongs to an AI
 Studio project on the company Google account), never Vertex AI. Models are chosen at run
 time from the live model list (cached ~6 h), never hard-coded: the "smart" tier prefers
-the newest Pro, then Flash, then Gemma; the "fast" tier prefers Flash-Lite, then Flash,
-then Gemma. On quota/geo/server errors a model is cooled down and the next ranked Google
+gemini-4-*, newest Flash, newest Pro, gemma-4-31b-it, Flash-Lite, gemma-4-26b-a4b-it;
+the "fast" tier prefers Flash-Lite, gemma-4-26b-a4b-it, gemma-4-31b-it, then Flash. On quota/geo/server errors a model is cooled down and the next ranked Google
 model is tried, then the product's existing backend (``fallback``) takes over.
 
 The Gemini API does not serve Russia and this module never routes around that: a
@@ -31,7 +31,13 @@ STATIC_FALLBACK = ["gemini-flash-latest", "gemini-flash-lite-latest"]
 CACHE_SECONDS = 6 * 3600
 DEFAULT_COOLDOWN = 60.0
 GEO_COOLDOWN = 3600.0
-_EXCLUDE = re.compile(r"embed|tts|image|imagen|audio|live|robotics|computer-use|aqa|veo|native|learnlm|vision", re.I)
+NO_QUOTA_COOLDOWN = 24 * 3600.0
+# Models that list but must never be chosen for chat.
+_EXCLUDE = re.compile(
+    r"embed|tts|image|imagen|nano-banana|lyria|omni|transcribe|audio|live|robotics|computer-use"
+    r"|antigravity|deep-research|customtools|aqa|veo|native|learnlm|vision",
+    re.I,
+)
 
 
 class GoogleAPIError(RuntimeError):
@@ -42,6 +48,58 @@ class GoogleAPIError(RuntimeError):
     @property
     def geo_blocked(self) -> bool:
         return self.status == 400 and "location is not supported" in self.body.lower()
+
+    @property
+    def no_quota(self) -> bool:
+        """429 saying this key has no quota at all for the model (free tier has no Pro)."""
+        b = self.body.lower()
+        return self.status == 429 and ("limit: 0" in b or "check your plan and billing" in b)
+
+    @property
+    def cooldown(self) -> float:
+        """24 h for a zero-quota 429; else Retry-After; else ~60 s (503 "high demand")."""
+        if self.no_quota:
+            return NO_QUOTA_COOLDOWN
+        return self.retry_after or DEFAULT_COOLDOWN
+
+
+_THOUGHT = re.compile(r"^\s*<(thought|think)>[\s\S]*?</\1>\s*", re.I)
+
+
+def strip_thoughts(text: str) -> str:
+    """Drop leading <thought>/<think> blocks (Gemma 4 emits one first); then any <think> block."""
+    while (m := _THOUGHT.match(text)):
+        text = text[m.end():]
+    return re.sub(r"<think>[\s\S]*?</think>", "", text).strip()
+
+
+class ThoughtStream:
+    """Streaming form of strip_thoughts: feed chunks, get clean text; buffers until the
+    closing tag of a leading thought block, then passes everything through."""
+
+    def __init__(self) -> None:
+        self._buf, self._done = "", False
+
+    def feed(self, chunk: str) -> str:
+        if self._done:
+            return chunk
+        self._buf += chunk
+        head = self._buf.lstrip().lower()
+        if not head:
+            return ""
+        if head.startswith(("<thought>", "<think>")):
+            return self._release() if _THOUGHT.match(self._buf) else ""
+        if "<thought>".startswith(head) or "<think>".startswith(head):
+            return ""  # might still become an opening tag
+        return self._release()
+
+    def _release(self) -> str:
+        self._done, out = True, self._buf
+        self._buf = ""
+        return strip_thoughts(out) if out.lstrip().lower().startswith(("<thought>", "<think>")) else out
+
+    def flush(self) -> str:
+        return "" if self._done else self._release()
 
 
 def api_key() -> str:
@@ -62,19 +120,19 @@ def _rank(ids: list[str], families: list[str]) -> list[str]:
     """Order ids by family priority, then stable-before-preview, then newest version."""
     out: list[str] = []
     for fam in families:
-        if fam == "gemma":
-            hits = [i for i in ids if "gemma" in i]
-            hits.sort(key=lambda i: (_version(i), _size(i)), reverse=True)
-        else:
-            hits = [i for i in ids if fam_match(i, fam)]
-            hits.sort(key=lambda i: (not re.search(r"preview|exp", i), _version(i), "latest" in i), reverse=True)
+        hits = [i for i in ids if fam_match(i, fam)]
+        hits.sort(key=lambda i: (not re.search(r"preview|exp", i), _version(i), "latest" in i), reverse=True)
         out += [h for h in hits if h not in out]
     return out
 
 
 def fam_match(model_id: str, fam: str) -> bool:
+    if fam in ("gemma-31b", "gemma-26b"):  # exact Gemma 4 sizes seen working on the free tier
+        return model_id.startswith(f"gemma-4-{fam[-3:]}")
     if "gemini" not in model_id:
         return False
+    if fam == "gemini-4":  # gemini-4-<element>: argon, carbon, hydrogen, neon (no pro/flash word)
+        return model_id.startswith("gemini-4-")
     if fam == "flash-lite":
         return "flash-lite" in model_id
     if fam == "flash":
@@ -90,7 +148,10 @@ def rank_models(listing: list[dict], tier: str) -> list[str]:
         mid = str(m.get("name", "")).removeprefix("models/")
         if mid and not _EXCLUDE.search(mid):
             ids.append(mid)
-    fams = ["flash-lite", "flash", "gemma"] if tier == "fast" else ["pro", "flash", "gemma"]
+    if tier == "fast":
+        fams = ["flash-lite", "gemma-26b", "gemma-31b", "flash"]
+    else:
+        fams = ["gemini-4", "flash", "pro", "gemma-31b", "flash-lite", "gemma-26b"]
     return _rank(ids, fams)
 
 
@@ -199,7 +260,7 @@ class GoogleLLM:
                 if e.geo_blocked:
                     self.router.cool_all(GEO_COOLDOWN)
                     return None
-                self.router.cool(model, e.retry_after or DEFAULT_COOLDOWN)
+                self.router.cool(model, e.cooldown)
             except Exception:  # noqa: BLE001 - timeout / transport: next model
                 self.router.cool(model, DEFAULT_COOLDOWN)
         return None
@@ -207,7 +268,7 @@ class GoogleLLM:
     @staticmethod
     def _content(out: dict) -> str:
         text = out.get("choices", [{}])[0].get("message", {}).get("content", "")
-        return re.sub(r"<think>[\s\S]*?</think>", "", "" if text is None else str(text)).strip()
+        return strip_thoughts("" if text is None else str(text))
 
     async def structured(self, system, prompt, schema, *, role, hint=None):
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
