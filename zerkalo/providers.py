@@ -1,0 +1,184 @@
+"""Pluggable LLM providers: any OpenAI-compatible or Anthropic Messages host by config.
+
+``ConfiguredLLM`` has the same failover rules as the Google backend: ranked models, a
+cool-down per failing model (24 h when a 429 says the plan has no quota, ``Retry-After``
+or ~60 s otherwise), then the next provider in the chain (``fallback``) answers.
+The neutral format is the repo's own: ``system`` + ``[{role, content}]`` in, text or a
+validated pydantic object out. Keys come only from the env var named by ``apiKeyEnv``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+from typing import Any
+
+from .google_ai import _EXCLUDE, GoogleAPIError, strip_thoughts
+from .llm import Role, Usage
+
+CACHE_SECONDS = 6 * 3600
+DEFAULT_COOLDOWN = 60.0
+BAD_KEY_COOLDOWN = 3600.0
+_SMALL = re.compile(r"mini|small|lite|flash|haiku|instant|nano|8b|7b", re.I)
+ANTHROPIC_VERSION = "2023-06-01"
+
+
+def _request(method: str, url: str, headers: dict, body: dict | None = None) -> dict:
+    import urllib.error
+    import urllib.request
+
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as res:
+            return json.loads(res.read())
+    except urllib.error.HTTPError as e:
+        ra = e.headers.get("Retry-After") if e.headers else None
+        try:
+            retry = float(ra) if ra else None
+        except ValueError:
+            retry = None
+        raise GoogleAPIError(e.code, e.read().decode("utf-8", "replace"), retry) from None
+
+
+def _cooldown(e: GoogleAPIError) -> float:
+    if e.status in (401, 403):
+        return BAD_KEY_COOLDOWN
+    return e.cooldown
+
+
+def discover(spec: Any, get: Any) -> list[str]:
+    """Ids from the provider's GET /models list (both OpenAI and Anthropic shape ``data[].id``)."""
+    data = get(f"{spec.base_url}/models", _auth(spec))
+    ids = [str(m.get("id", "")) for m in data.get("data", []) if isinstance(m, dict)]
+    return [i for i in ids if i and not _EXCLUDE.search(i)]
+
+
+def _auth(spec: Any) -> dict:
+    h = dict(spec.headers)
+    if spec.kind == "anthropic":
+        h["anthropic-version"] = ANTHROPIC_VERSION
+        if spec.key:
+            h["x-api-key"] = spec.key
+    elif spec.key:
+        h["authorization"] = f"Bearer {spec.key}"
+    return h
+
+
+def to_anthropic(system: str, messages: list[dict]) -> dict:
+    """Neutral messages -> Anthropic Messages body parts (system is top level)."""
+    return {"system": system, "messages": [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] != "system"]}
+
+
+def anthropic_text(out: dict) -> str:
+    return "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text")
+
+
+def anthropic_usage(out: dict) -> dict:
+    u = out.get("usage", {})
+    return {"usage": {"prompt_tokens": u.get("input_tokens", 0), "completion_tokens": u.get("output_tokens", 0)}}
+
+
+def json_from_text(text: str) -> Any:
+    """Parse JSON that may be wrapped in a code fence or prose (models without a JSON mode)."""
+    t = strip_thoughts(text)
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", t)
+    if m:
+        t = m.group(1)
+    try:
+        return json.loads(t)
+    except ValueError:
+        s, e = t.find("{"), t.rfind("}")
+        return json.loads(t[s:e + 1])
+
+
+class ConfiguredLLM:
+    """One configured provider; ``fallback`` is the next provider in the chain."""
+
+    def __init__(self, spec: Any, models: Any, fallback: Any, post: Any = None, get: Any = None, clock: Any = time.monotonic):
+        self.spec, self.models, self.fallback = spec, models, fallback
+        self._post = post or (lambda url, h, b: _request("POST", url, h, b))
+        self._get = get or (lambda url, h: _request("GET", url, h))
+        self._clock = clock
+        self._cool: dict[str, float] = {}
+        self._found: tuple[float, list[str]] | None = None
+        self.sem = asyncio.Semaphore(models.concurrency)
+        self.usage = Usage()
+
+    def candidates(self, role: Role) -> list[str]:
+        want = self.spec.fast if role == "agent" else self.spec.smart
+        if want == "auto":
+            want = self._auto(role)
+        now = self._clock()
+        return [m for m in want if self._cool.get(m, 0) <= now]
+
+    def _auto(self, role: Role) -> list[str]:
+        now = self._clock()
+        if not self._found or now - self._found[0] > CACHE_SECONDS:
+            try:
+                self._found = (now, discover(self.spec, self._get))
+            except Exception:  # noqa: BLE001 - listing failure is non-fatal
+                self._found = (now - CACHE_SECONDS + DEFAULT_COOLDOWN, [])
+        ids = self._found[1]
+        small = [i for i in ids if _SMALL.search(i)]
+        return small + [i for i in ids if i not in small] if role == "agent" else [i for i in ids if i not in small] + small
+
+    def _call(self, model: str, system: str, messages: list[dict], schema: dict | None) -> tuple[str, dict]:
+        s = self.spec
+        if s.kind == "anthropic":
+            sys_ = system + (f"\n\nReply with ONLY a JSON object matching this JSON Schema:\n{json.dumps(schema)}" if schema else "")
+            out = self._post(f"{s.base_url}/messages", _auth(s), {"model": model, "max_tokens": 16000, **to_anthropic(sys_, messages)})
+            return anthropic_text(out), anthropic_usage(out)
+        body: dict[str, Any] = {"model": model, "messages": [{"role": "system", "content": system}, *messages]}
+        if schema:
+            body["response_format"] = {"type": "json_schema", "json_schema": {"name": "output", "schema": schema}}
+        out = self._post(f"{s.base_url}/chat/completions", _auth(s), body)
+        return str(out.get("choices", [{}])[0].get("message", {}).get("content") or ""), out
+
+    async def _chat(self, role: Role, system: str, messages: list[dict], schema: dict | None) -> str | None:
+        from .llm import _usage
+
+        for model in self.candidates(role):
+            try:
+                async with self.sem:
+                    text, raw = await asyncio.to_thread(self._call, model, system, messages, schema)
+                self.usage.add(_usage(raw))
+                return strip_thoughts(text)
+            except GoogleAPIError as e:
+                self._cool[model] = self._clock() + _cooldown(e)
+            except Exception:  # noqa: BLE001 - timeout / transport / odd body: next model
+                self._cool[model] = self._clock() + DEFAULT_COOLDOWN
+        return None
+
+    async def structured(self, system, prompt, schema, *, role, hint=None):
+        text = await self._chat(role, system, [{"role": "user", "content": prompt}], schema.model_json_schema())
+        if text is not None:
+            try:
+                return schema.model_validate(json_from_text(text))
+            except Exception:  # noqa: BLE001 - bad JSON: let the next provider answer
+                pass
+        return await self.fallback.structured(system, prompt, schema, role=role, hint=hint)
+
+    async def text(self, system, messages, *, role, hint=None):
+        text = await self._chat(role, system, messages, None)
+        return text if text is not None else await self.fallback.text(system, messages, role=role, hint=hint)
+
+
+def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = None) -> Any:
+    """Order providers by priority (Google = 10, ties go to Google) with ``base`` last."""
+    from .google_ai import GoogleLLM, GoogleRouter
+    from .provider_config import GOOGLE_PRIORITY
+
+    items: list[tuple[float, int, Any]] = [(GOOGLE_PRIORITY, 0, "google")] if google else []
+    items += [(s.priority, i + 1, s) for i, s in enumerate(specs) if not s.api_key_env or s.key]
+    chain = base
+    for _, _, item in sorted(items, key=lambda t: (t[0], t[1]), reverse=True):
+        if item == "google":
+            chain = google(chain)
+        elif item.kind == "gemini":
+            chain = GoogleLLM(models, chain, GoogleRouter(key=item.key or None))
+        else:
+            chain = ConfiguredLLM(item, models, chain)
+    return chain
