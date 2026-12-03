@@ -145,3 +145,21 @@ pytest -q
 
 ---
 Proprietary. © Reflexive Control. All rights reserved.
+
+
+## Google free AI models (Gemini API free tier)
+
+Set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), a Google AI Studio key from the company Google
+account, and every LLM call (`make_llm`) goes to Google first. Models are picked
+automatically from the live model list (cached ~6 h): agents use the fast tier
+(Flash-Lite, Flash, Gemma), analysts the smart tier (Pro, Flash, Gemma), newest stable
+version first. On 429, 403, 404, 5xx, timeouts or a geo-block the model is cooled down and
+the next one is tried, then the existing backend (Claude or open-weight) answers.
+`GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL` pin a model; `ZERKALO_LLM` set to another
+backend wins over Google.
+
+- The Gemini API does not serve Russia; there is no proxying around that. A "User location
+  is not supported" error just fails over for an hour.
+- The free tier lets Google use prompts to improve its products. Never send end-to-end
+  encrypted content or keys through it.
+- Clients never hold the key; only the server running zerkalo reads `GEMINI_API_KEY`.

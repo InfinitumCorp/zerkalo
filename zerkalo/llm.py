@@ -323,6 +323,12 @@ def make_llm(models: Models, mock: bool, seed: int = 7) -> LLM:
     if mock:
         return MockLLM(seed=seed)
     open_weights = os.environ.get("ZERKALO_OPEN_WEIGHTS_URL") or os.environ.get("ZERKALO_LLM") == "open-weights"
-    if open_weights:
-        return OpenWeightsLLM(models)
-    return ClaudeLLM(models)
+    base: LLM = OpenWeightsLLM(models) if open_weights else ClaudeLLM(models)
+    # Google's free Gemini tier goes first whenever a key is set (ZERKALO_LLM pins
+    # an explicit backend and wins); the backend above is the fail-over chain.
+    explicit = os.environ.get("ZERKALO_LLM")
+    from .google_ai import GoogleLLM, google_enabled
+
+    if google_enabled() and explicit in (None, "", "google"):
+        return GoogleLLM(models, base)
+    return base

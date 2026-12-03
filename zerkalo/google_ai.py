@@ -1,0 +1,236 @@
+"""Google AI (Gemini API free tier) backend with auto/best model choice.
+
+Uses a Google AI Studio key (GEMINI_API_KEY or GOOGLE_API_KEY; the key belongs to an AI
+Studio project on the company Google account), never Vertex AI. Models are chosen at run
+time from the live model list (cached ~6 h), never hard-coded: the "smart" tier prefers
+the newest Pro, then Flash, then Gemma; the "fast" tier prefers Flash-Lite, then Flash,
+then Gemma. On quota/geo/server errors a model is cooled down and the next ranked Google
+model is tried, then the product's existing backend (``fallback``) takes over.
+
+The Gemini API does not serve Russia and this module never routes around that: a
+"User location is not supported" 400 simply cools the Google host for an hour and the
+fallback chain answers. The free tier lets Google use prompts to improve its products,
+so never send end-to-end-encrypted content or keys through it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import time
+from typing import Any
+
+from .llm import Role, Usage, ZerkaloLLMError, _usage
+
+BASE = "https://generativelanguage.googleapis.com/v1beta"
+CHAT_URL = f"{BASE}/openai/chat/completions"
+MODELS_URL = f"{BASE}/models"
+STATIC_FALLBACK = ["gemini-flash-latest", "gemini-flash-lite-latest"]
+CACHE_SECONDS = 6 * 3600
+DEFAULT_COOLDOWN = 60.0
+GEO_COOLDOWN = 3600.0
+_EXCLUDE = re.compile(r"embed|tts|image|imagen|audio|live|robotics|computer-use|aqa|veo|native|learnlm|vision", re.I)
+
+
+class GoogleAPIError(RuntimeError):
+    def __init__(self, status: int, body: str = "", retry_after: float | None = None):
+        super().__init__(f"google api {status}: {body[:200]}")
+        self.status, self.body, self.retry_after = status, body, retry_after
+
+    @property
+    def geo_blocked(self) -> bool:
+        return self.status == 400 and "location is not supported" in self.body.lower()
+
+
+def api_key() -> str:
+    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+
+
+def _version(model_id: str) -> tuple[float, ...]:
+    m = re.search(r"(\d+(?:\.\d+)?)", model_id)
+    return (float(m.group(1)),) if m else (0.0,)
+
+
+def _size(model_id: str) -> float:
+    m = re.search(r"(\d+)b\b", model_id)
+    return float(m.group(1)) if m else 0.0
+
+
+def _rank(ids: list[str], families: list[str]) -> list[str]:
+    """Order ids by family priority, then stable-before-preview, then newest version."""
+    out: list[str] = []
+    for fam in families:
+        if fam == "gemma":
+            hits = [i for i in ids if "gemma" in i]
+            hits.sort(key=lambda i: (_version(i), _size(i)), reverse=True)
+        else:
+            hits = [i for i in ids if fam_match(i, fam)]
+            hits.sort(key=lambda i: (not re.search(r"preview|exp", i), _version(i), "latest" in i), reverse=True)
+        out += [h for h in hits if h not in out]
+    return out
+
+
+def fam_match(model_id: str, fam: str) -> bool:
+    if "gemini" not in model_id:
+        return False
+    if fam == "flash-lite":
+        return "flash-lite" in model_id
+    if fam == "flash":
+        return "flash" in model_id and "flash-lite" not in model_id
+    return fam in model_id
+
+
+def rank_models(listing: list[dict], tier: str) -> list[str]:
+    ids = []
+    for m in listing:
+        if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+            continue
+        mid = str(m.get("name", "")).removeprefix("models/")
+        if mid and not _EXCLUDE.search(mid):
+            ids.append(mid)
+    fams = ["flash-lite", "flash", "gemma"] if tier == "fast" else ["pro", "flash", "gemma"]
+    return _rank(ids, fams)
+
+
+class GoogleRouter:
+    """Picks and cools down Google models. ``get(url, headers) -> dict`` is injectable."""
+
+    def __init__(self, key: str | None = None, get: Any | None = None, clock: Any = time.monotonic):
+        self.key = key if key is not None else api_key()
+        self._get = get or _http_get
+        self._clock = clock
+        self._cache: tuple[float, list[dict]] | None = None
+        self._cool: dict[str, float] = {}
+
+    def candidates(self, tier: str) -> list[str]:
+        pin = os.environ.get("GEMINI_FAST_MODEL" if tier == "fast" else "GEMINI_SMART_MODEL")
+        listing = self._listing()
+        ranked = rank_models(listing, tier) if listing else self._static()
+        order = ([pin] if pin else []) + [m for m in ranked if m != pin]
+        now = self._clock()
+        return [m for m in order if self._cool.get(m, 0) <= now]
+
+    def _static(self) -> list[str]:
+        raw = os.environ.get("GEMINI_MODELS_JSON")
+        if raw:
+            try:
+                v = json.loads(raw)
+                if isinstance(v, list) and all(isinstance(x, str) for x in v) and v:
+                    return v
+            except ValueError:
+                pass
+        return list(STATIC_FALLBACK)
+
+    def _listing(self) -> list[dict]:
+        now = self._clock()
+        if self._cache and now - self._cache[0] < CACHE_SECONDS:
+            return self._cache[1]
+        try:
+            data = self._get(MODELS_URL, {"x-goog-api-key": self.key})
+            models = list(data.get("models", []))
+        except Exception:  # noqa: BLE001 - list failure is non-fatal; use static fallback
+            models = []
+        if models:
+            self._cache = (now, models)
+        return models
+
+    def cool(self, model: str, seconds: float) -> None:
+        self._cool[model] = self._clock() + seconds
+
+    def cool_all(self, seconds: float) -> None:
+        for fam in ("fast", "smart"):
+            for m in self.candidates(fam):
+                self.cool(m, seconds)
+
+
+def _http_get(url: str, headers: dict) -> dict:
+    import urllib.request
+
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=20) as res:
+        return json.loads(res.read())
+
+
+def _http_post(url: str, headers: dict, body: dict) -> dict:
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"content-type": "application/json", **headers}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=300) as res:
+            return json.loads(res.read())
+    except urllib.error.HTTPError as e:
+        ra = e.headers.get("Retry-After") if e.headers else None
+        try:
+            retry = float(ra) if ra else None
+        except ValueError:
+            retry = None
+        raise GoogleAPIError(e.code, e.read().decode("utf-8", "replace"), retry) from None
+
+
+class GoogleLLM:
+    """Google first; ``fallback`` (the product's existing LLM) when Google cannot answer."""
+
+    def __init__(self, models: Any, fallback: Any, router: GoogleRouter | None = None, post: Any | None = None):
+        self.models = models
+        self.fallback = fallback
+        self.router = router or GoogleRouter()
+        self._post = post or _http_post
+        self.sem = asyncio.Semaphore(models.concurrency)
+        self.usage = Usage()
+
+    @staticmethod
+    def _tier(role: Role) -> str:
+        return "fast" if role == "agent" else "smart"
+
+    async def _chat(self, role: Role, messages: list[dict], response_format: dict | None) -> dict | None:
+        """Try ranked Google models; None means every Google model failed over."""
+        headers = {"authorization": f"Bearer {self.router.key}"}
+        for model in self.router.candidates(self._tier(role)):
+            body: dict[str, Any] = {"model": model, "messages": messages}
+            if response_format:
+                body["response_format"] = response_format
+            try:
+                async with self.sem:
+                    return await asyncio.to_thread(self._post, CHAT_URL, headers, body)
+            except GoogleAPIError as e:
+                if e.geo_blocked:
+                    self.router.cool_all(GEO_COOLDOWN)
+                    return None
+                self.router.cool(model, e.retry_after or DEFAULT_COOLDOWN)
+            except Exception:  # noqa: BLE001 - timeout / transport: next model
+                self.router.cool(model, DEFAULT_COOLDOWN)
+        return None
+
+    @staticmethod
+    def _content(out: dict) -> str:
+        text = out.get("choices", [{}])[0].get("message", {}).get("content", "")
+        return re.sub(r"<think>[\s\S]*?</think>", "", "" if text is None else str(text)).strip()
+
+    async def structured(self, system, prompt, schema, *, role, hint=None):
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        fmt = {"type": "json_schema", "json_schema": {"name": "output", "schema": schema.model_json_schema()}}
+        out = await self._chat(role, messages, fmt)
+        if out is not None:
+            self.usage.add(_usage(out))
+            try:
+                return schema.model_validate(json.loads(self._content(out)))
+            except Exception:  # noqa: BLE001 - bad JSON from the free model: let the fallback answer
+                pass
+        return await self.fallback.structured(system, prompt, schema, role=role, hint=hint)
+
+    async def text(self, system, messages, *, role, hint=None):
+        out = await self._chat(role, [{"role": "system", "content": system}, *messages], None)
+        if out is not None:
+            self.usage.add(_usage(out))
+            return self._content(out)
+        return await self.fallback.text(system, messages, role=role, hint=hint)
+
+
+def google_enabled() -> bool:
+    return bool(api_key())
+
+
+__all__ = ["GoogleLLM", "GoogleRouter", "GoogleAPIError", "ZerkaloLLMError", "google_enabled", "rank_models"]
