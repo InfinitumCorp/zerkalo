@@ -200,6 +200,27 @@ def cmd_calibrate(a) -> int:
     return 0
 
 
+async def cmd_sensitivity(a) -> int:
+    from .sensitivity import sensitivity, to_markdown
+
+    sc = load_scenario(a.scenario)
+    if a.rounds:
+        sc.rounds = a.rounds
+    llm = make_llm(sc.models, a.mock, sc.random_seed)
+    print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Sensitivity: {sc.name}")
+    sim = Simulation(sc, llm)
+    await sim.setup()
+    res = await sensitivity(sim, sim.premise, rel=a.rel, n_seeds=a.seeds)
+    out = run_dir(a.out, sc, "sensitivity")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "sensitivity.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
+    md = to_markdown(res)
+    (out / "sensitivity.md").write_text(md, encoding="utf-8")
+    print(md)
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_settings(a) -> int:
     current = load_settings(strict=True)
     path = settings_path()
@@ -271,6 +292,14 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--ask", help="ask a single question and exit")
     i.add_argument("--mock", action="store_true")
 
+    sn = sub.add_parser("sensitivity", help="how far the forecast moves if each tuning knob is somewhat wrong")
+    sn.add_argument("scenario")
+    sn.add_argument("--out", default="runs")
+    sn.add_argument("--rel", type=float, default=0.25, help="relative perturbation per knob (default 0.25)")
+    sn.add_argument("--seeds", type=int, default=3)
+    sn.add_argument("--rounds", type=int)
+    sn.add_argument("--mock", action="store_true")
+
     cb = sub.add_parser("calibrate", help="backtest the opinion model on synthetic reference scenarios (optionally --fit)")
     cb.add_argument("--fit", action="store_true", help="fit tuning parameters by deterministic coordinate descent")
     cb.add_argument("--sweeps", type=int, default=3)
@@ -293,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_settings(a)
         if a.cmd == "calibrate":
             return cmd_calibrate(a)
-        return asyncio.run({"run": cmd_run, "compare": cmd_compare, "report": cmd_report, "interview": cmd_interview}[a.cmd](a))
+        return asyncio.run({"run": cmd_run, "compare": cmd_compare, "report": cmd_report, "interview": cmd_interview, "sensitivity": cmd_sensitivity}[a.cmd](a))
     except ZerkaloLLMError as e:
         print(f"LLM error: {e}", file=sys.stderr)
         return 1

@@ -123,6 +123,7 @@ zerkalo calibrate                      # score the defaults on synthetic referen
 zerkalo calibrate --fit --out r.json   # deterministic coordinate-descent fit, fixed seeds
 zerkalo run scenario.yaml --seeds 20   # forecast intervals: mean and p10-p90 in summary.json and the report
 zerkalo calibrate --intervals --out docs/interval-coverage.json   # measured p10-p90 coverage by number of seeds (bands from <5 seeds are widened)
+zerkalo sensitivity examples/weekend-pedestrian --mock   # which tuning knobs move the forecast most if they are somewhat wrong (model uncertainty, beyond seed intervals)
 zerkalo run scenario.yaml --log-decisions   # decisions.jsonl: LLM-agent decisions, for a later fine-tune dataset
 ```
 

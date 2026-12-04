@@ -35,9 +35,9 @@ def backtest_coverage(n: int) -> float:
 INTERVAL_METRICS = ("final_support", "final_oppose", "exposure", "final_polarization", "support_delta")
 
 
-def reseeded(sim: Simulation, seed: int, premise) -> Simulation:
+def reseeded(sim: Simulation, seed: int, premise, tuning=None) -> Simulation:
     """Same world and population (reset to their starting stances), new random seed and graph."""
-    sc = sim.sc.model_copy(update={"random_seed": seed})
+    sc = sim.sc.model_copy(update={"random_seed": seed, **({"tuning": tuning} if tuning is not None else {})})
     s = Simulation(sc, sim.llm, premise)
     s.world = sim.world
     s.agents = [type(a)(**{**a.__dict__, "stance": a.initial_stance, "memory": []}) for a in sim.agents]

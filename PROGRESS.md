@@ -15,6 +15,7 @@ Branch `feat/zerkalo-tune-claude`. Started 4 Dec 2026.
 
 - Intervals: small-sample widening (x2 at 3 seeds) + measured coverage by N (`calibrate --intervals`, docs/interval-coverage.json), quoted in report/analyst prompt, pinned by tests.
 - Fit v3 (20 scenarios) tried, no held-out gain, not adopted (docs/TUNING.md).
+- `zerkalo sensitivity`: one-at-a-time tuning-knob sensitivity (model uncertainty), tests in tests/test_sensitivity.py. (Fixed a broken f-string left in cli.py.)
 
 ## Still needed / ideas
 - Held-out generalisation gap: more fit scenarios or regularising toward defaults.
