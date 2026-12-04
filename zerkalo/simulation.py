@@ -147,7 +147,7 @@ class Simulation:
     async def setup(self) -> None:
         self.world = await build_world(self.sc, self.llm)
         self.agents = await build_population(self.sc, self.world, self.llm)
-        self.graph = build_graph(self.agents, self.sc.random_seed)
+        self.graph = build_graph(self.agents, self.sc.random_seed, self.sc.tuning.follows, self.sc.tuning.homophily)
 
     def fork(self, premise: Premise | None) -> "Simulation":
         """Same world, same public, same graph, different premise (for A/B tests)."""
@@ -179,7 +179,8 @@ class Simulation:
             # separate stream, so variants keep the same activity/decision randomness (common random numbers)
             frng = random.Random(sc.random_seed * 31 + 5)
             source_followers = set(top) | set(frng.sample(rest, min(len(rest), n - len(top))))
-        strength = premise_strength(pr.text) if pr else 0.0
+        tn = sc.tuning
+        strength = premise_strength(pr.text, tn.strength_floor, tn.strength_span) if pr else 0.0
 
         for r in range(1, sc.rounds + 1):
             if pr and r == pr.inject_round:
@@ -187,7 +188,7 @@ class Simulation:
                                   text=pr.text, stance=pr.stance, root=len(posts), premise=True))
                 posts[-1].root = posts[-1].id
 
-            active = [a for a in self.agents if rng.random() < sc.active_fraction * a.activity]
+            active = [a for a in self.agents if rng.random() < min(1.0, sc.active_fraction * tn.activity_scale * a.activity)]
             feeds = {a.id: self._feed(a, posts, r, source_followers, g, rng) for a in active}
             for a in active:
                 if any(p.premise for p in feeds[a.id]):
@@ -197,7 +198,11 @@ class Simulation:
                 feed = feeds[a.id]
                 if a.is_llm:
                     try:
-                        return a, await self._llm_decide(a, feed, pr, strength)
+                        act = await self._llm_decide(a, feed, pr, strength)
+                        if tn.llm_blend > 0:
+                            rule = self._rule_decide(a, feed, rng)
+                            act.new_stance = clamp((1 - tn.llm_blend) * act.new_stance + tn.llm_blend * rule.new_stance)
+                        return a, act
                     except ZerkaloLLMError:
                         nonlocal failures
                         failures += 1
@@ -232,7 +237,8 @@ class Simulation:
     def _feed_mean(self, feed: list[Post], by_author: dict[int, float] | None = None) -> float:
         if not feed:
             return 0.0
-        w = [1.0 + (2.0 if p.premise else 0.0) + 0.1 * p.engagement for p in feed]
+        t = self.sc.tuning
+        w = [1.0 + (t.premise_weight if p.premise else 0.0) + t.engagement_weight * p.engagement for p in feed]
         return sum(p.stance * wi for p, wi in zip(feed, w)) / sum(w)
 
     async def _llm_decide(self, a: Agent, feed: list[Post], pr: Premise | None, strength: float) -> AgentAction:
@@ -261,7 +267,8 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
 - reasoning: one short sentence on why."""
         hint = {"stance": a.stance, "certainty": a.certainty, "feed_mean": self._feed_mean(feed),
                 "feed_ids": [p.id for p in feed], "premise_in_feed": any(p.premise for p in feed),
-                "premise_strength": strength, "premise_stance": pr.stance if pr else 0.0}
+                "premise_strength": strength, "premise_stance": pr.stance if pr else 0.0,
+                "mock_pull": self.sc.tuning.mock_pull, "mock_premise_pull": self.sc.tuning.mock_premise_pull}
         return await self.llm.structured(AGENT_SYSTEM, prompt, AgentAction, role="agent", hint=hint)
 
     def _rule_decide(self, a: Agent, feed: list[Post], rng: random.Random) -> AgentAction:
@@ -270,12 +277,14 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
         if feed:
             fm = self._feed_mean(feed)
             d = fm - s
-            eps = 0.45 + 0.9 * (1 - a.certainty)
+            t = self.sc.tuning
+            eps = t.confidence_base + t.confidence_uncertainty * (1 - a.certainty)
             if abs(d) < eps:
-                s += 0.3 * a.susceptibility * (1 - 0.5 * a.certainty) * d
+                sus = min(1.0, a.susceptibility * t.susceptibility_scale)
+                s += t.learn_rate * sus * (1 - t.certainty_damping * a.certainty) * d
             else:  # too far from my view: mild backfire
-                s -= 0.04 * a.certainty * (1 if d > 0 else -1)
-        s = clamp(s + rng.gauss(0, 0.01))
+                s -= t.backfire * a.certainty * (1 if d > 0 else -1)
+        s = clamp(s + rng.gauss(0, self.sc.tuning.noise))
         aligned = [p for p in feed if abs(p.stance - s) < 0.35]
         roll = rng.random()
         if aligned and roll < 0.35:

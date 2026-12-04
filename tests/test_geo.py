@@ -28,7 +28,7 @@ LOCK = ROOT / "data" / "geo.lock.json"
 
 SCENARIO_KEYS = [
     "name", "proposition", "goal", "context", "seed_files", "segments", "premise", "variants",
-    "n_agents", "n_llm_agents", "rounds", "active_fraction", "language", "random_seed", "models",
+    "n_agents", "n_llm_agents", "rounds", "active_fraction", "language", "random_seed", "models", "tuning",
 ]
 
 GEOIP_US = bytes.fromhex("0a0e0a02555312080a040a0000001008")

@@ -8,6 +8,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, Field, field_validator
 
+from .tuning import Tuning
+
 
 class Premise(BaseModel):
     """The message under test, released into the synthetic public."""
@@ -62,6 +64,7 @@ class Scenario(BaseModel):
     language: str = "English"
     random_seed: int = 7
     models: Models = Models()
+    tuning: Tuning = Tuning()
     geo_routing: bool = Field(
         False,
         description="Annotate this scenario with cyber geo-routing lookups. Omit to use the saved switch. Default off.",

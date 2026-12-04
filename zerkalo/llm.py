@@ -233,9 +233,9 @@ def _rng(*parts: Any) -> random.Random:
     return random.Random(int(h[:16], 16))
 
 
-def premise_strength(text: str) -> float:
-    """Mock-only: a stable pseudo 'persuasiveness' for a premise text, in [0.25, 0.85]."""
-    return 0.25 + 0.6 * _rng("premise", text).random()
+def premise_strength(text: str, floor: float = 0.25, span: float = 0.6) -> float:
+    """Mock-only: a stable pseudo 'persuasiveness' for a premise text, in [floor, floor + span]."""
+    return floor + span * _rng("premise", text).random()
 
 
 @dataclass
@@ -274,9 +274,9 @@ class MockLLM:
             ])
         if schema is AgentAction:
             s, fm, cert = hint.get("stance", 0.0), hint.get("feed_mean", 0.0), hint.get("certainty", 0.5)
-            pull = 0.35 * (fm - s) * (1 - cert)
+            pull = hint.get("mock_pull", 0.35) * (fm - s) * (1 - cert)
             if hint.get("premise_in_feed"):
-                pull += 0.25 * hint.get("premise_strength", 0.5) * (hint.get("premise_stance", 0.8) - s) * (1 - cert * 0.6)
+                pull += hint.get("mock_premise_pull", 0.25) * hint.get("premise_strength", 0.5) * (hint.get("premise_stance", 0.8) - s) * (1 - cert * 0.6)
             new = clamp(s + pull + r.gauss(0, 0.03))
             ids = hint.get("feed_ids") or []
             roll = r.random()
