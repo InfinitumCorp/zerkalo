@@ -1,0 +1,66 @@
+{
+  "fit": {
+    "total": 0.08368,
+    "coverage_p10_p90": 0.617,
+    "mae": {
+      "final_support": 0.01525,
+      "final_oppose": 0.03458,
+      "exposure": 0.118,
+      "final_polarization": 0.01614,
+      "tipping_round": 0.24479,
+      "premise_lift": 0.07333
+    }
+  },
+  "heldout": {
+    "total": 0.08436,
+    "coverage_p10_p90": 0.542,
+    "mae": {
+      "final_support": 0.03729,
+      "final_oppose": 0.02875,
+      "exposure": 0.1075,
+      "final_polarization": 0.02241,
+      "tipping_round": 0.19271,
+      "premise_lift": 0.1175
+    }
+  },
+  "calibration_curve": [
+    {
+      "bin": "0.00-0.25",
+      "n": 4,
+      "predicted": 0.1542,
+      "target": 0.1462
+    },
+    {
+      "bin": "0.25-0.50",
+      "n": 8,
+      "predicted": 0.3663,
+      "target": 0.3484
+    },
+    {
+      "bin": "0.50-0.75",
+      "n": 2,
+      "predicted": 0.5467,
+      "target": 0.5312
+    }
+  ],
+  "note": "synthetic parameter-recovery backtest; targets come from a hidden reference model, not real polling",
+  "tuning": {
+    "confidence_base": 0.45,
+    "confidence_uncertainty": 0.9,
+    "learn_rate": 0.3,
+    "certainty_damping": 0.5,
+    "susceptibility_scale": 1.0,
+    "backfire": 0.04,
+    "noise": 0.01,
+    "premise_weight": 2.0,
+    "engagement_weight": 0.1,
+    "activity_scale": 1.0,
+    "strength_floor": 0.25,
+    "strength_span": 0.6,
+    "homophily": 0.75,
+    "follows": 8,
+    "llm_blend": 0.0,
+    "mock_pull": 0.35,
+    "mock_premise_pull": 0.25
+  }
+}

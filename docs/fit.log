@@ -1,0 +1,11 @@
+ZERKALO™ — reflexive simulation engine
+Calibration backtest (SYNTHETIC targets: hidden reference model, not real polling)
+· sweep 1: fit error 0.05501, validation 0.06719 (best 0.06719)
+· sweep 2: fit error 0.05118, validation 0.06313 (best 0.06313)
+· sweep 3: fit error 0.04637, validation 0.05685 (best 0.05685)
+     fit: error 0.0464  p10-p90 coverage 80%  final_support 0.018  final_oppose 0.028  exposure 0.049  final_polarization 0.013  tipping_round 0.122  premise_lift 0.049
+ heldout: error 0.0794  p10-p90 coverage 50%  final_support 0.029  final_oppose 0.030  exposure 0.123  final_polarization 0.014  tipping_round 0.214  premise_lift 0.068
+  support 0.00-0.25: predicted 0.16 vs target 0.15 (n=4)
+  support 0.25-0.50: predicted 0.37 vs target 0.35 (n=8)
+  support 0.50-0.75: predicted 0.56 vs target 0.53 (n=2)
+wrote docs/calibration-after.json

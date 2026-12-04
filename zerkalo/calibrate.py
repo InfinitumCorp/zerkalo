@@ -28,10 +28,14 @@ TRUTH = Tuning(confidence_base=0.38, confidence_uncertainty=0.7, learn_rate=0.2,
                activity_scale=1.2, strength_floor=0.3, strength_span=0.5, homophily=0.8, follows=8,
                llm_blend=0.3, mock_pull=0.3, mock_premise_pull=0.3)
 
-METRICS = ("final_support", "final_oppose", "exposure", "final_polarization", "tipping_round")
+METRICS = ("final_support", "final_oppose", "exposure", "final_polarization", "tipping_round", "premise_lift")
+# premise_lift = final support with the premise minus final support of the no-premise baseline, same seed:
+# the quantity the A/B workflow actually reports, and a guard against a tuning that makes premises inert.
+LIFT_SCALE = 0.25
 TARGET_SEEDS = (1001, 1002, 1003, 1004)   # seeds used to build the synthetic targets
 EVAL_SEEDS = (11, 12, 13)                 # different seeds used when scoring a candidate
-FIT_SCENARIOS = tuple(range(0, 6))        # scenario generator seeds used for fitting
+FIT_SCENARIOS = tuple(range(0, 10))       # scenario generator seeds used for fitting
+VAL_SCENARIOS = tuple(range(200, 204))    # early stopping: keep the sweep that validates best
 HELDOUT_SCENARIOS = tuple(range(100, 104))  # never used for fitting
 
 
@@ -49,11 +53,11 @@ def make_scenario(gen_seed: int, rounds: int = 8, n_agents: int = 100) -> Scenar
                     n_agents=n_agents, n_llm_agents=max(6, n_agents // 10), rounds=rounds, random_seed=gen_seed)
 
 
-def run_once(sc: Scenario, tuning: Tuning, seed: int) -> dict:
+def run_once(sc: Scenario, tuning: Tuning, seed: int, baseline: bool = False) -> dict:
     s = sc.model_copy(deep=True)
     s.tuning, s.random_seed = tuning, seed
-    res = asyncio.run(Simulation(s, MockLLM(seed=seed)).run())
-    return res.summary()
+    sim = Simulation(s, MockLLM(seed=seed), None) if baseline else Simulation(s, MockLLM(seed=seed))
+    return asyncio.run(sim.run()).summary()
 
 
 def _metric(summary: dict, name: str, rounds: int) -> float:
@@ -65,8 +69,9 @@ def ensemble(sc: Scenario, tuning: Tuning, seeds) -> dict[str, list[float]]:
     out: dict[str, list[float]] = {m: [] for m in METRICS}
     for sd in seeds:
         s = run_once(sc, tuning, sd)
+        b = run_once(sc, tuning, sd, baseline=True)
         for m in METRICS:
-            out[m].append(_metric(s, m, sc.rounds))
+            out[m].append(s["final_support"] - b["final_support"] if m == "premise_lift" else _metric(s, m, sc.rounds))
     return out
 
 
@@ -84,7 +89,7 @@ def target(gen_seed: int, rounds: int = 8) -> dict[str, float]:
 
 
 def _err(metric: str, pred: float, tgt: float, rounds: int) -> float:
-    scale = rounds if metric == "tipping_round" else 1.0
+    scale = rounds if metric == "tipping_round" else LIFT_SCALE if metric == "premise_lift" else 1.0
     return abs(pred - tgt) / scale
 
 
@@ -150,12 +155,22 @@ def _grid(name: str, cur: float, step: float) -> list[float]:
     return sorted(vals)
 
 
+COVERAGE_TARGET = 0.8
+
+
+def objective(s: Score) -> float:
+    """Mean normalised error plus a penalty when the p10-p90 band under-covers (anti over-confidence)."""
+    return s.total + 0.05 * max(0.0, COVERAGE_TARGET - s.coverage)
+
+
 def fit(start: Tuning | None = None, sweeps: int = 3, params=FIT_PARAMS, gen_seeds=FIT_SCENARIOS,
-        log=None) -> tuple[Tuning, list[dict]]:
+        log=None, val_seeds=VAL_SCENARIOS) -> tuple[Tuning, list[dict]]:
     """Deterministic coordinate descent with a shrinking grid. No randomness beyond the fixed seeds."""
     best = start or Tuning()
-    best_s = score(best, gen_seeds).total
-    history = [{"sweep": 0, "total": round(best_s, 5)}]
+    best_s = objective(score(best, gen_seeds))
+    val = lambda t: objective(score(t, val_seeds)) if val_seeds else 0.0
+    keep, keep_v = best, val(best)
+    history = [{"sweep": 0, "total": round(best_s, 5), "val": round(keep_v, 5)}]
     for sw in range(sweeps):
         shrink = 0.5 ** sw
         for name in params:
@@ -167,13 +182,16 @@ def fit(start: Tuning | None = None, sweeps: int = 3, params=FIT_PARAMS, gen_see
                 if v == cur:
                     continue
                 cand = best.model_copy(update={name: v})
-                s = score(cand, gen_seeds).total
+                s = objective(score(cand, gen_seeds))
                 if s < best_s - 1e-9:
                     best, best_s = cand, s
-        history.append({"sweep": sw + 1, "total": round(best_s, 5)})
+        v = val(best)
+        history.append({"sweep": sw + 1, "total": round(best_s, 5), "val": round(v, 5)})
+        if v < keep_v:
+            keep, keep_v = best, v
         if log:
-            log(f"sweep {sw + 1}: fit error {best_s:.5f}")
-    return best, history
+            log(f"sweep {sw + 1}: fit error {best_s:.5f}, validation {v:.5f} (best {keep_v:.5f})")
+    return keep, history
 
 
 def evaluate(tuning: Tuning) -> dict:

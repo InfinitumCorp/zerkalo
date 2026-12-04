@@ -111,6 +111,25 @@ Stance runs from −1 (strongly against) to +1 (strongly for). *Support* is the 
 repost of it. A forecast describes a synthetic public: use it as directional evidence and to compare
 messages, not as a poll. `--mock` output is synthetic and only exercises the pipeline.
 
+## Calibration, tuning and forecast intervals
+
+Zerkalo has no trained weights: its prediction model is the simulation. The opinion-model knobs
+(confidence bound, learning rate, susceptibility scaling, premise-strength mapping, homophily,
+activity, LLM-vs-crowd blend, noise) live in `zerkalo/tuning.py` as a validated `Tuning` model and
+can be overridden per scenario with a `tuning:` block in the YAML.
+
+```bash
+zerkalo calibrate                      # score the defaults on synthetic reference scenarios
+zerkalo calibrate --fit --out r.json   # deterministic coordinate-descent fit, fixed seeds
+zerkalo run scenario.yaml --seeds 20   # forecast intervals: mean and p10-p90 in summary.json and the report
+zerkalo run scenario.yaml --log-decisions   # decisions.jsonl: LLM-agent decisions, for a later fine-tune dataset
+```
+
+The calibration targets are **synthetic** (a hidden reference model run on generated scenarios),
+a parameter-recovery backtest with known dynamics. They are not real polling and the scores are not
+real-world accuracy. Fit/held-out scores, seeds and before/after numbers are in `docs/TUNING.md`.
+Nothing is trained or downloaded; the decision log is a plain JSONL file.
+
 ## Cyber geo-routing
 
 Optional annotations label IP addresses and domain names in a run with country and category
