@@ -84,3 +84,10 @@ Default: 10 seeds with `--mock`, 1 otherwise.
 
 `zerkalo run --log-decisions` writes `decisions.jsonl` (agent, round, feed, decision) for a later LLM fine-tune dataset.
 Nothing is trained or downloaded here.
+
+## Negative result: fit v3 (20 fit scenarios) not adopted
+
+Enlarging the fit set to generator seeds `0-19` (validation `200-207`) and refitting from the original defaults
+(`docs/fit-v3.log`) gave fit error 0.0626 on the larger set and held-out 0.0797, versus 0.0794 for the adopted v2 defaults.
+That is no held-out gain, so v2 stays the shipped default and the fit/validation sets above are unchanged.
+`zerkalo calibrate --original` scores the pre-tuning defaults and `--fit` now always starts from them, so results are reproducible.

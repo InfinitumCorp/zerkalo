@@ -166,10 +166,10 @@ def cmd_calibrate(a) -> int:
     from . import calibrate as cal
     from .tuning import Tuning
 
-    tuning = Tuning()
+    tuning = cal.ORIGINAL if a.original else Tuning()
     print(f"{BANNER}\nCalibration backtest (SYNTHETIC targets: hidden reference model, not real polling)")
     if a.fit:
-        tuning, _ = cal.fit(Tuning(), sweeps=a.sweeps, log=lambda m: print("·", m, flush=True))
+        tuning, _ = cal.fit(cal.ORIGINAL, sweeps=a.sweeps, log=lambda m: print("·", m, flush=True))
     report = cal.evaluate(tuning)
     report["tuning"] = tuning.model_dump()
     for k in ("fit", "heldout"):
@@ -258,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     cb = sub.add_parser("calibrate", help="backtest the opinion model on synthetic reference scenarios (optionally --fit)")
     cb.add_argument("--fit", action="store_true", help="fit tuning parameters by deterministic coordinate descent")
     cb.add_argument("--sweeps", type=int, default=3)
+    cb.add_argument("--original", action="store_true", help="score the pre-tuning original defaults instead of the current ones")
     cb.add_argument("--out", help="write the full report JSON here")
 
     n = sub.add_parser("init", help="scaffold a scenario folder")

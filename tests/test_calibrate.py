@@ -36,10 +36,7 @@ def test_cli_calibrate(tmp_path, capsys):
 import json
 from pathlib import Path
 
-ORIGINAL = Tuning(confidence_base=0.45, confidence_uncertainty=0.9, learn_rate=0.3, certainty_damping=0.5,
-                  susceptibility_scale=1.0, backfire=0.04, noise=0.01, premise_weight=2.0, engagement_weight=0.1,
-                  activity_scale=1.0, strength_floor=0.25, strength_span=0.6, homophily=0.75, follows=8,
-                  llm_blend=0.0, mock_pull=0.35, mock_premise_pull=0.25)
+ORIGINAL = cal.ORIGINAL
 AFTER = Path(__file__).parents[1] / "docs" / "calibration-after.json"
 
 

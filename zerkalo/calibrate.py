@@ -28,6 +28,12 @@ TRUTH = Tuning(confidence_base=0.38, confidence_uncertainty=0.7, learn_rate=0.2,
                activity_scale=1.2, strength_floor=0.3, strength_span=0.5, homophily=0.8, follows=8,
                llm_blend=0.3, mock_pull=0.3, mock_premise_pull=0.3)
 
+# The shipped defaults before tuning (starting point of the fit, and the "before" row of docs/TUNING.md).
+ORIGINAL = Tuning(confidence_base=0.45, confidence_uncertainty=0.9, learn_rate=0.3, certainty_damping=0.5,
+                  susceptibility_scale=1.0, backfire=0.04, noise=0.01, premise_weight=2.0, engagement_weight=0.1,
+                  activity_scale=1.0, strength_floor=0.25, strength_span=0.6, homophily=0.75, follows=8,
+                  llm_blend=0.0, mock_pull=0.35, mock_premise_pull=0.25)
+
 METRICS = ("final_support", "final_oppose", "exposure", "final_polarization", "tipping_round", "premise_lift")
 # premise_lift = final support with the premise minus final support of the no-premise baseline, same seed:
 # the quantity the A/B workflow actually reports, and a guard against a tuning that makes premises inert.
