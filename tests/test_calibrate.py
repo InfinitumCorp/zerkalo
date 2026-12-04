@@ -66,3 +66,9 @@ def test_premise_lift_is_not_inert():
     sc = cal.make_scenario(cal.HELDOUT_SCENARIOS[0])
     lifts = cal.ensemble(sc, Tuning(), cal.EVAL_SEEDS)["premise_lift"]
     assert any(abs(x) > 0.005 for x in lifts)
+
+
+def test_reported_backtest_coverage_matches_recorded_heldout():
+    from zerkalo.uncertainty import BACKTEST_COVERAGE
+    rec = json.loads(AFTER.read_text(encoding="utf-8"))["heldout"]["coverage_p10_p90"]
+    assert abs(BACKTEST_COVERAGE - rec) <= 0.05

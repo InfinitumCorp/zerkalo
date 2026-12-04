@@ -14,7 +14,7 @@ Branch `feat/zerkalo-tune-claude`. Started 4 Dec 2026.
 - README section on calibration, tuning, intervals; docs/TUNING.md with seeds and before/after.
 
 ## Still needed / ideas
-- Held-out p10-p90 coverage is only ~50%: widen intervals (more seeds, or inflate by seed-to-scenario spread).
+- Held-out p10-p90 coverage is only ~50%: now disclosed in the report and analyst prompt (BACKTEST_COVERAGE, pinned by test); a real fix would widen the band.
 - Held-out generalisation gap: more fit scenarios or regularising toward defaults.
 
 Caveat: calibration targets are SYNTHETIC (hidden reference model), never real polling.

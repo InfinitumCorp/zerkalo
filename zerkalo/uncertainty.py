@@ -15,6 +15,11 @@ from .config import Premise
 from .network import build_graph
 from .simulation import RunResult, Simulation
 
+# Measured on the held-out synthetic backtest (docs/TUNING.md): how often a seed-only p10-p90 band
+# contained the reference outcome. Nominal is 80%; the shortfall is model/scenario uncertainty the seeds miss.
+BACKTEST_COVERAGE = 0.50
+NOMINAL_COVERAGE = 0.80
+
 INTERVAL_METRICS = ("final_support", "final_oppose", "exposure", "final_polarization", "support_delta")
 
 
