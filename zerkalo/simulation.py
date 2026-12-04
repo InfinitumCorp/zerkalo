@@ -72,6 +72,7 @@ class RunResult:
     usage: dict = field(default_factory=dict)
     failures: int = 0
     intervals: dict | None = None
+    decisions: list[dict] = field(default_factory=list)
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -130,6 +131,10 @@ class RunResult:
         with (d / "posts.jsonl").open("w", encoding="utf-8") as f:
             for p in self.posts:
                 f.write(json.dumps(asdict(p), ensure_ascii=False) + "\n")
+        if self.decisions:
+            with (d / "decisions.jsonl").open("w", encoding="utf-8") as f:
+                for rec in self.decisions:
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         maybe_annotate(d, self.scenario, self.posts)
         return d
 
@@ -145,6 +150,7 @@ class Simulation:
         self.world: WorldModel | None = None
         self.agents: list[Agent] = []
         self.graph: nx.DiGraph | None = None
+        self.log_decisions = False  # record agent decisions for a later LLM fine-tune dataset
 
     async def setup(self) -> None:
         self.world = await build_world(self.sc, self.llm)
@@ -168,6 +174,7 @@ class Simulation:
         source_followers: set[int] = set()
         exposed: set[int] = set()
         failures = 0
+        decisions: list[dict] = []
         timeline = [self._snapshot(0, posts, exposed)]
         if progress:
             progress(timeline[-1])
@@ -210,8 +217,10 @@ class Simulation:
                         failures += 1
                 return a, self._rule_decide(a, feed, rng)
 
-            decisions = await asyncio.gather(*(decide(a) for a in active))
-            for a, act in decisions:
+            made = await asyncio.gather(*(decide(a) for a in active))
+            for a, act in made:
+                if self.log_decisions and a.is_llm:
+                    decisions.append(self._decision_record(a, feeds[a.id], act, r))
                 self._apply(a, act, posts, r, by_id)
 
             snap = self._snapshot(r, posts, exposed)
@@ -221,7 +230,7 @@ class Simulation:
 
         usage = getattr(self.llm, "usage", None)
         return RunResult(self.sc, pr, self.world, self.agents, posts, timeline,
-                         usage=asdict(usage) if usage else {}, failures=failures)
+                         usage=asdict(usage) if usage else {}, failures=failures, decisions=decisions)
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, posts: list[Post], r: int, src: set[int], g: nx.DiGraph, rng: random.Random) -> list[Post]:
@@ -235,6 +244,17 @@ class Simulation:
                 seen.add(p.id)
                 feed.append(p)
         return feed
+
+    def _decision_record(self, a: Agent, feed: list[Post], act: AgentAction, r: int) -> dict:
+        """One supervised example: persona + stance + feed in, action + new stance out. Synthetic when run with --mock."""
+        return {
+            "round": r, "scenario": self.sc.name, "proposition": self.sc.proposition,
+            "agent": {"id": a.id, "segment": a.segment, "age": a.age, "occupation": a.occupation, "city": a.city,
+                      "bio": a.bio, "values": a.values, "stance": round(a.stance, 4), "certainty": round(a.certainty, 3)},
+            "memory": a.memory[-6:],
+            "feed": [{"id": p.id, "author": p.author_name, "kind": p.kind, "text": p.text, "stance": round(p.stance, 3)} for p in feed],
+            "decision": act.model_dump(),
+        }
 
     def _feed_mean(self, feed: list[Post], by_author: dict[int, float] | None = None) -> float:
         if not feed:

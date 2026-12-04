@@ -68,3 +68,16 @@ def test_single_seed_has_no_interval():
     asyncio.run(sim.setup())
     res, iv = asyncio.run(run_with_intervals(sim, sim.premise, 1))
     assert iv is None and "intervals" not in res.summary()
+
+
+def test_decision_log_jsonl(tmp_path):
+    import json
+
+    sim = Simulation(small(), MockLLM())
+    sim.log_decisions = True
+    res = asyncio.run(sim.run())
+    out = res.save(tmp_path / "r")
+    rows = [json.loads(x) for x in (out / "decisions.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows and {"agent", "feed", "decision", "round"} <= set(rows[0])
+    off = asyncio.run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r2")
+    assert not (off / "decisions.jsonl").exists()

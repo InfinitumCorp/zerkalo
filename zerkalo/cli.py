@@ -87,6 +87,7 @@ async def cmd_run(a) -> int:
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {sc.name}")
     sim = Simulation(sc, llm)
+    sim.log_decisions = a.log_decisions
     print("· mirroring the world …", flush=True)
     await sim.setup()
     print(f"· populated {len(sim.agents)} agents ({sum(x.is_llm for x in sim.agents)} LLM-driven), "
@@ -222,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("scenario")
     r.add_argument("--out", default="runs")
     r.add_argument("--rounds", type=int)
+    r.add_argument("--log-decisions", action="store_true", help="write decisions.jsonl (LLM-agent decisions) for a later fine-tune dataset")
     r.add_argument("--seeds", type=int, help="re-run under N random seeds for forecast intervals (default 10 with --mock, else 1)")
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
     _add_geo_flag(r)
