@@ -107,3 +107,20 @@ about the mean (x2.0 at 3 seeds, x1.5 at 4, x1.0 from 5). Reported coverage afte
 
 Nominal is 80%. This measures seed spread against a synthetic hidden-model reference; it does not cover real-world model error.
 The report and analyst prompt quote the measured coverage for the seed count used (`uncertainty.BACKTEST_COVERAGE_BY_N`, pinned by test).
+
+## k-fold cross-validation of the fitting procedure (4 folds, 36 fresh scenarios)
+
+`zerkalo calibrate --cv 4 --out docs/cv.json` (log: `docs/cv.log`; ~27 min). Scenarios are generator seeds 400-435, none used in
+fitting or validation. Per fold: refit on 27, score on the 9 held out, compared with the original and shipped defaults.
+
+| | Original defaults | Shipped (v2) defaults | Refit per fold |
+|---|---|---|---|
+| Mean held-out error | 0.0742 | 0.0591 | 0.0742 |
+
+Honest reading:
+- The shipped defaults beat the original on 36 scenarios neither was fitted on (0.0591 vs 0.0742), so the v2 gain is not just
+  fit-set memorisation. Caveat: targets still come from the same hidden synthetic reference family.
+- The refit column equals the original in nearly every fold: started from the original defaults, the fit accepted (almost) no move on
+  27 training scenarios because the validation early-stop rejected them. So this run does **not** show the fitting procedure itself
+  reproduces the v2 gain from scratch on a different sample; it is sensitive to the scenario sample. Treat the shipped defaults as
+  a good point estimate, not as evidence that the search procedure is robust.

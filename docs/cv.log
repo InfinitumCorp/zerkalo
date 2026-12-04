@@ -1,0 +1,11 @@
+ZERKALO™ — reflexive simulation engine
+Calibration backtest (SYNTHETIC targets: hidden reference model, not real polling)
+· fold 0: original 0.07908  shipped 0.05161  refit 0.07908·· fold 1: original 0.0768  shipped 0.06443  refit 0.0768
+
+real	26m49.635s
+user	0m0.000s
+sys	0m0.030s
+  refit 0.08385
+· fold 3: original 0.06043  shipped 0.06032  refit 0.06043
+mean held-out error: {'original': 0.07419, 'shipped': 0.05905, 'refit': 0.07419}
+wrote docs/cv.json
