@@ -1,0 +1,58 @@
+{
+ "seeds_pool": [
+  21,
+  22,
+  23,
+  24,
+  25,
+  26,
+  27,
+  28,
+  29,
+  30,
+  31,
+  32,
+  33,
+  34,
+  35,
+  36
+ ],
+ "note": "synthetic reference targets, not real polling",
+ "by_n": {
+  "3": {
+   "widen": 2.0,
+   "all_raw": 0.639,
+   "all_widened": 0.833,
+   "heldout_raw": 0.583,
+   "heldout_widened": 0.792
+  },
+  "5": {
+   "widen": 1.0,
+   "all_raw": 0.87,
+   "all_widened": 0.87,
+   "heldout_raw": 0.833,
+   "heldout_widened": 0.833
+  },
+  "8": {
+   "widen": 1.0,
+   "all_raw": 0.898,
+   "all_widened": 0.898,
+   "heldout_raw": 0.917,
+   "heldout_widened": 0.917
+  },
+  "12": {
+   "widen": 1.0,
+   "all_raw": 0.935,
+   "all_widened": 0.935,
+   "heldout_raw": 0.917,
+   "heldout_widened": 0.917
+  },
+  "16": {
+   "widen": 1.0,
+   "all_raw": 0.963,
+   "all_widened": 0.963,
+   "heldout_raw": 0.958,
+   "heldout_widened": 0.958
+  }
+ }
+}

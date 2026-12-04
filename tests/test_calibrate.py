@@ -65,7 +65,23 @@ def test_premise_lift_is_not_inert():
     assert any(abs(x) > 0.005 for x in lifts)
 
 
-def test_reported_backtest_coverage_matches_recorded_heldout():
-    from zerkalo.uncertainty import BACKTEST_COVERAGE
-    rec = json.loads(AFTER.read_text(encoding="utf-8"))["heldout"]["coverage_p10_p90"]
-    assert abs(BACKTEST_COVERAGE - rec) <= 0.05
+def test_reported_backtest_coverage_matches_recorded():
+    from zerkalo.uncertainty import BACKTEST_COVERAGE_BY_N, widen_factor
+    rec = json.loads((AFTER.parent / "interval-coverage.json").read_text(encoding="utf-8"))["by_n"]
+    for n, cov in BACKTEST_COVERAGE_BY_N.items():
+        assert abs(cov - rec[str(n)]["all_widened"]) <= 0.01
+        assert rec[str(n)]["widen"] == widen_factor(n)
+
+
+def test_widening_helps_few_seeds_only():
+    from zerkalo.uncertainty import widen_factor, aggregate
+    assert widen_factor(3) == 2.0 and widen_factor(5) == widen_factor(10) == 1.0
+    sums = [{"final_support": x, "final_oppose": 0.1, "exposure": 0.5, "final_polarization": 0.2,
+             "support_delta": 0.0, "tipping_round": None} for x in (0.4, 0.5, 0.6)]
+    m = aggregate(sums, [1, 2, 3])["metrics"]["final_support"]
+    assert m["p10"] < m["raw_p10"] < m["mean"] < m["raw_p90"] < m["p90"]
+
+
+def test_interval_coverage_widened_not_worse():
+    r = cal.interval_coverage(Tuning(), ns=(3,), gen_seeds=cal.HELDOUT_SCENARIOS[:2], pool=cal.COVERAGE_POOL[:4])["by_n"]["3"]
+    assert r["all_widened"] >= r["all_raw"]

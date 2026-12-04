@@ -40,9 +40,8 @@ Held-out per metric:
 | premise_lift | 0.117 | 0.068 |
 
 Honest reading: the fit-set error drops sharply (0.084 to 0.046) but the held-out error improves only modestly
-(0.084 to 0.079), and held-out p10-p90 coverage stays near 50%: the intervals from 3 seeds are
-too narrow for scenarios the fit never saw. Use more seeds (`zerkalo run --seeds 20`) and treat intervals as a lower bound
-on uncertainty. Tests pin both the held-out win and a bounded fit/held-out gap.
+(0.084 to 0.079), and held-out p10-p90 coverage of the 3-seed score stays near 50%. That is a small-sample effect (see Interval coverage below), not a model
+failure: use 5+ seeds and treat intervals as a lower bound on uncertainty. Tests pin both the held-out win and a bounded fit/held-out gap.
 
 ## Parameters (original defaults to tuned defaults)
 
@@ -91,3 +90,20 @@ Enlarging the fit set to generator seeds `0-19` (validation `200-207`) and refit
 (`docs/fit-v3.log`) gave fit error 0.0626 on the larger set and held-out 0.0797, versus 0.0794 for the adopted v2 defaults.
 That is no held-out gain, so v2 stays the shipped default and the fit/validation sets above are unchanged.
 `zerkalo calibrate --original` scores the pre-tuning defaults and `--fit` now always starts from them, so results are reproducible.
+
+## Interval coverage by number of seeds (measured, synthetic targets)
+
+`zerkalo calibrate --intervals --out docs/interval-coverage.json` (pool of 16 seeds, 22 scenarios x 6 metrics).
+The 3-seed p10-p90 band was far too narrow (raw coverage 64%), so reported bands from fewer than 5 seeds are widened
+about the mean (x2.0 at 3 seeds, x1.5 at 4, x1.0 from 5). Reported coverage after widening:
+
+| Seeds | Raw | Reported (widened) | Held-out only (reported) |
+|---|---|---|---|
+| 3 | 64% | 83% | 79% |
+| 5 | 87% | 87% | 83% |
+| 8 | 90% | 90% | 92% |
+| 12 | 94% | 94% | 92% |
+| 16 | 96% | 96% | 96% |
+
+Nominal is 80%. This measures seed spread against a synthetic hidden-model reference; it does not cover real-world model error.
+The report and analyst prompt quote the measured coverage for the seed count used (`uncertainty.BACKTEST_COVERAGE_BY_N`, pinned by test).

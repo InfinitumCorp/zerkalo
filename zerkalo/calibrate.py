@@ -209,3 +209,36 @@ def evaluate(tuning: Tuning) -> dict:
         "calibration_curve": calibration_curve(fit_s.points + held.points),
         "note": "synthetic parameter-recovery backtest; targets come from a hidden reference model, not real polling",
     }
+
+
+# ---------------------------------------------------------------------------- interval coverage
+
+COVERAGE_POOL = tuple(range(21, 37))   # 16 seeds, disjoint from EVAL_SEEDS and TARGET_SEEDS
+
+
+def interval_coverage(tuning: Tuning, ns=(3, 5, 8, 12, 16), gen_seeds=None, pool=COVERAGE_POOL) -> dict:
+    """How often the *reported* p10-p90 band (after small-sample widening) holds the synthetic reference, by N seeds.
+
+    Scenarios: fit + validation + held-out; reported separately for the held-out set. Synthetic targets only.
+    """
+    from .uncertainty import widen_factor
+    sets = {"all": tuple(gen_seeds or (*FIT_SCENARIOS, *VAL_SCENARIOS, *HELDOUT_SCENARIOS)), "heldout": HELDOUT_SCENARIOS}
+    ens = {g: ensemble(make_scenario(g), tuning, pool) for g in {*sets["all"], *sets["heldout"]}}
+    out: dict = {"seeds_pool": list(pool), "note": "synthetic reference targets, not real polling", "by_n": {}}
+    for n in ns:
+        k = widen_factor(n)
+        row = {}
+        for name, gs in sets.items():
+            for widened in (False, True):
+                hits = tot = 0
+                for g in gs:
+                    tgt = target(g)
+                    for m in METRICS:
+                        xs = ens[g][m][:n]
+                        mu, lo, hi = statistics.fmean(xs), percentile(xs, 0.1), percentile(xs, 0.9)
+                        f = k if widened else 1.0
+                        hits += mu - f * (mu - lo) <= tgt[m] <= mu + f * (hi - mu)
+                        tot += 1
+                row[f"{name}_{'widened' if widened else 'raw'}"] = round(hits / tot, 3)
+        out["by_n"][str(n)] = {"widen": k, **row}
+    return out

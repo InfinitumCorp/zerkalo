@@ -13,8 +13,10 @@ Branch `feat/zerkalo-tune-claude`. Started 4 Dec 2026.
 - Regression tests: defaults == recorded fit, held-out beats original, bounded overfit gap, directional sanity (pro premise).
 - README section on calibration, tuning, intervals; docs/TUNING.md with seeds and before/after.
 
+- Intervals: small-sample widening (x2 at 3 seeds) + measured coverage by N (`calibrate --intervals`, docs/interval-coverage.json), quoted in report/analyst prompt, pinned by tests.
+- Fit v3 (20 scenarios) tried, no held-out gain, not adopted (docs/TUNING.md).
+
 ## Still needed / ideas
-- Held-out p10-p90 coverage is only ~50%: now disclosed in the report and analyst prompt (BACKTEST_COVERAGE, pinned by test); a real fix would widen the band.
 - Held-out generalisation gap: more fit scenarios or regularising toward defaults.
 
 Caveat: calibration targets are SYNTHETIC (hidden reference model), never real polling.

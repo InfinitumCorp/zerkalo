@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -170,6 +171,14 @@ def cmd_calibrate(a) -> int:
     print(f"{BANNER}\nCalibration backtest (SYNTHETIC targets: hidden reference model, not real polling)")
     if a.fit:
         tuning, _ = cal.fit(cal.ORIGINAL, sweeps=a.sweeps, log=lambda m: print("·", m, flush=True))
+    if a.intervals:
+        report = cal.interval_coverage(tuning)
+        for n, r in report["by_n"].items():
+            print(f"{n:>3} seeds: coverage raw {r['all_raw']:.0%} -> widened {r['all_widened']:.0%} (held-out {r['heldout_widened']:.0%}, widen x{r['widen']})")
+        if a.out:
+            Path(a.out).write_text(json.dumps(report, indent=1), encoding="utf-8")
+            print("wrote", a.out)
+        return 0
     report = cal.evaluate(tuning)
     report["tuning"] = tuning.model_dump()
     for k in ("fit", "heldout"):
@@ -258,6 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     cb = sub.add_parser("calibrate", help="backtest the opinion model on synthetic reference scenarios (optionally --fit)")
     cb.add_argument("--fit", action="store_true", help="fit tuning parameters by deterministic coordinate descent")
     cb.add_argument("--sweeps", type=int, default=3)
+    cb.add_argument("--intervals", action="store_true", help="measure p10-p90 coverage by number of seeds (writes --out)")
     cb.add_argument("--original", action="store_true", help="score the pre-tuning original defaults instead of the current ones")
     cb.add_argument("--out", help="write the full report JSON here")
 

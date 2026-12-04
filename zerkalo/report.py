@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .llm import LLM
 from .schemas import ForecastReport
-from .uncertainty import BACKTEST_COVERAGE, NOMINAL_COVERAGE
+from .uncertainty import NOMINAL_COVERAGE, backtest_coverage
 
 SYSTEM = (
     "You are the lead analyst for Zerkalo, a public-opinion simulation engine. You turn simulation "
@@ -42,9 +42,9 @@ def _pct(m: dict) -> str:
     return f"{m['mean']:.0%} (p10-p90 {m['p10']:.0%}-{m['p90']:.0%})"
 
 
-def interval_caveat() -> str:
-    return (f"Seed spread only; in the synthetic backtest this band covered the reference {BACKTEST_COVERAGE:.0%} of the time "
-            f"(nominal {NOMINAL_COVERAGE:.0%}), so treat it as a minimum.")
+def interval_caveat(n_seeds: int = 3) -> str:
+    return (f"Seed spread only; in the synthetic backtest a band from {n_seeds} seeds covered the reference "
+            f"{backtest_coverage(n_seeds):.0%} of the time (nominal {NOMINAL_COVERAGE:.0%}); it excludes model error, so treat it as a minimum.")
 
 
 def interval_line(summary: dict) -> str:
@@ -53,7 +53,7 @@ def interval_line(summary: dict) -> str:
         return ""
     m = iv["metrics"]
     return (f"Across {iv['n_seeds']} seeds: support {_pct(m['final_support'])}, oppose {_pct(m['final_oppose'])}, "
-            f"exposure {_pct(m['exposure'])}; tipped in {iv['tipping_round']['share_tipped']:.0%} of runs. {interval_caveat()}")
+            f"exposure {_pct(m['exposure'])}; tipped in {iv['tipping_round']['share_tipped']:.0%} of runs. {interval_caveat(iv['n_seeds'])}")
 
 
 def interval_note(summary: dict) -> str:
@@ -61,8 +61,8 @@ def interval_note(summary: dict) -> str:
     if not line:
         return "Forecast intervals: not computed (single seed). Say plainly that spread is unknown."
     return (f"Forecast intervals (seed-to-seed spread of the simulation only): {line} "
-            f"In the synthetic backtest such seed-only p10-p90 bands held the reference outcome about {BACKTEST_COVERAGE:.0%} of the time "
-            f"(nominal {NOMINAL_COVERAGE:.0%}), so the real uncertainty is wider than the band. "
+            f"In the synthetic backtest a seed-only band from {summary['intervals']['n_seeds']} seeds held the reference outcome about "
+            f"{backtest_coverage(summary['intervals']['n_seeds']):.0%} of the time (nominal {NOMINAL_COVERAGE:.0%}), so the real uncertainty is wider than the band. "
             "State the p10-p90 range, not just the point value, and do not claim more precision than the spread allows.")
 
 
