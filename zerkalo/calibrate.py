@@ -43,6 +43,7 @@ EVAL_SEEDS = (11, 12, 13)                 # different seeds used when scoring a 
 FIT_SCENARIOS = tuple(range(0, 10))       # scenario generator seeds used for fitting
 VAL_SCENARIOS = tuple(range(200, 204))    # early stopping: keep the sweep that validates best
 HELDOUT_SCENARIOS = tuple(range(100, 104))  # never used for fitting
+EXT_HELDOUT_SCENARIOS = tuple(range(300, 312))  # larger never-fitted set: the 4 above are too few to trust alone
 
 
 def make_scenario(gen_seed: int, rounds: int = 8, n_agents: int = 100) -> Scenario:
@@ -169,12 +170,28 @@ def objective(s: Score) -> float:
     return s.total + 0.05 * max(0.0, COVERAGE_TARGET - s.coverage)
 
 
+def _drift(t: Tuning, ref: Tuning, params) -> float:
+    """Mean normalised distance of the searched parameters from a reference (ridge regulariser)."""
+    d = []
+    for n in params:
+        f = Tuning.model_fields[n]
+        lo = next((m.ge for m in f.metadata if hasattr(m, "ge")), 0.0)
+        hi = next((m.le for m in f.metadata if hasattr(m, "le")), 1.0)
+        d.append(abs(getattr(t, n) - getattr(ref, n)) / (hi - lo))
+    return statistics.fmean(d)
+
+
 def fit(start: Tuning | None = None, sweeps: int = 3, params=FIT_PARAMS, gen_seeds=FIT_SCENARIOS,
-        log=None, val_seeds=VAL_SCENARIOS) -> tuple[Tuning, list[dict]]:
-    """Deterministic coordinate descent with a shrinking grid. No randomness beyond the fixed seeds."""
+        log=None, val_seeds=VAL_SCENARIOS, ridge: float = 0.0) -> tuple[Tuning, list[dict]]:
+    """Deterministic coordinate descent with a shrinking grid. No randomness beyond the fixed seeds.
+
+    ridge > 0 adds ridge * mean normalised drift from ``start`` to the objective (shrinks toward the start).
+    """
     best = start or Tuning()
-    best_s = objective(score(best, gen_seeds))
-    val = lambda t: objective(score(t, val_seeds)) if val_seeds else 0.0
+    ref = best
+    obj = lambda t, gs: objective(score(t, gs)) + ridge * _drift(t, ref, params)
+    best_s = obj(best, gen_seeds)
+    val = lambda t: objective(score(t, val_seeds)) if val_seeds else 0.0  # unregularised, honest
     keep, keep_v = best, val(best)
     history = [{"sweep": 0, "total": round(best_s, 5), "val": round(keep_v, 5)}]
     for sw in range(sweeps):
@@ -188,7 +205,7 @@ def fit(start: Tuning | None = None, sweeps: int = 3, params=FIT_PARAMS, gen_see
                 if v == cur:
                     continue
                 cand = best.model_copy(update={name: v})
-                s = objective(score(cand, gen_seeds))
+                s = obj(cand, gen_seeds)
                 if s < best_s - 1e-9:
                     best, best_s = cand, s
         v = val(best)
@@ -203,7 +220,9 @@ def fit(start: Tuning | None = None, sweeps: int = 3, params=FIT_PARAMS, gen_see
 def evaluate(tuning: Tuning) -> dict:
     """Fit-set and held-out scores plus the calibration curve."""
     fit_s, held = score(tuning, FIT_SCENARIOS), score(tuning, HELDOUT_SCENARIOS)
+    ext = score(tuning, EXT_HELDOUT_SCENARIOS)
     return {
+        "heldout_ext": {"total": round(ext.total, 5), "coverage_p10_p90": round(ext.coverage, 3), "mae": {k: round(v, 5) for k, v in ext.mae.items()}},
         "fit": {"total": round(fit_s.total, 5), "coverage_p10_p90": round(fit_s.coverage, 3), "mae": {k: round(v, 5) for k, v in fit_s.mae.items()}},
         "heldout": {"total": round(held.total, 5), "coverage_p10_p90": round(held.coverage, 3), "mae": {k: round(v, 5) for k, v in held.mae.items()}},
         "calibration_curve": calibration_curve(fit_s.points + held.points),
@@ -242,3 +261,30 @@ def interval_coverage(tuning: Tuning, ns=(3, 5, 8, 12, 16), gen_seeds=None, pool
                 row[f"{name}_{'widened' if widened else 'raw'}"] = round(hits / tot, 3)
         out["by_n"][str(n)] = {"widen": k, **row}
     return out
+
+
+# ---------------------------------------------------------------------------- cross-validation
+
+CV_SCENARIOS = tuple(range(400, 436))   # 36 scenarios disjoint from every set above
+
+
+def cross_validate(folds: int = 3, sweeps: int = 3, pool=CV_SCENARIOS, params=FIT_PARAMS, log=None) -> dict:
+    """k-fold CV of the *fitting procedure*: fit on k-1 folds (from ORIGINAL), score on the held-out fold.
+
+    Fold j holds scenarios pool[j::folds]. Compares the refit against the untouched original defaults and the shipped
+    defaults on the same held-out folds, so the gain attributable to fitting is measured out-of-sample.
+    """
+    rows = []
+    for j in range(folds):
+        test = tuple(g for i, g in enumerate(pool) if i % folds == j)
+        train = tuple(g for i, g in enumerate(pool) if i % folds != j)
+        t, _ = fit(ORIGINAL, sweeps=sweeps, params=params, gen_seeds=train, val_seeds=())
+        row = {"fold": j, "train": list(train), "test": list(test), "fitted": t.model_dump()}
+        for name, tn in (("original", ORIGINAL), ("shipped", Tuning()), ("refit", t)):
+            row[name] = round(score(tn, test).total, 5)
+        rows.append(row)
+        if log:
+            log(f"fold {j}: original {row['original']}  shipped {row['shipped']}  refit {row['refit']}")
+    mean = {k: round(statistics.fmean(r[k] for r in rows), 5) for k in ("original", "shipped", "refit")}
+    return {"folds": rows, "mean_heldout_error": mean,
+            "note": "synthetic parameter-recovery backtest; targets come from a hidden reference model, not real polling"}

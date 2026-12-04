@@ -170,7 +170,14 @@ def cmd_calibrate(a) -> int:
     tuning = cal.ORIGINAL if a.original else Tuning()
     print(f"{BANNER}\nCalibration backtest (SYNTHETIC targets: hidden reference model, not real polling)")
     if a.fit:
-        tuning, _ = cal.fit(cal.ORIGINAL, sweeps=a.sweeps, log=lambda m: print("·", m, flush=True))
+        tuning, _ = cal.fit(cal.ORIGINAL, sweeps=a.sweeps, ridge=a.ridge, log=lambda m: print("·", m, flush=True))
+    if a.cv:
+        report = cal.cross_validate(folds=a.cv, sweeps=a.sweeps, log=lambda m: print("·", m, flush=True))
+        print("mean held-out error:", report["mean_heldout_error"])
+        if a.out:
+            Path(a.out).write_text(json.dumps(report, indent=1), encoding="utf-8")
+            print("wrote", a.out)
+        return 0
     if a.intervals:
         report = cal.interval_coverage(tuning)
         for n, r in report["by_n"].items():
@@ -181,7 +188,7 @@ def cmd_calibrate(a) -> int:
         return 0
     report = cal.evaluate(tuning)
     report["tuning"] = tuning.model_dump()
-    for k in ("fit", "heldout"):
+    for k in ("fit", "heldout", "heldout_ext"):
         r = report[k]
         print(f"{k:>8}: error {r['total']:.4f}  p10-p90 coverage {r['coverage_p10_p90']:.0%}  "
               + "  ".join(f"{m} {v:.3f}" for m, v in r["mae"].items()))
@@ -267,7 +274,9 @@ def main(argv: list[str] | None = None) -> int:
     cb = sub.add_parser("calibrate", help="backtest the opinion model on synthetic reference scenarios (optionally --fit)")
     cb.add_argument("--fit", action="store_true", help="fit tuning parameters by deterministic coordinate descent")
     cb.add_argument("--sweeps", type=int, default=3)
+    cb.add_argument("--ridge", type=float, default=0.0, help="with --fit: penalty on drift from the original defaults (regularisation)")
     cb.add_argument("--intervals", action="store_true", help="measure p10-p90 coverage by number of seeds (writes --out)")
+    cb.add_argument("--cv", type=int, metavar="K", help="k-fold cross-validate the fitting procedure on 36 fresh scenarios")
     cb.add_argument("--original", action="store_true", help="score the pre-tuning original defaults instead of the current ones")
     cb.add_argument("--out", help="write the full report JSON here")
 
