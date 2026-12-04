@@ -1,4 +1,4 @@
-"""Command line: zerkalo run | compare | report | interview | init | settings"""
+"""Command line: zerkalo run | compare | report | interview | calibrate | init | settings"""
 
 from __future__ import annotations
 
@@ -157,6 +157,30 @@ async def cmd_interview(a) -> int:
     return 0
 
 
+def cmd_calibrate(a) -> int:
+    import json
+
+    from . import calibrate as cal
+    from .tuning import Tuning
+
+    tuning = Tuning()
+    print(f"{BANNER}\nCalibration backtest (SYNTHETIC targets: hidden reference model, not real polling)")
+    if a.fit:
+        tuning, _ = cal.fit(Tuning(), sweeps=a.sweeps, log=lambda m: print("·", m, flush=True))
+    report = cal.evaluate(tuning)
+    report["tuning"] = tuning.model_dump()
+    for k in ("fit", "heldout"):
+        r = report[k]
+        print(f"{k:>8}: error {r['total']:.4f}  p10-p90 coverage {r['coverage_p10_p90']:.0%}  "
+              + "  ".join(f"{m} {v:.3f}" for m, v in r["mae"].items()))
+    for row in report["calibration_curve"]:
+        print(f"  support {row['bin']}: predicted {row['predicted']:.2f} vs target {row['target']:.2f} (n={row['n']})")
+    if a.out:
+        Path(a.out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(f"wrote {a.out}")
+    return 0
+
+
 def cmd_settings(a) -> int:
     current = load_settings(strict=True)
     path = settings_path()
@@ -226,6 +250,11 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--ask", help="ask a single question and exit")
     i.add_argument("--mock", action="store_true")
 
+    cb = sub.add_parser("calibrate", help="backtest the opinion model on synthetic reference scenarios (optionally --fit)")
+    cb.add_argument("--fit", action="store_true", help="fit tuning parameters by deterministic coordinate descent")
+    cb.add_argument("--sweeps", type=int, default=3)
+    cb.add_argument("--out", help="write the full report JSON here")
+
     n = sub.add_parser("init", help="scaffold a scenario folder")
     n.add_argument("dir")
 
@@ -237,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_init(a)
         if a.cmd == "settings":
             return cmd_settings(a)
+        if a.cmd == "calibrate":
+            return cmd_calibrate(a)
         return asyncio.run({"run": cmd_run, "compare": cmd_compare, "report": cmd_report, "interview": cmd_interview}[a.cmd](a))
     except ZerkaloLLMError as e:
         print(f"LLM error: {e}", file=sys.stderr)
