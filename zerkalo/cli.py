@@ -24,6 +24,7 @@ from .settings import (
     settings_path,
 )
 from .simulation import Simulation, run_dir
+from .uncertainty import run_with_intervals
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
 
@@ -90,7 +91,8 @@ async def cmd_run(a) -> int:
     await sim.setup()
     print(f"· populated {len(sim.agents)} agents ({sum(x.is_llm for x in sim.agents)} LLM-driven), "
           f"{sim.graph.number_of_edges()} follow ties\n· rehearsing:")
-    res = await sim.run(progress=_progress)
+    n_seeds = a.seeds if a.seeds is not None else (10 if a.mock else 1)
+    res, _ = await run_with_intervals(sim, sim.premise, n_seeds, progress=_progress)
     out = res.save(run_dir(a.out, sc))
     announce(out, sc)
     print("· reading the forecast …", flush=True)
@@ -220,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("scenario")
     r.add_argument("--out", default="runs")
     r.add_argument("--rounds", type=int)
+    r.add_argument("--seeds", type=int, help="re-run under N random seeds for forecast intervals (default 10 with --mock, else 1)")
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
     _add_geo_flag(r)
 

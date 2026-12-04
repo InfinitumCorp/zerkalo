@@ -293,10 +293,14 @@ class MockLLM:
             return AgentAction(action=act, target_post_id=tgt, text=txt, new_stance=new, reasoning="[mock]")
         if schema is ForecastReport:
             m = hint.get("metrics", {})
+            iv = (m.get("intervals") or {}).get("metrics", {}).get("final_support")
+            width = (iv["p90"] - iv["p10"]) if iv else None
+            conf = "low" if width is None or width > 0.12 else "medium" if width > 0.05 else "high"
+            spread = f" (p10-p90 {iv['p10']:.0%}-{iv['p90']:.0%})" if iv else " (single seed: spread unknown)"
             return ForecastReport(
                 headline=f"[mock] Support moves to {m.get('final_support', 0):.0%}",
-                predicted_outcome=f"[mock] {m.get('final_support', 0):.0%} support, {m.get('final_oppose', 0):.0%} oppose.",
-                confidence="low",
+                predicted_outcome=f"[mock] {m.get('final_support', 0):.0%} support{spread}, {m.get('final_oppose', 0):.0%} oppose.",
+                confidence=conf,
                 key_drivers=["[mock] reach of the source", "[mock] high-influence early adopters"],
                 resistant_groups=["[mock] most certain segment"],
                 tipping_points=[f"[mock] round {m.get('tipping_round', '?')}"],

@@ -29,11 +29,33 @@ Premise tested: {json.dumps(summary['premise'], ensure_ascii=False)}
 
 Support/oppose by round: {curve}
 Summary metrics: {json.dumps({k: v for k, v in summary.items() if k not in ('top_posts', 'biggest_movers', 'premise')}, ensure_ascii=False)}
+{interval_note(summary)}
 Most engaged posts: {json.dumps(summary['top_posts'], ensure_ascii=False)}
 Biggest movers: {json.dumps(summary['biggest_movers'], ensure_ascii=False)}
 
 Fill every field. narrative: 3-6 short paragraphs of Markdown explaining how opinion moved and why."""
     return await llm.structured(SYSTEM, prompt, ForecastReport, role="analyst", hint={"metrics": summary})
+
+
+def _pct(m: dict) -> str:
+    return f"{m['mean']:.0%} (p10-p90 {m['p10']:.0%}-{m['p90']:.0%})"
+
+
+def interval_line(summary: dict) -> str:
+    iv = summary.get("intervals")
+    if not iv:
+        return ""
+    m = iv["metrics"]
+    return (f"Across {iv['n_seeds']} seeds: support {_pct(m['final_support'])}, oppose {_pct(m['final_oppose'])}, "
+            f"exposure {_pct(m['exposure'])}; tipped in {iv['tipping_round']['share_tipped']:.0%} of runs.")
+
+
+def interval_note(summary: dict) -> str:
+    line = interval_line(summary)
+    if not line:
+        return "Forecast intervals: not computed (single seed). Say plainly that spread is unknown."
+    return (f"Forecast intervals (seed-to-seed spread of the simulation only): {line} "
+            "State the p10-p90 range, not just the point value, and do not claim more precision than the spread allows.")
 
 
 def to_markdown(summary: dict, fc: ForecastReport) -> str:
@@ -54,6 +76,7 @@ def to_markdown(summary: dict, fc: ForecastReport) -> str:
 | Exposure to premise | {summary['exposure']:.0%} |
 | Tipping round | {summary['tipping_round'] or '—'} |
 | Confidence | {fc.confidence} |
+{('| Spread | ' + interval_line(summary) + ' |') if summary.get('intervals') else ''}
 | Public | {summary['agents']} agents ({summary['llm_agents']} LLM-driven), {summary['rounds']} rounds |
 
 ## Predicted outcome
@@ -114,6 +137,7 @@ def to_html(summary: dict, fc: ForecastReport, timeline: list[dict]) -> str:
     posts = "".join(f"<li><b>{e(p['author'])}</b> <span class='m'>r{p['round']} · {p['engagement']} eng · {p['stance']:+.2f}</span><br>{e(p['text'])}</li>"
                     for p in summary["top_posts"])
     pr = summary["premise"] or {}
+    iv_html = f'<p class="m">{e(interval_line(summary))}</p>' if summary.get('intervals') else ''
     narrative = "".join(f"<p>{e(par)}</p>" for par in fc.narrative.split("\n\n") if par.strip())
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Zerkalo forecast</title><style>
@@ -136,6 +160,7 @@ ul{{padding-left:18px}}.posts li{{margin-bottom:12px}}.m{{color:var(--m);font-si
 <div class="stats"><div><span class="k">Support</span><b>{summary['final_support']:.0%}</b><span class="m">from {summary['baseline_support']:.0%} ({summary['support_delta']:+.0%})</span></div>
 <div><span class="k">Oppose</span><b>{summary['final_oppose']:.0%}</b></div><div><span class="k">Exposure</span><b>{summary['exposure']:.0%}</b></div>
 <div><span class="k">Confidence</span><b>{e(fc.confidence)}</b></div></div>
+{iv_html}
 {_chart(timeline)}
 <p class="leg k"><span style="color:#0a7a33">━ support</span><span>┅ oppose</span><span>━ exposure</span></p>
 <h2>Predicted outcome</h2><p>{e(fc.predicted_outcome)}</p>

@@ -71,6 +71,7 @@ class RunResult:
     timeline: list[dict]
     usage: dict = field(default_factory=dict)
     failures: int = 0
+    intervals: dict | None = None
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -113,6 +114,7 @@ class RunResult:
                                 "from": round(a.initial_stance, 2), "to": round(a.stance, 2)} for a in movers],
             "llm_failures": self.failures,
             "usage": self.usage,
+            **({"intervals": self.intervals} if self.intervals else {}),
         }
 
     # ---- persistence ----------------------------------------------------------
