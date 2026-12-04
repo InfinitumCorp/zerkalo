@@ -12,6 +12,8 @@ def geo_routing_off(monkeypatch, tmp_path):
     monkeypatch.setenv("ZERKALO_SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.delenv("INFINITUM_GEO_ENABLED", raising=False)
     monkeypatch.delenv("ZERKALO_GEO_DIR", raising=False)
+    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_PROVIDERS_JSON", "AI_PROVIDERS_FILE", "ZERKALO_LLM", "ZERKALO_OPEN_WEIGHTS_URL"):
+        monkeypatch.delenv(k, raising=False)  # keep tests hermetic: no real backend from the host env
     set_cli_geo_override(None)
     yield
     set_cli_geo_override(None)
