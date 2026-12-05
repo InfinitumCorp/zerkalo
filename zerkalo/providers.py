@@ -137,17 +137,25 @@ class ConfiguredLLM:
         small = [i for i in ids if _SMALL.search(i)]
         return small + [i for i in ids if i not in small] if role == "agent" else [i for i in ids if i not in small] + small
 
-    def _call(self, model: str, system: str, messages: list[dict], schema: dict | None) -> tuple[str, dict]:
+    def _call(self, model: str, system: str, messages: list[dict], schema: dict | None) -> tuple[str | None, dict]:
+        """Post one completion. Returns ``(text, raw)`` where ``text`` is None when the 200
+        body carries no usable content (empty choices list, missing message, blank text) so
+        the caller fails over to the next model / fallback like ``GoogleLLM`` does."""
         s = self.spec
         if s.kind == "anthropic":
             sys_ = system + (f"\n\nReply with ONLY a JSON object matching this JSON Schema:\n{json.dumps(schema)}" if schema else "")
             out = self._post(f"{s.base_url}/messages", _auth(s), {"model": model, "max_tokens": 16000, **to_anthropic(sys_, messages)})
-            return anthropic_text(out), anthropic_usage(out)
+            text = anthropic_text(out)
+            return (text if text else None), anthropic_usage(out)
         body: dict[str, Any] = {"model": model, "messages": [{"role": "system", "content": system}, *messages]}
         if schema:
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "output", "schema": schema}}
         out = self._post(f"{s.base_url}/chat/completions", _auth(s), body)
-        return str(out.get("choices", [{}])[0].get("message", {}).get("content") or ""), out
+        choices = out.get("choices", [])
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return None, out
+        content = choices[0].get("message", {}).get("content")
+        return (str(content) if content else None), out
 
     async def _chat(self, role: Role, system: str, messages: list[dict], schema: dict | None) -> str | None:
         from .llm import _usage
@@ -156,8 +164,12 @@ class ConfiguredLLM:
             try:
                 async with self.sem:
                     text, raw = await asyncio.to_thread(self._call, model, system, messages, schema)
-                self.usage.add(_usage(raw))
-                return strip_thoughts(text)
+                if text is not None:
+                    cleaned = strip_thoughts(text)
+                    if cleaned:
+                        self.usage.add(_usage(raw))
+                        return cleaned
+                self._cool[model] = self._clock() + DEFAULT_COOLDOWN
             except GoogleAPIError as e:
                 self._cool[model] = self._clock() + _cooldown(e)
             except Exception:  # noqa: BLE001 - timeout / transport / odd body: next model

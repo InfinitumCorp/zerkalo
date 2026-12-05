@@ -141,6 +141,33 @@ def test_503_cools_a_minute_and_bad_json_falls_through(monkeypatch):
     assert GoogleAPIError(503, "high demand").cooldown == 60
 
 
+def test_empty_200_body_fails_over_not_empty_string(monkeypatch):
+    """A 200 with no usable content (empty choices / blank text) must fail over to the
+    next model and then the fallback, never return an empty string (matches GoogleLLM)."""
+    from zerkalo.providers import ConfiguredLLM
+
+    tried = []
+
+    def post(url, headers, body):
+        tried.append(body["model"])
+        return {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+
+    nxt = Base()
+    no_content = ConfiguredLLM(spec(OPENAI, monkeypatch), M, nxt, post=post)
+    assert asyncio.run(no_content.text("s", [{"role": "user", "content": "q"}], role="agent")) == "base"
+    assert asyncio.run(no_content.structured("s", "q", Note, role="agent")).headline == "base"
+    # the empty-200 model is cooled down after the first failure, so structured() never
+    # retries it and both go straight to the fallback; nothing returned an empty string
+    assert nxt.calls == 2 and tried == ["small"]
+
+    # blank (non-empty) content string is also treated as empty content
+    tried.clear()
+    blank = ConfiguredLLM(spec(OPENAI, monkeypatch), M, Base(),
+                          post=lambda u, h, b: tried.append("blank") or {"choices": [{"message": {"content": "  "}}]})
+    assert asyncio.run(blank.text("s", [{"role": "user", "content": "q"}], role="agent")) == "base"
+    assert tried == ["blank"]
+
+
 def test_json_from_text_finds_object_in_prose_with_braces():
     from zerkalo.providers import json_from_text
 
