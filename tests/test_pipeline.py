@@ -8,7 +8,6 @@ from zerkalo.cli import main
 from zerkalo.compare import compare, rank
 from zerkalo.config import Premise, load_scenario
 from zerkalo.llm import MockLLM
-from zerkalo.network import build_graph
 from zerkalo.personas import _allocate
 from zerkalo.report import generate
 from zerkalo.simulation import Simulation
@@ -99,6 +98,35 @@ def test_cli_end_to_end(tmp_path, capsys):
     assert "mock" in capsys.readouterr().out
     assert main(["init", str(tmp_path / "new")]) == 0
     assert load_scenario(tmp_path / "new" / "scenario.yaml").premise is not None
+
+
+def test_cli_rejects_non_positive_rounds(tmp_path):
+    with pytest.raises(SystemExit) as ei:  # argparse usage error, exit code 2
+        main(["run", str(EXAMPLE), "--mock", "--rounds", "0", "--out", str(tmp_path)])
+    assert ei.value.code == 2
+    with pytest.raises(SystemExit):
+        main(["run", str(EXAMPLE), "--mock", "--rounds", "-3"])
+
+
+def test_cli_clean_errors_for_missing_run_and_agent(tmp_path, capsys):
+    miss = tmp_path / "does-not-exist"
+    assert main(["interview", str(miss), "--agent", "0", "--ask", "hi", "--mock"]) == 2
+    assert "not found" in capsys.readouterr().err.lower()
+    assert main(["report", str(miss), "--mock"]) == 2
+    err = capsys.readouterr().err.lower()
+    assert "not found" in err and "traceback" not in err
+
+    res = run(Simulation(small(), MockLLM()).run())
+    out = res.save(tmp_path / "r1")
+    assert main(["interview", str(out), "--agent", "9999", "--ask", "hi", "--mock"]) == 2
+    assert "no agent" in capsys.readouterr().err.lower()
+
+
+def test_interview_piped_stdin_quits_cleanly(tmp_path, monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda *a: (_ for _ in ()).throw(EOFError))
+    res = run(Simulation(small(), MockLLM()).run())
+    out = res.save(tmp_path / "r1")
+    assert main(["interview", str(out), "--agent", "0", "--mock"]) == 0  # EOF ends the loop, no traceback
 
 
 def test_seed_file_cannot_escape(tmp_path):

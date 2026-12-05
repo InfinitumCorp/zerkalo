@@ -64,6 +64,16 @@ def _bar(v: float, w: int = 24) -> str:
     return "█" * k + "·" * (w - k)
 
 
+def _positive_int(text: str) -> int:
+    try:
+        v = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from None
+    if v < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer (>= 1)")
+    return v
+
+
 def _progress(snap: dict) -> None:
     print(f"  round {snap['round']:>2}  support {_bar(snap['support'])} {snap['support']:>5.0%}  "
           f"oppose {snap['oppose']:>5.0%}  exposed {snap['exposed']:>5.0%}", flush=True)
@@ -129,7 +139,11 @@ async def cmd_report(a) -> int:
     from .config import Models
     geo_routing_enabled(sc)
     llm = make_llm(sc.models if sc else Models(), a.mock)
-    fc = await generate(path, llm)
+    try:
+        fc = await generate(path, llm)
+    except FileNotFoundError as e:
+        print(f"not found: {e.filename or path}", file=sys.stderr)
+        return 2
     annotate_saved_run(path, sc)
     announce(path, sc)
     print(f"{fc.headline}\n{path / 'report.html'}")
@@ -140,12 +154,22 @@ async def cmd_interview(a) -> int:
     path = Path(a.run)
     from .config import Models
     llm = make_llm(Models(), a.mock)
-    agent = load_agent(path, a.agent)
+    try:
+        agent = load_agent(path, a.agent)
+    except FileNotFoundError:
+        print(f"not found: {path}", file=sys.stderr)
+        return 2
+    except KeyError as e:
+        print(e.args[0], file=sys.stderr)
+        return 2
     print(f"Interviewing {agent['name']} ({agent['segment']}, stance {agent['stance']:+.2f}). Empty line to quit.")
     history: list[dict] = []
     questions = [a.ask] if a.ask else None
     while True:
-        q = questions.pop(0) if questions else (None if a.ask else input("you › ").strip())
+        try:
+            q = questions.pop(0) if questions else (None if a.ask else input("you › ").strip())
+        except EOFError:  # piped stdin (scripts): stop the interview cleanly
+            break
         if not q:
             break
         history.append({"role": "user", "content": q})
@@ -195,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="simulate one scenario and write a forecast")
     r.add_argument("scenario")
     r.add_argument("--out", default="runs")
-    r.add_argument("--rounds", type=int)
+    r.add_argument("--rounds", type=_positive_int)
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
     _add_geo_flag(r)
 
