@@ -11,7 +11,6 @@ import pytest
 from zerkalo.cli import main
 from zerkalo.config import Scenario, load_scenario
 from zerkalo.geo import (
-    announce,
     parse_geoip,
     parse_geosite,
     GeoDB,
