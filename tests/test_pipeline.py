@@ -100,6 +100,36 @@ def test_cli_end_to_end(tmp_path, capsys):
     assert load_scenario(tmp_path / "new" / "scenario.yaml").premise is not None
 
 
+def test_cli_clean_errors_for_bad_scenario_files(tmp_path, capsys):
+    """run on a missing, empty, or schema-incomplete scenario returns rc 2 with a
+    clear message instead of an unhandled traceback (TypeError / YAMLError /
+    ValidationError / FileNotFoundError were all leaking out of load_scenario)."""
+    from zerkalo.config import ScenarioError
+
+    missing = tmp_path / "nope.yaml"
+    assert main(["run", str(missing), "--mock"]) == 2
+    assert "scenario error" in capsys.readouterr().err.lower() and "traceback" not in capsys.readouterr().err.lower()
+
+    empty = tmp_path / "empty.yaml"
+    empty.write_text("", encoding="utf-8")
+    assert main(["run", str(empty), "--mock"]) == 2
+    assert "mapping" in capsys.readouterr().err.lower()
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("name: [\n", encoding="utf-8")
+    assert main(["run", str(bad), "--mock"]) == 2
+    assert "invalid yaml" in capsys.readouterr().err.lower()
+
+    incomplete = tmp_path / "incomplete.yaml"
+    incomplete.write_text("name: x\ncontext: hi\n", encoding="utf-8")  # missing proposition
+    assert main(["run", str(incomplete), "--mock"]) == 2
+    assert "missing" in capsys.readouterr().err.lower()
+
+    # and load_scenario raises a ScenarioError, not a raw traceback type
+    with pytest.raises(ScenarioError):
+        load_scenario(incomplete)
+
+
 def test_cli_rejects_non_positive_rounds(tmp_path):
     with pytest.raises(SystemExit) as ei:  # argparse usage error, exit code 2
         main(["run", str(EXAMPLE), "--mock", "--rounds", "0", "--out", str(tmp_path)])

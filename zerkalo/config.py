@@ -6,7 +6,11 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
+
+class ScenarioError(ValueError):
+    """A scenario file that is missing, malformed, or fails schema validation."""
 
 
 class Premise(BaseModel):
@@ -91,7 +95,19 @@ class Scenario(BaseModel):
 
 def load_scenario(path: str | Path) -> Scenario:
     path = Path(path)
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    sc = Scenario(**data)
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as e:
+        raise ScenarioError(f"scenario not readable: {path}: {e.strerror or e}") from e
+    try:
+        data = yaml.safe_load(raw)
+    except yaml.YAMLError as e:
+        raise ScenarioError(f"invalid YAML in {path}: {e}") from e
+    if not isinstance(data, dict):
+        raise ScenarioError(f"scenario must be a YAML mapping of fields, got: {type(data).__name__}")
+    try:
+        sc = Scenario(**data)
+    except ValidationError as e:
+        raise ScenarioError(f"scenario is missing/invalid fields: {e.errors()}") from e
     sc.base_dir = path.parent
     return sc

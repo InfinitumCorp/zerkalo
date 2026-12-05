@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__
 from .compare import compare, rank
-from .config import load_scenario
+from .config import ScenarioError, load_scenario
 from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent
 from .llm import ZerkaloLLMError, make_llm
@@ -267,6 +267,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except GeoSettingsError as e:
         print(str(e), file=sys.stderr)
+        return 2
+    except ScenarioError as e:
+        print(f"scenario error: {e}", file=sys.stderr)
         return 2
 
 
