@@ -167,6 +167,18 @@ def test_structured_ok_and_bad_json_falls_back():
     assert run(g.structured("s", "p", Note, role="agent")).headline == "fb"
 
 
+def test_malformed_200_bodies_fall_back_instead_of_crashing():
+    """A 200 response with no usable choices (filtered completion, gateway quirk)
+    must fail over to the product backend, never raise IndexError."""
+    for body in ({"choices": []}, {}, {"choices": ["oops"]}, {"choices": [{"message": {}}]}):
+        fb = Fallback()
+        g = llm(lambda u, h, b: body, fb)
+        assert run(g.text("s", [], role="agent")) == "fallback"
+        assert run(g.structured("s", "p", Note, role="agent")).headline == "fb"
+        assert fb.calls == 2
+        assert g.usage.calls == 2  # tokens were consumed even though the body was unusable
+
+
 def test_list_failure_uses_static_fallback():
     seen = []
 

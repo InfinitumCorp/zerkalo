@@ -58,6 +58,30 @@ def test_structured_raises_on_garbage():
         run(llm.structured("s", "p", Note, role="agent"))
 
 
+@pytest.mark.parametrize("body", [
+    {"choices": []},            # content-filtered completion
+    {},                         # gateway stripped the body
+    {"choices": ["oops"]},      # non-dict choice
+    {"choices": [{"delta": {"role": "assistant"}}]},  # no message object
+    {"choices": [{"message": {"content": None}}]},
+])
+def test_malformed_200_bodies_raise_zerkalo_error(body):
+    """A 200 response with no usable choices must surface as ZerkaloLLMError
+    (rule fallback / chain failover), never an IndexError that crashes a run."""
+    llm = make([], lambda b: body)
+    with pytest.raises(ZerkaloLLMError):
+        run(llm.text("s", [{"role": "user", "content": "go"}], role="agent"))
+    with pytest.raises(ZerkaloLLMError):
+        run(llm.structured("s", "p", Note, role="agent"))
+
+
+def test_empty_content_string_is_honest_not_crash():
+    llm = make([], lambda b: {"choices": [{"message": {"content": ""}}]})
+    assert run(llm.text("s", [], role="agent")) == ""
+    with pytest.raises(ZerkaloLLMError):  # structured cannot validate ""
+        run(llm.structured("s", "p", Note, role="agent"))
+
+
 def test_agent_action_schema_round_trip():
     llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps({"action": "comment", "target_post_id": 7, "text": "hm", "new_stance": 0.1, "reasoning": "r"})}}]})
     act = run(llm.structured("s", "p", AgentAction, role="agent"))

@@ -129,6 +129,20 @@ class ClaudeLLM:
         return "".join(b.text for b in resp.content if b.type == "text")
 
 
+def _choice_text(out: dict) -> str:
+    """Message content of the first choice. Raises ZerkaloLLMError when a 200 body
+    carries no choices / no content (filtered completions, gateway quirks), so
+    callers fail over or fall back instead of crashing on an IndexError."""
+    choices = out.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise ZerkaloLLMError(f"model server returned no choices: {str(out)[:200]}")
+    msg = choices[0].get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if content is None:
+        raise ZerkaloLLMError(f"model server returned no message content: {str(out)[:200]}")
+    return str(content)
+
+
 # ---------------------------------------------------------------------------- Open weights
 
 OPEN_WEIGHTS_URL = "http://localhost:11434/v1"
@@ -192,7 +206,7 @@ class OpenWeightsLLM:
         ]
         out = await self._chat(model, messages, {"type": "json_schema", "json_schema": {"name": "output", "schema": schema.model_json_schema()}})
         self.usage.add(_usage(out))
-        text = self._answer(out.get("choices", [{}])[0].get("message", {}).get("content", ""))
+        text = self._answer(_choice_text(out))
         try:
             # json_from_text also accepts fenced/wrapped JSON; some servers drop
             # response_format and models answer inside a ```json fence anyway.
@@ -206,7 +220,7 @@ class OpenWeightsLLM:
         model = self._cfg(role)
         out = await self._chat(model, [{"role": "system", "content": system}, *messages])
         self.usage.add(_usage(out))
-        return self._answer(out.get("choices", [{}])[0].get("message", {}).get("content", ""))
+        return self._answer(_choice_text(out))
 
 
 def _usage(out: dict) -> Any:

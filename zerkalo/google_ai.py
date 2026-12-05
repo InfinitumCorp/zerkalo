@@ -266,9 +266,15 @@ class GoogleLLM:
         return None
 
     @staticmethod
-    def _content(out: dict) -> str:
-        text = out.get("choices", [{}])[0].get("message", {}).get("content", "")
-        return strip_thoughts("" if text is None else str(text))
+    def _content(out: dict) -> str | None:
+        """Clean text of the first choice; None when a 200 body carries no choices
+        or no content (filtered completions, gateway quirks) so the caller fails over."""
+        choices = out.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return None
+        msg = choices[0].get("message")
+        text = msg.get("content") if isinstance(msg, dict) else None
+        return None if text is None else strip_thoughts(str(text))
 
     async def structured(self, system, prompt, schema, *, role, hint=None):
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
@@ -276,21 +282,25 @@ class GoogleLLM:
         out = await self._chat(role, messages, fmt)
         if out is not None:
             self.usage.add(_usage(out))
-            try:
-                # json_from_text also accepts fenced/wrapped JSON; free models often
-                # answer inside a ```json fence even with response_format set.
-                from .providers import json_from_text
+            text = self._content(out)
+            if text is not None:
+                try:
+                    # json_from_text also accepts fenced/wrapped JSON; free models often
+                    # answer inside a ```json fence even with response_format set.
+                    from .providers import json_from_text
 
-                return schema.model_validate(json_from_text(self._content(out)))
-            except Exception:  # noqa: BLE001 - bad JSON from the free model: let the fallback answer
-                pass
+                    return schema.model_validate(json_from_text(text))
+                except Exception:  # noqa: BLE001 - bad JSON from the free model: let the fallback answer
+                    pass
         return await self.fallback.structured(system, prompt, schema, role=role, hint=hint)
 
     async def text(self, system, messages, *, role, hint=None):
         out = await self._chat(role, [{"role": "system", "content": system}, *messages], None)
         if out is not None:
             self.usage.add(_usage(out))
-            return self._content(out)
+            text = self._content(out)
+            if text is not None:
+                return text
         return await self.fallback.text(system, messages, role=role, hint=hint)
 
 
