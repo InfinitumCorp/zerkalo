@@ -11,7 +11,7 @@ import random
 from dataclasses import asdict, dataclass, field
 
 from .config import Scenario
-from .llm import CITIES, FIRST, JOBS, LAST, LLM
+from .llm import CITIES, FIRST, JOBS, LAST, LLM, ZerkaloLLMError
 from .schemas import PersonaBatch, WorldModel, clamp
 
 SYSTEM = (
@@ -82,8 +82,13 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
             if len(out) >= n:
                 break
             k = min(10, n - len(out))
-            batch = await llm.structured(SYSTEM, prompt.replace(f"Write {n}", f"Write {k}"), PersonaBatch, role="analyst",
-                                         hint={"n": k, "baseline_stance": seg.baseline_stance})
+            try:
+                batch = await llm.structured(SYSTEM, prompt.replace(f"Write {n}", f"Write {k}"), PersonaBatch, role="analyst",
+                                             hint={"n": k, "baseline_stance": seg.baseline_stance})
+            except ZerkaloLLMError:
+                # Setup must survive a rate-limited / refusing backend: the procedural
+                # crowd below exists to fill whatever the LLM could not deliver.
+                break
             out.extend(batch.personas[:k])
         return [(seg, p) for p in out]
 

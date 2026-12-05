@@ -59,3 +59,19 @@ def test_empty_llm_batches_still_yield_a_full_procedural_public():
     agents = run(build_population(scenario(30, 12), world(), EmptyLLM()))
     assert len(agents) == 30
     assert all(not a.is_llm for a in agents)
+
+
+def test_failing_persona_llm_does_not_abort_setup():
+    """A rate-limited or refusing backend raises ZerkaloLLMError: setup must survive it
+    and let the procedural crowd fill the public, exactly as per-agent decisions do."""
+    from zerkalo.llm import ZerkaloLLMError
+
+    class RateLimited(MockLLM):
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            if role == "analyst":
+                raise ZerkaloLLMError("rate limited after retries")
+            return await super().structured(system, prompt, schema, role=role, hint=hint)
+
+    agents = run(build_population(scenario(24, 8), world(), RateLimited()))
+    assert len(agents) == 24
+    assert sum(a.is_llm for a in agents) == 0
