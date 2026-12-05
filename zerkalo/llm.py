@@ -185,8 +185,6 @@ class OpenWeightsLLM:
         return re.sub(r"<think>[\s\S]*?</think>", "", "" if text is None else str(text)).strip()
 
     async def structured(self, system, prompt, schema, *, role, hint=None):
-        import json as _json
-
         model = self._cfg(role)
         messages = [
             {"role": "system", "content": system},
@@ -196,7 +194,11 @@ class OpenWeightsLLM:
         self.usage.add(_usage(out))
         text = self._answer(out.get("choices", [{}])[0].get("message", {}).get("content", ""))
         try:
-            return schema.model_validate(_json.loads(text))
+            # json_from_text also accepts fenced/wrapped JSON; some servers drop
+            # response_format and models answer inside a ```json fence anyway.
+            from .providers import json_from_text
+
+            return schema.model_validate(json_from_text(text))
         except Exception as e:  # noqa: BLE001
             raise ZerkaloLLMError(f"open-weight model returned no valid {schema.__name__} JSON: {e}") from e
 

@@ -277,7 +277,11 @@ class GoogleLLM:
         if out is not None:
             self.usage.add(_usage(out))
             try:
-                return schema.model_validate(json.loads(self._content(out)))
+                # json_from_text also accepts fenced/wrapped JSON; free models often
+                # answer inside a ```json fence even with response_format set.
+                from .providers import json_from_text
+
+                return schema.model_validate(json_from_text(self._content(out)))
             except Exception:  # noqa: BLE001 - bad JSON from the free model: let the fallback answer
                 pass
         return await self.fallback.structured(system, prompt, schema, role=role, hint=hint)
