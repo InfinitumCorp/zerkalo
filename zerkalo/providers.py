@@ -90,8 +90,20 @@ def json_from_text(text: str) -> Any:
     try:
         return json.loads(t)
     except ValueError:
-        s, e = t.find("{"), t.rfind("}")
-        return json.loads(t[s:e + 1])
+        pass
+    # The text is prose with an object in it. Find the first '{' whose balanced span
+    # actually parses — a naive first-{…last-} slice breaks when the prose itself
+    # contains braces ('{"c": 3} trailing words }') or precedes the real answer.
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(t):
+        if ch != "{":
+            continue
+        try:
+            obj, _ = dec.raw_decode(t[i:])
+            return obj
+        except ValueError:
+            continue
+    raise ValueError("no JSON object found")
 
 
 class ConfiguredLLM:

@@ -139,3 +139,20 @@ def test_503_cools_a_minute_and_bad_json_falls_through(monkeypatch):
     llm = ConfiguredLLM(spec(OPENAI, monkeypatch), M, Base(), post=lambda u, h, b: {"choices": [{"message": {"content": "no json"}}]})
     assert asyncio.run(llm.structured("s", "p", Note, role="analyst")).headline == "base"
     assert GoogleAPIError(503, "high demand").cooldown == 60
+
+
+def test_json_from_text_finds_object_in_prose_with_braces():
+    from zerkalo.providers import json_from_text
+
+    # valid JSON followed by prose that itself contains a closing brace
+    assert json_from_text('{"c": 3} trailing words }') == {"c": 3}
+    # prose braces before the real answer
+    assert json_from_text("text { with brace then {\"b\": 2}") == {"b": 2}
+    # fenced and plain still parse; nested objects survive
+    assert json_from_text('```json\n{"a": 1}\n```') == {"a": 1}
+    assert json_from_text("Sure! {'no': 1}".replace("'", '"')) == {"no": 1}
+    assert json_from_text('{"a": {"b": [1, 2]}} extra') == {"a": {"b": [1, 2]}}
+    import pytest
+
+    with pytest.raises(ValueError):
+        json_from_text("noise, no object here")
