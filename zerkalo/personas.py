@@ -63,7 +63,7 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
     segs = world.segments
     n_llm = min(sc.n_llm_agents, sc.n_agents)
     llm_counts = _allocate(n_llm, [s.share for s in segs])
-    crowd_counts = _allocate(sc.n_agents - n_llm, [s.share for s in segs])
+    MAX_TOP_UPS = 3
 
     async def llm_batch(seg, n):
         if n == 0:
@@ -78,7 +78,9 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
             "media_diet = channels they actually use; voice = how they write online (a few words)."
         )
         out: list = []
-        while len(out) < n:  # the model may return fewer than asked; top up
+        for _ in range(MAX_TOP_UPS):  # the model may return fewer than asked; top up, but never spin forever
+            if len(out) >= n:
+                break
             k = min(10, n - len(out))
             batch = await llm.structured(SYSTEM, prompt.replace(f"Write {n}", f"Write {k}"), PersonaBatch, role="analyst",
                                          hint={"n": k, "baseline_stance": seg.baseline_stance})
@@ -86,6 +88,9 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
         return [(seg, p) for p in out]
 
     drafts = [d for chunk in await asyncio.gather(*(llm_batch(s, c) for s, c in zip(segs, llm_counts))) for d in chunk]
+    # Whatever the LLM failed to deliver is made up by the procedural crowd, so the
+    # public always totals n_agents even when persona batches come back short.
+    crowd_counts = _allocate(sc.n_agents - len(drafts), [s.share for s in segs])
 
     agents: list[Agent] = []
     for seg, p in drafts:

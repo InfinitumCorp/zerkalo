@@ -1,0 +1,61 @@
+"""Population building survives a misbehaving persona LLM (short or empty batches)."""
+
+from __future__ import annotations
+
+import asyncio
+
+from zerkalo.config import Scenario
+from zerkalo.llm import MockLLM
+from zerkalo.personas import build_population
+from zerkalo.schemas import PersonaBatch, WorldModel
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def scenario(n_agents, n_llm) -> Scenario:
+    return Scenario(name="t", proposition="p", n_agents=n_agents, n_llm_agents=n_llm)
+
+
+def world():
+    return run(MockLLM().structured("s", "p", WorldModel, role="analyst", hint={}))
+
+
+def test_population_totals_n_agents_with_mock_llm():
+    sc = scenario(60, 10)
+    agents = run(build_population(sc, world(), MockLLM()))
+    assert len(agents) == 60
+    assert sum(a.is_llm for a in agents) == 10
+
+
+def test_short_llm_batches_are_topped_up_not_looping():
+    """Model returns 1 persona per call even when 5 are asked: top-ups bound the retries."""
+    calls = {"n": 0}
+
+    class ShortLLM(MockLLM):
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            out = await super().structured(system, prompt, schema, role=role, hint=hint)
+            calls["n"] += 1
+            if schema is PersonaBatch:
+                return PersonaBatch(personas=out.personas[:1])
+            return out
+
+    agents = run(build_population(scenario(40, 8), world(), ShortLLM()))
+    assert len(agents) == 40
+    assert len(agents) == sum(a.is_llm for a in agents) + sum(not a.is_llm for a in agents)
+    # first batch + bounded top-ups (never an infinite loop)
+    assert calls["n"] <= 4 * 4
+
+
+def test_empty_llm_batches_still_yield_a_full_procedural_public():
+    class EmptyLLM(MockLLM):
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            out = await super().structured(system, prompt, schema, role=role, hint=hint)
+            if schema is PersonaBatch:
+                return PersonaBatch(personas=[])
+            return out
+
+    agents = run(build_population(scenario(30, 12), world(), EmptyLLM()))
+    assert len(agents) == 30
+    assert all(not a.is_llm for a in agents)

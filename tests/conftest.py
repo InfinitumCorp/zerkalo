@@ -6,6 +6,25 @@ import pytest
 
 from zerkalo.settings import set_cli_geo_override
 
+# Env vars that change which LLM backend `make_llm` builds. Cleared so the
+# suite does not depend on the machine running it (a global GEMINI_API_KEY,
+# AI_PROVIDERS_JSON, ... would otherwise redirect mocked-backend assertions).
+LLM_ENV_VARS = (
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "ZERKALO_LLM",
+    "ZERKALO_OPEN_WEIGHTS_URL",
+    "ZERKALO_OPEN_WEIGHTS_KEY",
+    "AI_PROVIDERS_JSON",
+    "AI_PROVIDERS_FILE",
+)
+
+
+@pytest.fixture(autouse=True)
+def hermetic_llm_env(monkeypatch):
+    for name in LLM_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+
 
 @pytest.fixture(autouse=True)
 def geo_routing_off(monkeypatch, tmp_path):
