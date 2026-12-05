@@ -25,6 +25,9 @@ def variant_dir(out_dir: Path, label: str) -> Path:
 
 
 async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None) -> list[RunResult]:
+    labels = [p.label for p in sc.all_premises()]
+    if len(labels) != len(set(labels)):
+        raise ValueError("premise labels must be unique; two variants would overwrite one run folder")
     base = Simulation(sc, llm)
     await base.setup()
     premises = ([None] if include_baseline else []) + sc.all_premises()

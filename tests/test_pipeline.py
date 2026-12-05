@@ -150,3 +150,15 @@ def test_compare_label_cannot_escape(tmp_path):
     with pytest.raises(ValueError, match="folder name"):
         run(compare(sc, MockLLM(), tmp_path / "cmp", include_baseline=False))
     assert not (tmp_path / "escape").exists()
+
+
+def test_compare_rejects_duplicate_labels(tmp_path):
+    """Two premises sharing a label would save into the same folder: the first variant's
+    whole run would be silently clobbered. Refuse up front."""
+    sc = small()
+    sc.n_agents, sc.rounds = 12, 1
+    sc.premise = Premise(label="A", text="one", stance=0.2)
+    sc.variants = [Premise(label="A", text="two", stance=-0.2)]
+    with pytest.raises(ValueError, match="unique"):
+        run(compare(sc, MockLLM(), tmp_path / "cmp"))
+    assert list((tmp_path / "cmp").rglob("summary.json")) == []
