@@ -17,7 +17,7 @@ class Premise(BaseModel):
     text: str
     stance: float = Field(0.8, description="Direction the premise pushes: -1 oppose … +1 support")
     reach: float = Field(0.15, description="Share of the public that follows the source at injection")
-    inject_round: int = 2
+    inject_round: int = Field(2, ge=1)
 
     @field_validator("stance")
     @classmethod
@@ -81,6 +81,20 @@ class Scenario(BaseModel):
                 raise ValueError(f"duplicate or reserved premise label: {p.label!r} (labels must be unique, and not 'baseline')")
             seen.add(key)
         return self
+
+    @model_validator(mode="after")
+    def _premises_land_in_run(self) -> "Scenario":
+        # A premise injected after the last round never reaches anyone: the variant would silently equal baseline.
+        for p in self.all_premises():
+            if p.inject_round > self.rounds:
+                raise ValueError(f"premise {p.label!r} inject_round {p.inject_round} is after the last round ({self.rounds})")
+        return self
+
+    def with_rounds(self, rounds: int) -> "Scenario":
+        """Copy with a different round count, re-validated (premises must still land inside the run)."""
+        sc = Scenario.model_validate({**self.model_dump(exclude={"base_dir"}), "rounds": rounds})
+        sc.base_dir = self.base_dir
+        return sc
 
     def seed_text(self) -> str:
         root = self.base_dir.resolve()

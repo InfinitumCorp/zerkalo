@@ -62,8 +62,8 @@ def _progress(snap: dict) -> None:
 
 async def cmd_run(a) -> int:
     sc = load_scenario(a.scenario)
-    if a.rounds:
-        sc.rounds = a.rounds
+    if a.rounds is not None:
+        sc = sc.with_rounds(a.rounds)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {sc.name}")
     sim = Simulation(sc, llm)

@@ -224,3 +224,23 @@ def test_world_normalise_sanitises_llm_segments():
     assert len(empty.segments) == 1 and empty.segments[0].share == 1
     zero = normalise(WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[], segments=[seg("z", 0, 0, 0)]))
     assert zero.segments[0].share == 0
+
+
+def test_premise_must_land_inside_run(tmp_path, capsys):
+    from pydantic import ValidationError
+    from zerkalo.config import Scenario
+    base = dict(name="x", proposition="p", rounds=3)
+    with pytest.raises(ValueError, match="after the last round"):
+        Scenario(**base, variants=[{"label": "A", "text": "one", "inject_round": 4}])
+    with pytest.raises(ValidationError):
+        Scenario(**base, variants=[{"label": "A", "text": "one", "inject_round": 0}])
+    sc = Scenario(**base, variants=[{"label": "A", "text": "one", "inject_round": 3}])
+    sc.base_dir = tmp_path
+    longer = sc.with_rounds(5)
+    assert longer.rounds == 5 and longer.base_dir == tmp_path and sc.rounds == 3
+    with pytest.raises(ValueError, match="after the last round"):
+        sc.with_rounds(2)
+    # CLI --rounds override that strands the premise is a clean user error, not a silent baseline copy
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "1", "--out", str(tmp_path / "o")]) == 2
+    assert "after the last round" in capsys.readouterr().err
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "0", "--out", str(tmp_path / "o")]) == 2
