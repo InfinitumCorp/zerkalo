@@ -4,6 +4,8 @@ Every variant runs in the same world, with the same agents, graph and random str
 (common random numbers), so differences in outcome come from the premise alone.
 With seeds > 1 every variant is replayed on the same seeds, ranked by mean support,
 and shown with its min-max range, so a gap can be read against run-to-run noise.
+Seed k of a variant and seed k of the baseline share all randomness, so the table also
+reports the paired difference against baseline and on how many seeds the variant beats it.
 """
 
 from __future__ import annotations
@@ -59,6 +61,14 @@ def supports(r: RunResult) -> list[float]:
     return [r.summary()["final_support"]] + [s["final_support"] for s in r.replicates]
 
 
+def paired(sc: Scenario, r: RunResult, baseline: RunResult) -> tuple[float, int, int]:
+    """Mean per-seed support difference vs baseline, seeds won in the goal's direction, seeds paired."""
+    diffs = [v - b for v, b in zip(supports(r), supports(baseline))]
+    sign = 1 if sc.goal == "increase" else -1
+    wins = sum(1 for d in diffs if sign * d > 0)
+    return statistics.fmean(diffs), wins, len(diffs)
+
+
 def rank(sc: Scenario, results: list[RunResult]) -> list[RunResult]:
     sign = 1 if sc.goal == "increase" else -1
     return sorted(results, key=lambda r: sign * statistics.fmean(supports(r)), reverse=True)
@@ -66,6 +76,8 @@ def rank(sc: Scenario, results: list[RunResult]) -> list[RunResult]:
 
 def table(sc: Scenario, results: list[RunResult]) -> str:
     multi = any(r.replicates for r in results)
+    baseline = next((r for r in results if r.premise is None), None)
+    pair = multi and baseline is not None
     rows = []
     for i, r in enumerate(rank(sc, results), 1):
         s = r.summary()
@@ -74,13 +86,26 @@ def table(sc: Scenario, results: list[RunResult]) -> str:
         sup = supports(r)
         mean = statistics.fmean(sup)
         spread = f" | {min(sup):.0%}–{max(sup):.0%}" if multi else ""
+        if pair:
+            if r is baseline:
+                spread += " | — | —"
+            else:
+                d, wins, n = paired(sc, r, baseline)
+                spread += f" | {d:+.1%} | {wins}/{n}"
         rows.append(f"| {i} | {label} | {mean:.0%}{spread} | {mean - s['baseline_support']:+.0%} | {s['final_oppose']:.0%} "
                     f"| {s['exposure']:.0%} | {s['final_polarization']:.2f} | {text} |")
     if multi:
         n = max(len(supports(r)) for r in results)
-        head = (f"Support is the mean over {n} seeds; Oppose, Exposure and Polarization are from the first seed.\n\n"
-                "| Rank | Variant | Support (mean) | Range | Δ | Oppose | Exposure | Polarization | Premise |\n"
-                "|---|---|---|---|---|---|---|---|---|\n")
+        head = f"Support is the mean over {n} seeds; Oppose, Exposure and Polarization are from the first seed.\n"
+        if pair:
+            head += ("vs baseline is the mean per-seed difference from the baseline run on the same seed; "
+                     f"Wins counts seeds where the variant beats baseline in the goal's direction ({sc.goal}).\n\n"
+                     "| Rank | Variant | Support (mean) | Range | vs baseline | Wins | Δ | Oppose | Exposure "
+                     "| Polarization | Premise |\n"
+                     "|---|---|---|---|---|---|---|---|---|---|---|\n")
+        else:
+            head += ("\n| Rank | Variant | Support (mean) | Range | Δ | Oppose | Exposure | Polarization | Premise |\n"
+                     "|---|---|---|---|---|---|---|---|---|\n")
     else:
         head = ("| Rank | Variant | Support | Δ | Oppose | Exposure | Polarization | Premise |\n"
                 "|---|---|---|---|---|---|---|---|\n")

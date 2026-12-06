@@ -55,7 +55,8 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml
 # A/B test every premise in the scenario, plus a no-premise baseline
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report
 
-# replay each variant on 5 seeds; rank by mean support and show the min-max range
+# replay each variant on 5 seeds; rank by mean support, show the min-max range and the
+# paired difference vs baseline (same seed) with how many seeds each variant wins
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --seeds 5
 
 # question an agent from a finished run

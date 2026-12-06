@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from zerkalo.cli import main
-from zerkalo.compare import compare, rank
+from zerkalo.compare import compare, paired, rank, supports, table
 from zerkalo.config import Premise, load_scenario
 from zerkalo.llm import MockLLM
 from zerkalo.network import build_graph
@@ -273,7 +273,19 @@ def test_compare_over_seeds(tmp_path, capsys):
     reps = json.loads((tmp_path / "cmp" / "baseline" / "replicates.json").read_text(encoding="utf-8"))
     assert [s["run_seed"] for s in reps] == [sc.random_seed, sc.random_seed + 1, sc.random_seed + 2]
     md = (tmp_path / "cmp" / "comparison.md").read_text(encoding="utf-8")
-    assert "mean over 3 seeds" in md and "| Range |" in md
+    assert "mean over 3 seeds" in md and "| Range |" in md and "| vs baseline | Wins |" in md
+    by = {(r.premise.label if r.premise else "baseline"): r for r in results}
+    for label, r in by.items():
+        if label == "baseline":
+            continue
+        d, wins, n = paired(sc, r, by["baseline"])
+        diffs = [v - b for v, b in zip(supports(r), supports(by["baseline"]))]
+        assert n == 3 and d == pytest.approx(sum(diffs) / 3)
+        assert wins == sum(1 for x in diffs if (x > 0 if sc.goal == "increase" else x < 0))
+        assert f"| {label} |" in md and f"| {d:+.1%} | {wins}/3 |" in md
+    # without a baseline there is nothing to pair against
+    no_base = run(compare(sc, MockLLM(), tmp_path / "nb", include_baseline=False, seeds=2))
+    assert "vs baseline" not in table(sc, no_base) and "| Range |" in table(sc, no_base)
     with pytest.raises(ValueError):
         run(compare(sc, MockLLM(), tmp_path / "bad", seeds=0))
     assert main(["compare", str(EXAMPLE), "--mock", "--seeds", "2", "--out", str(tmp_path / "cli")]) == 0
