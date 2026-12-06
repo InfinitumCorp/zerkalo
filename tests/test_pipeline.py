@@ -185,3 +185,13 @@ def test_fallback_rng_independent_of_completion_order():
 
     # same failing set is not guaranteed across hash seeds, so compare same-process runs
     assert go([0.0, 0.003, 0.001]) == go([0.002, 0.0, 0.004])
+
+
+def test_duplicate_premise_labels_rejected():
+    from zerkalo.config import Scenario
+    base = dict(name="x", proposition="p")
+    with pytest.raises(ValueError, match="duplicate"):
+        Scenario(**base, variants=[{"label": "A", "text": "one"}, {"label": "a", "text": "two"}])
+    with pytest.raises(ValueError, match="duplicate"):
+        Scenario(**base, variants=[{"label": "baseline", "text": "one"}])
+    Scenario(**base, variants=[{"label": "A", "text": "one"}, {"label": "B", "text": "two"}])

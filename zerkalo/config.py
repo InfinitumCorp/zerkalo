@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class Premise(BaseModel):
@@ -64,6 +64,17 @@ class Scenario(BaseModel):
     models: Models = Models()
 
     base_dir: Path = Path(".")
+
+    @model_validator(mode="after")
+    def _unique_premise_labels(self) -> "Scenario":
+        # Each premise label becomes a run folder in `compare`; duplicates would silently overwrite each other.
+        seen: set[str] = {"baseline"}
+        for p in self.all_premises():
+            key = p.label.casefold()
+            if key in seen:
+                raise ValueError(f"duplicate or reserved premise label: {p.label!r} (labels must be unique, and not 'baseline')")
+            seen.add(key)
+        return self
 
     def seed_text(self) -> str:
         root = self.base_dir.resolve()

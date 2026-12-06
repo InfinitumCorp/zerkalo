@@ -25,6 +25,7 @@ def variant_dir(out_dir: Path, label: str) -> Path:
 
 
 async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None) -> list[RunResult]:
+    out_dir.mkdir(parents=True, exist_ok=True)
     base = Simulation(sc, llm)
     await base.setup()
     premises = ([None] if include_baseline else []) + sc.all_premises()
