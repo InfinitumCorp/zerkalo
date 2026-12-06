@@ -110,6 +110,13 @@ Stance runs from −1 (strongly against) to +1 (strongly for). *Support* is the 
 repost of it. A forecast describes a synthetic public: use it as directional evidence and to compare
 messages, not as a poll. `--mock` output is synthetic and only exercises the pipeline.
 
+## Determinism and scenario rules
+
+Runs with the same scenario and seed are reproducible; when an LLM agent's call fails, the rule-model
+fallback draws from a per-(round, agent) RNG, so completion order never changes results. Premise
+labels must be unique (case-insensitive) and cannot be `baseline`. Segment shares are normalised so
+the population size is exact, and must not sum to zero.
+
 ## Develop
 
 ```bash
