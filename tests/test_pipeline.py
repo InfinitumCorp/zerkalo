@@ -320,8 +320,12 @@ def test_sweep_reach_curve(tmp_path, capsys):
     sc = small()
     assert parse_values("reach", "0.3, 0.1,,0.3") == [0.3, 0.1]
     assert parse_values("inject_round", "1,3") == [1, 3]
+    assert parse_values("reach", "0:0.3:0.1") == [0.0, 0.1, 0.2, 0.3]
+    assert parse_values("stance", "-0.5:0.5:0.5,0") == [-0.5, 0.0, 0.5]
+    assert parse_values("inject_round", "1:5:2") == [1, 3, 5]
     for param, raw in [("reach", "1.5"), ("stance", "-2"), ("inject_round", "0"), ("reach", "x"), ("reach", ","),
-                       ("volume", "1")]:
+                       ("volume", "1"), ("reach", "0:1"), ("reach", "0:1:0"), ("reach", "0.5:0.1:0.1"),
+                       ("reach", "0:1:0.001"), ("reach", "0:1.2:0.4")]:
         with pytest.raises(ValueError):
             parse_values(param, raw)
     with pytest.raises(ValueError):

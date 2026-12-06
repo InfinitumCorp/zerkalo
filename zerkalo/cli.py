@@ -202,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     sw = sub.add_parser("sweep", help="vary one premise parameter and chart the outcome")
     sw.add_argument("scenario")
     sw.add_argument("--param", required=True, choices=PARAMS)
-    sw.add_argument("--values", required=True, help="comma-separated values, e.g. 0.05,0.1,0.2,0.4")
+    sw.add_argument("--values", required=True, help="comma-separated values or inclusive start:stop:step ranges, e.g. 0.05,0.1,0.2,0.4 or 0:0.4:0.1")
     sw.add_argument("--label", help="premise to sweep (default: the scenario's first premise)")
     sw.add_argument("--seeds", type=int, default=1, help="replay each point on N seeds")
     sw.add_argument("--out", default="runs")

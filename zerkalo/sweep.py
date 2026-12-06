@@ -18,31 +18,64 @@ from .llm import LLM
 from .simulation import RunResult, Simulation
 
 PARAMS = ("reach", "stance", "inject_round")
+MAX_VALUES = 50
 
 
 def parse_values(param: str, raw: str) -> list[float | int]:
-    """'0.05,0.1,0.2' -> [0.05, 0.1, 0.2]; validated for the parameter, de-duplicated, order kept."""
+    """'0.05,0.1,0.2' -> [0.05, 0.1, 0.2]; tokens may be ranges 'start:stop:step'
+    (inclusive, e.g. '0:0.4:0.1'). Validated for the parameter, de-duplicated, order kept."""
     if param not in PARAMS:
         raise ValueError(f"unknown sweep parameter {param!r} (choose from {', '.join(PARAMS)})")
     out: list[float | int] = []
     for tok in (t.strip() for t in raw.split(",")):
         if not tok:
             continue
-        try:
-            v: float | int = int(tok) if param == "inject_round" else float(tok)
-        except ValueError:
-            raise ValueError(f"bad {param} value {tok!r}") from None
-        if param == "reach" and not 0.0 <= v <= 1.0:
-            raise ValueError(f"reach must be within 0..1, got {tok}")
-        if param == "stance" and not -1.0 <= v <= 1.0:
-            raise ValueError(f"stance must be within -1..1, got {tok}")
-        if param == "inject_round" and v < 1:
-            raise ValueError(f"inject_round must be >= 1, got {tok}")
-        if v not in out:
-            out.append(v)
+        for v in _expand(param, tok):
+            _check(param, v, _fmt(v))
+            if v not in out:
+                out.append(v)
     if not out:
         raise ValueError("no sweep values given")
+    if len(out) > MAX_VALUES:
+        raise ValueError(f"too many sweep values ({len(out)}; at most {MAX_VALUES})")
     return out
+
+
+def _num(param: str, tok: str) -> float | int:
+    try:
+        return int(tok) if param == "inject_round" else float(tok)
+    except ValueError:
+        raise ValueError(f"bad {param} value {tok!r}") from None
+
+
+def _expand(param: str, tok: str) -> list[float | int]:
+    """'0.1' -> [0.1]; 'start:stop:step' -> inclusive range, e.g. '0:0.3:0.1' -> [0, 0.1, 0.2, 0.3]."""
+    parts = [x.strip() for x in tok.split(":")]
+    if len(parts) == 1:
+        return [_num(param, tok)]
+    if len(parts) != 3 or not all(parts):
+        raise ValueError(f"bad {param} range {tok!r} (use start:stop:step)")
+    start, stop, step = (_num(param, x) for x in parts)
+    if step <= 0:
+        raise ValueError(f"range step must be > 0, got {parts[2]}")
+    if stop < start:
+        raise ValueError(f"range stop must be >= start in {tok!r}")
+    n = int((stop - start) / step + 1e-9)
+    if n + 1 > MAX_VALUES:
+        raise ValueError(f"range {tok!r} gives too many values (at most {MAX_VALUES})")
+    if param == "inject_round":
+        return [int(start + i * step) for i in range(n + 1)]
+    # round away float noise (0.1 * 3 = 0.30000000000000004) so labels and de-dup stay clean
+    return [round(start + i * step, 10) for i in range(n + 1)]
+
+
+def _check(param: str, v: float | int, tok: str) -> None:
+    if param == "reach" and not 0.0 <= v <= 1.0:
+        raise ValueError(f"reach must be within 0..1, got {tok}")
+    if param == "stance" and not -1.0 <= v <= 1.0:
+        raise ValueError(f"stance must be within -1..1, got {tok}")
+    if param == "inject_round" and v < 1:
+        raise ValueError(f"inject_round must be >= 1, got {tok}")
 
 
 def pick_premise(sc: Scenario, label: str | None) -> Premise:

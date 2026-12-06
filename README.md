@@ -66,6 +66,7 @@ zerkalo compare examples/weekend-pedestrian/scenario.yaml --seeds 5
 # sensitivity sweep: replay the premise with one field (reach, stance or inject_round) set to
 # each value, against the same public and a no-premise baseline; writes sweep.md + sweep.json
 zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param reach --values 0.05,0.1,0.2,0.4 --seeds 3
+# --values also takes inclusive ranges start:stop:step (at most 50 values), e.g. --values 0:0.4:0.1
 
 # question an agent from a finished run
 zerkalo interview runs/<run-dir> --agent 3
