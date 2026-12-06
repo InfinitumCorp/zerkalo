@@ -208,3 +208,19 @@ def test_allocate_normalises_shares_and_segment_validation():
         Scenario(**base, segments=[{"name": "a", "share": -0.1}])
     with pytest.raises(ValueError, match="positive"):
         Scenario(**base, segments=[{"name": "a", "share": 0}])
+
+
+def test_world_normalise_sanitises_llm_segments():
+    from zerkalo.schemas import Segment, WorldModel
+    from zerkalo.world import normalise
+    seg = lambda n, s, b, u: Segment(name=n, share=s, description="", baseline_stance=b, susceptibility=u)
+    w = WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[],
+                   segments=[seg("a", 3, 5, -2), seg("b", -1, -9, 7), seg("c", 1, 0, 0.5)])
+    out = normalise(w)
+    assert abs(sum(s.share for s in out.segments) - 1) < 1e-9
+    assert all(-1 <= s.baseline_stance <= 1 and 0 <= s.susceptibility <= 1 for s in out.segments)
+    assert out.segments[1].share == 0
+    empty = normalise(WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[], segments=[]))
+    assert len(empty.segments) == 1 and empty.segments[0].share == 1
+    zero = normalise(WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[], segments=[seg("z", 0, 0, 0)]))
+    assert zero.segments[0].share == 0
