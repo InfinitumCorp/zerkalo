@@ -13,7 +13,7 @@ import copy
 import json
 import random
 import statistics
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -70,6 +70,7 @@ class RunResult:
     timeline: list[dict]
     usage: dict = field(default_factory=dict)
     failures: int = 0
+    seed: int | None = None
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -110,6 +111,7 @@ class RunResult:
                            "stance": round(p.stance, 2), "engagement": p.engagement} for p in top],
             "biggest_movers": [{"id": a.id, "name": a.name, "segment": a.segment,
                                 "from": round(a.initial_stance, 2), "to": round(a.stance, 2)} for a in movers],
+            "run_seed": self.seed,
             "llm_failures": self.failures,
             "usage": self.usage,
         }
@@ -154,11 +156,15 @@ class Simulation:
         return s
 
     # ---------------------------------------------------------------------------
-    async def run(self, progress: Callable[[dict], None] | None = None) -> RunResult:
+    async def run(self, progress: Callable[[dict], None] | None = None, run_seed: int | None = None) -> RunResult:
+        """run_seed: seed for this run's randomness (who is online, reach sampling, rule decisions).
+        Defaults to the scenario's random_seed; the world, public and graph are unaffected."""
+        usage0 = copy.copy(getattr(self.llm, "usage", None))  # before setup: a fresh run pays for its world
         if self.world is None:
             await self.setup()
         sc, g = self.sc, self.graph
-        rng = random.Random(sc.random_seed * 7919 + 1)
+        seed = sc.random_seed if run_seed is None else run_seed
+        rng = random.Random(seed * 7919 + 1)
         posts: list[Post] = []
         by_id = {a.id: a for a in self.agents}
         source_followers: set[int] = set()
@@ -175,7 +181,7 @@ class Simulation:
             top = [a.id for a in ranked[: n // 2]]
             rest = [a.id for a in ranked[n // 2:]]
             # separate stream, so variants keep the same activity/decision randomness (common random numbers)
-            frng = random.Random(sc.random_seed * 31 + 5)
+            frng = random.Random(seed * 31 + 5)
             source_followers = set(top) | set(frng.sample(rest, min(len(rest), n - len(top))))
         strength = premise_strength(pr.text) if pr else 0.0
 
@@ -201,7 +207,7 @@ class Simulation:
                         nonlocal failures
                         failures += 1
                 # per-(round, agent) stream: draw order must not depend on LLM completion timing
-                drng = random.Random((sc.random_seed * 1_000_003 + r) * 1_000_003 + a.id)
+                drng = random.Random((seed * 1_000_003 + r) * 1_000_003 + a.id)
                 return a, self._rule_decide(a, feed, drng)
 
             decisions = await asyncio.gather(*(decide(a) for a in active))
@@ -213,9 +219,14 @@ class Simulation:
             if progress:
                 progress(snap)
 
+        # the LLM (and its usage counter) is shared across forks: report only this run's calls
         usage = getattr(self.llm, "usage", None)
+        spent = {}
+        if usage is not None and is_dataclass(usage):
+            before = asdict(usage0) if usage0 is not None else {}
+            spent = {k: v - before.get(k, 0) for k, v in asdict(usage).items()}
         return RunResult(self.sc, pr, self.world, self.agents, posts, timeline,
-                         usage=asdict(usage) if usage else {}, failures=failures)
+                         usage=spent, failures=failures, seed=seed)
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, posts: list[Post], r: int, src: set[int], g: nx.DiGraph, rng: random.Random) -> list[Post]:

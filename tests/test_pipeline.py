@@ -244,3 +244,22 @@ def test_premise_must_land_inside_run(tmp_path, capsys):
     assert main(["run", str(EXAMPLE), "--mock", "--rounds", "1", "--out", str(tmp_path / "o")]) == 2
     assert "after the last round" in capsys.readouterr().err
     assert main(["run", str(EXAMPLE), "--mock", "--rounds", "0", "--out", str(tmp_path / "o")]) == 2
+
+
+def test_usage_is_per_run_and_run_seed():
+    sc = small()
+    llm = MockLLM()
+    base = Simulation(sc, llm)
+    first = run(base.run())
+    assert first.usage["calls"] == llm.usage.calls  # fresh run pays for setup + its own calls
+    assert first.seed == sc.random_seed and first.summary()["run_seed"] == sc.random_seed
+    calls_before = llm.usage.calls
+    second = run(base.fork(sc.premise).run())
+    assert second.usage["calls"] == llm.usage.calls - calls_before  # not cumulative across forks
+    # an explicit run_seed changes the run's randomness but not the public
+    a = run(base.fork(None).run(run_seed=sc.random_seed))
+    b = run(base.fork(None).run(run_seed=sc.random_seed + 1))
+    c = run(base.fork(None).run(run_seed=sc.random_seed + 1))
+    assert b.seed == sc.random_seed + 1 and b.timeline == c.timeline
+    assert a.timeline != b.timeline
+    assert [x.initial_stance for x in a.agents] == [x.initial_stance for x in b.agents]
