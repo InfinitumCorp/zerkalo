@@ -196,7 +196,7 @@ class OpenWeightsLLM:
         self.usage.add(_usage(out))
         text = self._answer(out.get("choices", [{}])[0].get("message", {}).get("content", ""))
         try:
-            return schema.model_validate(_json.loads(text))
+            return schema.model_validate(_json.loads(_extract_json(text)))
         except Exception as e:  # noqa: BLE001
             raise ZerkaloLLMError(f"open-weight model returned no valid {schema.__name__} JSON: {e}") from e
 
@@ -205,6 +205,21 @@ class OpenWeightsLLM:
         out = await self._chat(model, [{"role": "system", "content": system}, *messages])
         self.usage.add(_usage(out))
         return self._answer(out.get("choices", [{}])[0].get("message", {}).get("content", ""))
+
+
+def _extract_json(text: str) -> str:
+    """Open-weight models often wrap JSON in ```json fences or surrounding prose."""
+    import re
+
+    t = text.strip()
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", t)
+    if m:
+        t = m.group(1).strip()
+    if not t.startswith(("{", "[")):
+        i, j = t.find("{"), t.rfind("}")
+        if i != -1 and j > i:
+            t = t[i : j + 1]
+    return t
 
 
 def _usage(out: dict) -> Any:

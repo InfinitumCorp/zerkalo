@@ -122,3 +122,14 @@ def test_compare_label_cannot_escape(tmp_path):
     with pytest.raises(ValueError, match="folder name"):
         run(compare(sc, MockLLM(), tmp_path / "cmp", include_baseline=False))
     assert not (tmp_path / "escape").exists()
+
+
+def test_agent_actions_are_grounded_in_feed():
+    from zerkalo.schemas import AgentAction
+    from zerkalo.simulation import Post
+
+    feed = [Post(3, 1, 9, "Z", "post", "t", 0.1)]
+    bad = AgentAction(action="like", target_post_id=42, text=None, new_stance=0.0, reasoning="")
+    good = AgentAction(action="like", target_post_id=3, text=None, new_stance=0.0, reasoning="")
+    assert Simulation._ground(bad, feed).target_post_id is None
+    assert Simulation._ground(good, feed).target_post_id == 3

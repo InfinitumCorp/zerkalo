@@ -84,3 +84,12 @@ def test_transport_failure_becomes_zerkalo_error():
     llm = OpenWeightsLLM(Models(), url="http://m/v1", post=post)
     with pytest.raises(ZerkaloLLMError):
         run(llm.text("s", [{"role": "user", "content": "go"}], role="agent"))
+
+
+def test_structured_accepts_fenced_and_prose_wrapped_json():
+    fenced = "Sure!" + chr(10) + "```json" + chr(10) + '{"headline": "a"}' + chr(10) + "```" + chr(10) + "Done."
+    llm = make([], lambda b: {"choices": [{"message": {"content": fenced}}]})
+    assert run(llm.structured("s", "p", Note, role="agent")).headline == "a"
+    prose = 'Here you go: {"headline": "b"} hope it helps'
+    llm = make([], lambda b: {"choices": [{"message": {"content": prose}}]})
+    assert run(llm.structured("s", "p", Note, role="agent")).headline == "b"

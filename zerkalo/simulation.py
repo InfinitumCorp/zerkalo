@@ -195,7 +195,8 @@ class Simulation:
                 feed = feeds[a.id]
                 if a.is_llm:
                     try:
-                        return a, await self._llm_decide(a, feed, pr, strength)
+                        act = await self._llm_decide(a, feed, pr, strength)
+                        return a, self._ground(act, feed)
                     except ZerkaloLLMError:
                         nonlocal failures
                         failures += 1
@@ -261,6 +262,14 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
                 "feed_ids": [p.id for p in feed], "premise_in_feed": any(p.premise for p in feed),
                 "premise_strength": strength, "premise_stance": pr.stance if pr else 0.0}
         return await self.llm.structured(AGENT_SYSTEM, prompt, AgentAction, role="agent", hint=hint)
+
+    @staticmethod
+    def _ground(act: AgentAction, feed: list[Post]) -> AgentAction:
+        """An agent can only act on what it saw: drop target ids that are not in its feed
+        (models sometimes hallucinate ids or point at their own posts)."""
+        if act.target_post_id is not None and act.target_post_id not in {p.id for p in feed}:
+            return act.model_copy(update={"target_post_id": None})
+        return act
 
     def _rule_decide(self, a: Agent, feed: list[Post], rng: random.Random) -> AgentAction:
         """Bounded-confidence update for the procedural crowd."""
