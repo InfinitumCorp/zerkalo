@@ -290,3 +290,25 @@ def test_compare_over_seeds(tmp_path, capsys):
         run(compare(sc, MockLLM(), tmp_path / "bad", seeds=0))
     assert main(["compare", str(EXAMPLE), "--mock", "--seeds", "2", "--out", str(tmp_path / "cli")]) == 0
     assert "mean over 2 seeds" in capsys.readouterr().out
+
+
+def test_run_ensemble_over_seeds(tmp_path, capsys):
+    sc = small()
+    sim = Simulation(sc, MockLLM())
+    res = run(sim.run())
+    assert res.ensemble() == {} and "ensemble" not in res.summary()
+    for k in (1, 2):
+        res.replicates.append(run(sim.fork(sim.premise).run(run_seed=sc.random_seed + k)).summary())
+    en = res.summary()["ensemble"]
+    sup = [res.summary()["final_support"]] + [s["final_support"] for s in res.replicates]
+    assert en["seeds"] == [sc.random_seed, sc.random_seed + 1, sc.random_seed + 2]
+    assert en["final_support_min"] == min(sup) and en["final_support_max"] == max(sup)
+    assert en["final_support_mean"] == pytest.approx(sum(sup) / 3, abs=1e-4)
+    out = tmp_path / "cli"
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "3", "--seeds", "3", "--out", str(out)]) == 0
+    assert "Ensemble over 3 seeds" in capsys.readouterr().out
+    rd = next(p for p in out.iterdir() if p.is_dir())
+    assert len(json.loads((rd / "replicates.json").read_text(encoding="utf-8"))) == 3
+    assert json.loads((rd / "summary.json").read_text(encoding="utf-8"))["ensemble"]["seeds"][2] == sc.random_seed + 2
+    assert "Ensemble (3 seeds)" in (rd / "report.md").read_text(encoding="utf-8")
+    assert main(["run", str(EXAMPLE), "--mock", "--seeds", "0", "--out", str(out)]) == 2

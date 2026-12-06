@@ -71,7 +71,7 @@ class RunResult:
     usage: dict = field(default_factory=dict)
     failures: int = 0
     seed: int | None = None
-    replicates: list[dict] = field(default_factory=list)  # summaries of extra-seed runs (compare --seeds)
+    replicates: list[dict] = field(default_factory=list)  # summaries of extra-seed runs (run/compare --seeds)
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -115,6 +115,23 @@ class RunResult:
             "run_seed": self.seed,
             "llm_failures": self.failures,
             "usage": self.usage,
+            **({"ensemble": self.ensemble()} if self.replicates else {}),
+        }
+
+    def ensemble(self) -> dict:
+        """Spread of final outcomes over this run and its replicate seeds (empty without replicates)."""
+        if not self.replicates:
+            return {}
+        final = self.timeline[-1]
+        sup = [final["support"]] + [s["final_support"] for s in self.replicates]
+        opp = [final["oppose"]] + [s["final_oppose"] for s in self.replicates]
+        return {
+            "seeds": [self.seed] + [s["run_seed"] for s in self.replicates],
+            "final_support_mean": round(statistics.fmean(sup), 4),
+            "final_support_min": min(sup),
+            "final_support_max": max(sup),
+            "final_support_stdev": round(statistics.stdev(sup), 4),
+            "final_oppose_mean": round(statistics.fmean(opp), 4),
         }
 
     # ---- persistence ----------------------------------------------------------

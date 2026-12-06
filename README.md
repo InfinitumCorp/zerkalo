@@ -52,6 +52,9 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 # real run with Claude
 zerkalo run examples/weekend-pedestrian/scenario.yaml
 
+# same run replayed on 5 seeds (same world and public); report the support mean, range and sd
+zerkalo run examples/weekend-pedestrian/scenario.yaml --seeds 5
+
 # A/B test every premise in the scenario, plus a no-premise baseline
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report
 

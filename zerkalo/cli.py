@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -64,6 +65,9 @@ async def cmd_run(a) -> int:
     sc = load_scenario(a.scenario)
     if a.rounds is not None:
         sc = sc.with_rounds(a.rounds)
+    if a.seeds < 1:
+        print(f"--seeds must be >= 1, got {a.seeds}", file=sys.stderr)
+        return 2
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {sc.name}")
     sim = Simulation(sc, llm)
@@ -72,12 +76,22 @@ async def cmd_run(a) -> int:
     print(f"· populated {len(sim.agents)} agents ({sum(x.is_llm for x in sim.agents)} LLM-driven), "
           f"{sim.graph.number_of_edges()} follow ties\n· rehearsing:")
     res = await sim.run(progress=_progress)
+    for k in range(1, a.seeds):
+        print(f"· replaying on seed {sc.random_seed + k} …", flush=True)
+        res.replicates.append((await sim.fork(sim.premise).run(run_seed=sc.random_seed + k)).summary())
     out = res.save(run_dir(a.out, sc))
+    if res.replicates:
+        (out / "replicates.json").write_text(json.dumps([res.summary()] + res.replicates, ensure_ascii=False, indent=2),
+                                             encoding="utf-8")
     print("· reading the forecast …", flush=True)
     fc = await generate(out, llm)
     s = res.summary()
     print(f"\n{fc.headline}\nSupport {s['baseline_support']:.0%} → {s['final_support']:.0%} "
-          f"({s['support_delta']:+.0%}) · confidence {fc.confidence}\nReport: {out / 'report.html'}")
+          f"({s['support_delta']:+.0%}) · confidence {fc.confidence}")
+    if en := s.get("ensemble"):
+        print(f"Ensemble over {len(en['seeds'])} seeds: support mean {en['final_support_mean']:.0%}, "
+              f"range {en['final_support_min']:.0%}–{en['final_support_max']:.0%}, sd {en['final_support_stdev']:.1%}")
+    print(f"Report: {out / 'report.html'}")
     if res.failures:
         print(f"note: {res.failures} agent decisions fell back to the rule model after LLM errors", file=sys.stderr)
     return 0
@@ -157,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("scenario")
     r.add_argument("--out", default="runs")
     r.add_argument("--rounds", type=int)
+    r.add_argument("--seeds", type=int, default=1, help="also replay on N-1 more seeds; report the ensemble spread")
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
 
     c = sub.add_parser("compare", help="A/B test premise variants on the same public")
