@@ -156,3 +156,32 @@ def test_cli_user_errors_exit_cleanly(tmp_path, capsys):
     bad.write_text("a: [unclosed", encoding="utf-8")
     assert main(["run", str(bad), "--mock"]) == 2
     assert "error:" in capsys.readouterr().err
+
+
+class _FlakyLLM(MockLLM):
+    """Agent calls fail for some agents and complete in a scrambled order."""
+
+    def __init__(self, delays):
+        super().__init__()
+        self._delays = list(delays)
+        self._n = 0
+
+    async def structured(self, system, prompt, schema, **kw):
+        if kw.get("role") == "agent":
+            self._n += 1
+            await asyncio.sleep(self._delays[self._n % len(self._delays)])
+            if hash(prompt) % 2 == 0 or "Segment" in prompt and self._n % 3 == 0:
+                from zerkalo.llm import ZerkaloLLMError
+                raise ZerkaloLLMError("boom")
+        return await super().structured(system, prompt, schema, **kw)
+
+
+def test_fallback_rng_independent_of_completion_order():
+    import zerkalo.simulation as simmod  # noqa: F401
+
+    def go(delays):
+        r = run(Simulation(small(), _FlakyLLM(delays)).run())
+        return [(a.id, round(a.stance, 9)) for a in r.agents]
+
+    # same failing set is not guaranteed across hash seeds, so compare same-process runs
+    assert go([0.0, 0.003, 0.001]) == go([0.002, 0.0, 0.004])

@@ -200,7 +200,9 @@ class Simulation:
                     except ZerkaloLLMError:
                         nonlocal failures
                         failures += 1
-                return a, self._rule_decide(a, feed, rng)
+                # per-(round, agent) stream: draw order must not depend on LLM completion timing
+                drng = random.Random((sc.random_seed * 1_000_003 + r) * 1_000_003 + a.id)
+                return a, self._rule_decide(a, feed, drng)
 
             decisions = await asyncio.gather(*(decide(a) for a in active))
             for a, act in decisions:
