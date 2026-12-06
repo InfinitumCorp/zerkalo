@@ -1,4 +1,4 @@
-"""Command line: zerkalo run | compare | report | interview | init"""
+"""Command line: zerkalo run | compare | sweep | report | interview | init"""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from .interview import ask, load_agent
 from .llm import ZerkaloLLMError, make_llm
 from .report import generate
 from .simulation import Simulation, run_dir
+from .sweep import PARAMS, parse_values, sweep
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
 
@@ -115,6 +116,23 @@ async def cmd_compare(a) -> int:
     return 0
 
 
+async def cmd_sweep(a) -> int:
+    sc = load_scenario(a.scenario)
+    values = parse_values(a.param, a.values)
+    if a.seeds < 1:
+        print(f"--seeds must be >= 1, got {a.seeds}", file=sys.stderr)
+        return 2
+    llm = make_llm(sc.models, a.mock, sc.random_seed)
+    out = run_dir(a.out, sc, "sweep")
+    print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Sweeping {a.param} over "
+          f"{len(values)} value(s) + baseline")
+    _, points = await sweep(sc, llm, out, a.param, values, label=a.label, seeds=a.seeds,
+                            progress=lambda l: print(f"· running {l} …", flush=True))
+    print((out / "sweep.md").read_text(encoding="utf-8"))
+    print(f"Best {a.param}: {json.loads((out / 'sweep.json').read_text(encoding='utf-8'))['best_value']}  ·  {out}")
+    return 0
+
+
 async def cmd_report(a) -> int:
     path = Path(a.run)
     sc = load_scenario(a.scenario) if a.scenario else None
@@ -181,6 +199,15 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--seeds", type=int, default=1, help="replay each variant on N seeds; rank by mean support")
     c.add_argument("--mock", action="store_true")
 
+    sw = sub.add_parser("sweep", help="vary one premise parameter and chart the outcome")
+    sw.add_argument("scenario")
+    sw.add_argument("--param", required=True, choices=PARAMS)
+    sw.add_argument("--values", required=True, help="comma-separated values, e.g. 0.05,0.1,0.2,0.4")
+    sw.add_argument("--label", help="premise to sweep (default: the scenario's first premise)")
+    sw.add_argument("--seeds", type=int, default=1, help="replay each point on N seeds")
+    sw.add_argument("--out", default="runs")
+    sw.add_argument("--mock", action="store_true")
+
     rp = sub.add_parser("report", help="(re)write the forecast for a finished run")
     rp.add_argument("run")
     rp.add_argument("--scenario")
@@ -199,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.cmd == "init":
             return cmd_init(a)
-        return asyncio.run({"run": cmd_run, "compare": cmd_compare, "report": cmd_report, "interview": cmd_interview}[a.cmd](a))
+        return asyncio.run({"run": cmd_run, "compare": cmd_compare, "sweep": cmd_sweep, "report": cmd_report, "interview": cmd_interview}[a.cmd](a))
     except ZerkaloLLMError as e:
         print(f"LLM error: {e}", file=sys.stderr)
         return 1

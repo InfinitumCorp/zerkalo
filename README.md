@@ -27,6 +27,7 @@ Built in-house by Reflexive Control, Moscow.
 | **03 Rehearse the scenario** | `simulation.py` | Each round, agents come online, read a feed (accounts they follow plus trending posts), then post, repost, comment, like or ignore, and their stance shifts. The premise enters through a source account that reaches a set share of the public. LLM agents reason in character; the crowd follows a bounded-confidence opinion model. |
 | **04 Read the forecast** | `report.py` | Metrics (support, opposition, exposure, polarization, tipping round, segment shifts, top posts, biggest movers) are turned by an analyst model into a forecast with drivers, risks and recommended adjustments, in Markdown and HTML. |
 | **Design the outcome** | `compare.py` | A/B tests premise variants against the *same* world, agents, graph and random stream, so any difference in outcome comes from the message alone. |
+| **Find the dose** | `sweep.py` | Varies one premise parameter (reach, stance, inject round) and charts the response curve against a paired baseline. |
 | **Interview** | `interview.py` | After a run, question any simulated person about why they think what they think. |
 
 ## Install
@@ -61,6 +62,10 @@ zerkalo compare examples/weekend-pedestrian/scenario.yaml --report
 # replay each variant on 5 seeds; rank by mean support, show the min-max range and the
 # paired difference vs baseline (same seed) with how many seeds each variant wins
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --seeds 5
+
+# sensitivity sweep: replay the premise with one field (reach, stance or inject_round) set to
+# each value, against the same public and a no-premise baseline; writes sweep.md + sweep.json
+zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param reach --values 0.05,0.1,0.2,0.4 --seeds 3
 
 # question an agent from a finished run
 zerkalo interview runs/<run-dir> --agent 3

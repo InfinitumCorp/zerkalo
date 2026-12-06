@@ -312,3 +312,36 @@ def test_run_ensemble_over_seeds(tmp_path, capsys):
     assert json.loads((rd / "summary.json").read_text(encoding="utf-8"))["ensemble"]["seeds"][2] == sc.random_seed + 2
     assert "Ensemble (3 seeds)" in (rd / "report.md").read_text(encoding="utf-8")
     assert main(["run", str(EXAMPLE), "--mock", "--seeds", "0", "--out", str(out)]) == 2
+
+
+def test_sweep_reach_curve(tmp_path, capsys):
+    from zerkalo.sweep import parse_values, pick_premise, sweep
+
+    sc = small()
+    assert parse_values("reach", "0.3, 0.1,,0.3") == [0.3, 0.1]
+    assert parse_values("inject_round", "1,3") == [1, 3]
+    for param, raw in [("reach", "1.5"), ("stance", "-2"), ("inject_round", "0"), ("reach", "x"), ("reach", ","),
+                       ("volume", "1")]:
+        with pytest.raises(ValueError):
+            parse_values(param, raw)
+    with pytest.raises(ValueError):
+        pick_premise(sc, "nope")
+    base, points = run(sweep(sc, MockLLM(), tmp_path / "sw", "reach", [0.0, 0.4], seeds=2))
+    assert [v for v, _ in points] == [0.0, 0.4]
+    assert all(r.premise.reach == v and r.premise.text == sc.all_premises()[0].text for v, r in points)
+    assert all(len(r.replicates) == 1 for _, r in points) and base.premise is None
+    assert points[0][1].timeline != points[1][1].timeline  # reach changes who sees the premise
+    data = json.loads((tmp_path / "sw" / "sweep.json").read_text(encoding="utf-8"))
+    assert data["param"] == "reach" and [p["value"] for p in data["points"]] == [0.0, 0.4]
+    assert all(p["seeds"] == 2 for p in data["points"])
+    md = (tmp_path / "sw" / "sweep.md").read_text(encoding="utf-8")
+    assert "| reach |" in md and "★" in md
+    assert (tmp_path / "sw" / f"{sc.all_premises()[0].label}-reach-0.4" / "replicates.json").exists()
+    with pytest.raises(ValueError):
+        run(sweep(sc, MockLLM(), tmp_path / "late", "inject_round", [sc.rounds + 1]))
+    out = tmp_path / "cli"
+    assert main(["sweep", str(EXAMPLE), "--mock", "--param", "stance", "--values", "-0.8,0.8", "--out", str(out)]) == 0
+    assert "Best stance:" in capsys.readouterr().out
+    assert main(["sweep", str(EXAMPLE), "--mock", "--param", "reach", "--values", "2", "--out", str(out)]) == 2
+    assert main(["sweep", str(EXAMPLE), "--mock", "--param", "reach", "--values", "0.1", "--seeds", "0",
+                 "--out", str(out)]) == 2
