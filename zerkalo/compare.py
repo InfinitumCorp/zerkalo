@@ -2,10 +2,14 @@
 
 Every variant runs in the same world, with the same agents, graph and random stream
 (common random numbers), so differences in outcome come from the premise alone.
+With seeds > 1 every variant is replayed on the same seeds, ranked by mean support,
+and shown with its min-max range, so a gap can be read against run-to-run noise.
 """
 
 from __future__ import annotations
 
+import json
+import statistics
 from pathlib import Path
 
 from .config import Scenario
@@ -24,7 +28,10 @@ def variant_dir(out_dir: Path, label: str) -> Path:
     return dest
 
 
-async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None) -> list[RunResult]:
+async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None,
+                  seeds: int = 1) -> list[RunResult]:
+    if seeds < 1:
+        raise ValueError(f"seeds must be >= 1, got {seeds}")
     out_dir.mkdir(parents=True, exist_ok=True)
     base = Simulation(sc, llm)
     await base.setup()
@@ -36,25 +43,46 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
         if progress:
             progress(label)
         res = await base.fork(p).run()
+        for k in range(1, seeds):
+            res.replicates.append((await base.fork(p).run(run_seed=sc.random_seed + k)).summary())
         res.save(dest)
+        if res.replicates:
+            (dest / "replicates.json").write_text(json.dumps([res.summary()] + res.replicates, ensure_ascii=False, indent=2),
+                                                  encoding="utf-8")
         results.append(res)
     (out_dir / "comparison.md").write_text(table(sc, results), encoding="utf-8")
     return results
 
 
+def supports(r: RunResult) -> list[float]:
+    """Final support of the primary run and every replicate seed."""
+    return [r.summary()["final_support"]] + [s["final_support"] for s in r.replicates]
+
+
 def rank(sc: Scenario, results: list[RunResult]) -> list[RunResult]:
     sign = 1 if sc.goal == "increase" else -1
-    return sorted(results, key=lambda r: sign * r.summary()["final_support"], reverse=True)
+    return sorted(results, key=lambda r: sign * statistics.fmean(supports(r)), reverse=True)
 
 
 def table(sc: Scenario, results: list[RunResult]) -> str:
+    multi = any(r.replicates for r in results)
     rows = []
     for i, r in enumerate(rank(sc, results), 1):
         s = r.summary()
         label = r.premise.label if r.premise else "baseline"
         text = (r.premise.text[:70] + "…") if r.premise and len(r.premise.text) > 70 else (r.premise.text if r.premise else "—")
-        rows.append(f"| {i} | {label} | {s['final_support']:.0%} | {s['support_delta']:+.0%} | {s['final_oppose']:.0%} "
+        sup = supports(r)
+        mean = statistics.fmean(sup)
+        spread = f" | {min(sup):.0%}–{max(sup):.0%}" if multi else ""
+        rows.append(f"| {i} | {label} | {mean:.0%}{spread} | {mean - s['baseline_support']:+.0%} | {s['final_oppose']:.0%} "
                     f"| {s['exposure']:.0%} | {s['final_polarization']:.2f} | {text} |")
+    if multi:
+        n = max(len(supports(r)) for r in results)
+        head = (f"Support is the mean over {n} seeds; Oppose, Exposure and Polarization are from the first seed.\n\n"
+                "| Rank | Variant | Support (mean) | Range | Δ | Oppose | Exposure | Polarization | Premise |\n"
+                "|---|---|---|---|---|---|---|---|---|\n")
+    else:
+        head = ("| Rank | Variant | Support | Δ | Oppose | Exposure | Polarization | Premise |\n"
+                "|---|---|---|---|---|---|---|---|\n")
     return (f"# Zerkalo™ comparison — {sc.name}\n\nGoal: **{sc.goal}** support for: {sc.proposition}\n\n"
-            "| Rank | Variant | Support | Δ | Oppose | Exposure | Polarization | Premise |\n|---|---|---|---|---|---|---|---|\n"
-            + "\n".join(rows) + "\n")
+            + head + "\n".join(rows) + "\n")

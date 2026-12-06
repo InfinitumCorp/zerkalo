@@ -263,3 +263,18 @@ def test_usage_is_per_run_and_run_seed():
     assert b.seed == sc.random_seed + 1 and b.timeline == c.timeline
     assert a.timeline != b.timeline
     assert [x.initial_stance for x in a.agents] == [x.initial_stance for x in b.agents]
+
+
+def test_compare_over_seeds(tmp_path, capsys):
+    sc = small()
+    results = run(compare(sc, MockLLM(), tmp_path / "cmp", seeds=3))
+    assert all(len(r.replicates) == 2 for r in results)
+    assert all({s["run_seed"] for s in r.replicates} == {sc.random_seed + 1, sc.random_seed + 2} for r in results)
+    reps = json.loads((tmp_path / "cmp" / "baseline" / "replicates.json").read_text(encoding="utf-8"))
+    assert [s["run_seed"] for s in reps] == [sc.random_seed, sc.random_seed + 1, sc.random_seed + 2]
+    md = (tmp_path / "cmp" / "comparison.md").read_text(encoding="utf-8")
+    assert "mean over 3 seeds" in md and "| Range |" in md
+    with pytest.raises(ValueError):
+        run(compare(sc, MockLLM(), tmp_path / "bad", seeds=0))
+    assert main(["compare", str(EXAMPLE), "--mock", "--seeds", "2", "--out", str(tmp_path / "cli")]) == 0
+    assert "mean over 2 seeds" in capsys.readouterr().out

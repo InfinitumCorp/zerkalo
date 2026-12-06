@@ -71,6 +71,7 @@ class RunResult:
     usage: dict = field(default_factory=dict)
     failures: int = 0
     seed: int | None = None
+    replicates: list[dict] = field(default_factory=list)  # summaries of extra-seed runs (compare --seeds)
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:

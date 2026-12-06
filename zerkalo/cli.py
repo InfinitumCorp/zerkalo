@@ -91,7 +91,7 @@ async def cmd_compare(a) -> int:
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     out = run_dir(a.out, sc, "compare")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
-    results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True))
+    results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True), seeds=a.seeds)
     best = rank(sc, results)[0]
     print((out / "comparison.md").read_text(encoding="utf-8"))
     if a.report:
@@ -163,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("scenario")
     c.add_argument("--out", default="runs")
     c.add_argument("--report", action="store_true", help="also write a full report per variant")
+    c.add_argument("--seeds", type=int, default=1, help="replay each variant on N seeds; rank by mean support")
     c.add_argument("--mock", action="store_true")
 
     rp = sub.add_parser("report", help="(re)write the forecast for a finished run")
