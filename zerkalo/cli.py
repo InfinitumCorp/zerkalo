@@ -7,6 +7,8 @@ import asyncio
 import sys
 from pathlib import Path
 
+import yaml
+
 from . import __version__
 from .compare import compare, rank
 from .config import load_scenario
@@ -185,6 +187,12 @@ def main(argv: list[str] | None = None) -> int:
     except ZerkaloLLMError as e:
         print(f"LLM error: {e}", file=sys.stderr)
         return 1
+    except FileNotFoundError as e:
+        print(f"error: file not found: {e.filename or e}", file=sys.stderr)
+        return 2
+    except (ValueError, KeyError, yaml.YAMLError) as e:  # bad scenario / unknown agent / invalid YAML
+        print(f"error: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

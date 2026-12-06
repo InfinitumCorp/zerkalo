@@ -146,3 +146,13 @@ def test_scenario_rejects_degenerate_sizes(tmp_path):
     f.write_text("", encoding="utf-8")
     with pytest.raises(ValueError):
         load_scenario(f)
+
+
+def test_cli_user_errors_exit_cleanly(tmp_path, capsys):
+    from zerkalo.cli import main
+    assert main(["run", str(tmp_path / "nope.yaml"), "--mock"]) == 2
+    assert main(["report", str(tmp_path / "nodir"), "--mock"]) == 2
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("a: [unclosed", encoding="utf-8")
+    assert main(["run", str(bad), "--mock"]) == 2
+    assert "error:" in capsys.readouterr().err
