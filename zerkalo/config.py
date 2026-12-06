@@ -43,7 +43,7 @@ class Models(BaseModel):
     analyst: str = "claude-opus-5-5"
     agent_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
     analyst_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
-    concurrency: int = 8
+    concurrency: int = Field(8, ge=1)
 
 
 class Scenario(BaseModel):
@@ -55,10 +55,10 @@ class Scenario(BaseModel):
     segments: list[SegmentSpec] = []
     premise: Premise | None = None
     variants: list[Premise] = []
-    n_agents: int = 300
-    n_llm_agents: int = 24
-    rounds: int = 10
-    active_fraction: float = 0.35
+    n_agents: int = Field(300, ge=1)
+    n_llm_agents: int = Field(24, ge=0)
+    rounds: int = Field(10, ge=1)
+    active_fraction: float = Field(0.35, ge=0.0, le=1.0)
     language: str = "English"
     random_seed: int = 7
     models: Models = Models()
@@ -85,6 +85,8 @@ class Scenario(BaseModel):
 def load_scenario(path: str | Path) -> Scenario:
     path = Path(path)
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"scenario file {path} must contain a YAML mapping")
     sc = Scenario(**data)
     sc.base_dir = path.parent
     return sc

@@ -133,3 +133,16 @@ def test_agent_actions_are_grounded_in_feed():
     good = AgentAction(action="like", target_post_id=3, text=None, new_stance=0.0, reasoning="")
     assert Simulation._ground(bad, feed).target_post_id is None
     assert Simulation._ground(good, feed).target_post_id == 3
+
+
+def test_scenario_rejects_degenerate_sizes(tmp_path):
+    import pytest
+    from pydantic import ValidationError
+    from zerkalo.config import Scenario, load_scenario
+    for bad in ({"n_agents": 0}, {"rounds": 0}, {"active_fraction": 1.5}):
+        with pytest.raises(ValidationError):
+            Scenario(name="x", proposition="p", **bad)
+    f = tmp_path / "empty.yaml"
+    f.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_scenario(f)
