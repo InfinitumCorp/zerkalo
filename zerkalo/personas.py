@@ -51,7 +51,11 @@ class Agent:
 
 
 def _allocate(total: int, shares: list[float]) -> list[int]:
-    raw = [s * total for s in shares]
+    # Normalise so shares that don't sum to 1 still allocate exactly `total` agents.
+    norm = sum(max(s, 0.0) for s in shares)
+    if not shares or norm <= 0:
+        return [0] * len(shares)
+    raw = [max(s, 0.0) / norm * total for s in shares]
     counts = [int(x) for x in raw]
     for i in sorted(range(len(raw)), key=lambda i: raw[i] - counts[i], reverse=True)[: total - sum(counts)]:
         counts[i] += 1

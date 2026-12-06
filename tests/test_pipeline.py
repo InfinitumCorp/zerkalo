@@ -195,3 +195,16 @@ def test_duplicate_premise_labels_rejected():
     with pytest.raises(ValueError, match="duplicate"):
         Scenario(**base, variants=[{"label": "baseline", "text": "one"}])
     Scenario(**base, variants=[{"label": "A", "text": "one"}, {"label": "B", "text": "two"}])
+
+
+def test_allocate_normalises_shares_and_segment_validation():
+    from pydantic import ValidationError
+    from zerkalo.config import Scenario
+    assert sum(_allocate(100, [0.5, 0.5, 0.5])) == 100
+    assert sum(_allocate(100, [0.1, 0.1])) == 100
+    assert _allocate(10, [0.0, 0.0]) == [0, 0]
+    base = dict(name="x", proposition="p")
+    with pytest.raises(ValidationError):
+        Scenario(**base, segments=[{"name": "a", "share": -0.1}])
+    with pytest.raises(ValueError, match="positive"):
+        Scenario(**base, segments=[{"name": "a", "share": 0}])

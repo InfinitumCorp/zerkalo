@@ -32,7 +32,7 @@ class Premise(BaseModel):
 
 class SegmentSpec(BaseModel):
     name: str
-    share: float
+    share: float = Field(..., ge=0.0)
     description: str = ""
     baseline_stance: float = 0.0
     susceptibility: float = 0.5
@@ -64,6 +64,12 @@ class Scenario(BaseModel):
     models: Models = Models()
 
     base_dir: Path = Path(".")
+
+    @model_validator(mode="after")
+    def _segments_have_share(self) -> "Scenario":
+        if self.segments and sum(sg.share for sg in self.segments) <= 0:
+            raise ValueError("segment shares must sum to a positive number")
+        return self
 
     @model_validator(mode="after")
     def _unique_premise_labels(self) -> "Scenario":
