@@ -124,7 +124,8 @@ async def cmd_compare(a) -> int:
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
     results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True))
     best = rank(sc, results)[0]
-    print((out / "comparison.md").read_text(encoding="utf-8"))
+    from .inf5 import read_run_text
+    print(read_run_text(out / "comparison.md"))
     if a.report:
         for r in results:
             await generate(out / (r.premise.label if r.premise else "baseline"), llm)

@@ -6,6 +6,7 @@ import html
 import json
 from pathlib import Path
 
+from . import inf5
 from .llm import LLM
 from .schemas import ForecastReport
 
@@ -150,11 +151,17 @@ ul{{padding-left:18px}}.posts li{{margin-bottom:12px}}.m{{color:var(--m);font-si
 
 
 async def generate(run_path: Path, llm: LLM) -> ForecastReport:
-    summary = json.loads((run_path / "summary.json").read_text(encoding="utf-8"))
-    timeline = json.loads((run_path / "timeline.json").read_text(encoding="utf-8"))
-    world = json.loads((run_path / "world.json").read_text(encoding="utf-8"))
+    summary = inf5.open_run_json(run_path / "summary.json")
+    timeline = inf5.open_run_json(run_path / "timeline.json")
+    world = inf5.open_run_json(run_path / "world.json")
     fc = await write_forecast(summary, timeline, world, llm)
-    (run_path / "forecast.json").write_text(fc.model_dump_json(indent=2), encoding="utf-8")
-    (run_path / "report.md").write_text(to_markdown(summary, fc), encoding="utf-8")
-    (run_path / "report.html").write_text(to_html(summary, fc, timeline), encoding="utf-8")
+    store = inf5.at_rest()
+    if store is None:
+        (run_path / "forecast.json").write_text(fc.model_dump_json(indent=2), encoding="utf-8")
+        (run_path / "report.md").write_text(to_markdown(summary, fc), encoding="utf-8")
+        (run_path / "report.html").write_text(to_html(summary, fc, timeline), encoding="utf-8")
+    else:
+        store.write_json(run_path / "forecast.json", json.loads(fc.model_dump_json()))
+        store.write_bytes(run_path / "report.md", to_markdown(summary, fc).encode("utf-8"))
+        store.write_bytes(run_path / "report.html", to_html(summary, fc, timeline).encode("utf-8"))
     return fc

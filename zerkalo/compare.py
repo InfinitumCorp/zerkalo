@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import inf5
 from .config import Scenario
 from .llm import LLM
 from .simulation import RunResult, Simulation
@@ -40,7 +41,12 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
         res = await base.fork(p).run()
         res.save(dest)
         results.append(res)
-    (out_dir / "comparison.md").write_text(table(sc, results), encoding="utf-8")
+    table_text = table(sc, results)
+    store = inf5.at_rest()
+    if store is None:
+        (out_dir / "comparison.md").write_text(table_text, encoding="utf-8")
+    else:
+        store.write_bytes(out_dir / "comparison.md", table_text.encode("utf-8"))
     return results
 
 

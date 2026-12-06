@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+from . import inf5
 from .llm import LLM
 
 
 def load_agent(run_path: Path, agent_id: int) -> dict:
-    agents = json.loads((run_path / "agents.json").read_text(encoding="utf-8"))
+    agents = inf5.open_run_json(run_path / "agents.json")
     for a in agents:
         if a["id"] == agent_id:
             return a
@@ -32,6 +32,6 @@ def system_for(agent: dict, proposition: str) -> str:
 
 async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM) -> str:
     agent = load_agent(run_path, agent_id)
-    sc = json.loads((run_path / "scenario.json").read_text(encoding="utf-8"))
+    sc = inf5.open_run_json(run_path / "scenario.json")
     return await llm.text(system_for(agent, sc["proposition"]), history, role="analyst",
                           hint={"name": agent["name"], "stance": agent["stance"]})

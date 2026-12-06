@@ -15,6 +15,7 @@ import re
 import sys
 from pathlib import Path
 
+from . import inf5
 from .settings import geo_routing_enabled
 
 log = logging.getLogger("zerkalo.geo")
@@ -302,15 +303,20 @@ def _write(out_dir: Path, texts: list[str]) -> None:
     path = out_dir / "geo.json"
     try:
         db = GeoDB.load()
-        matches = _matches(db, texts)
+        payload = {"enabled": True, "policy": POLICY, "matches": _matches(db, texts)}
+        note = f"annotated {len(payload['matches'])} match(es) in {out_dir}"
     except (OSError, ValueError) as exc:
         payload = {"enabled": True, "policy": POLICY, "error": str(exc)}
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        note = None
         log.warning("cyber geo-routing unavailable: %s", exc)
-        return
-    payload = {"enabled": True, "policy": POLICY, "matches": matches}
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    log.info("cyber geo-routing annotated %s match(es) in %s", len(matches), out_dir)
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    store = inf5.at_rest()
+    if store is None:
+        path.write_text(text, encoding="utf-8")
+    else:
+        store.write_bytes(path, text.encode("utf-8"))
+    if note:
+        log.info("cyber geo-routing %s", note)
 
 
 def maybe_annotate(out_dir: Path, scenario, posts) -> None:
@@ -327,7 +333,12 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
     texts: list[str] = []
     posts_path = out_dir / "posts.jsonl"
     if posts_path.is_file():
-        for line in posts_path.read_text(encoding="utf-8").splitlines():
+        try:
+            posts_raw = inf5.read_run_text(posts_path)
+        except (OSError, ValueError) as exc:
+            log.warning("could not read %s for annotation: %s", posts_path, exc)
+            posts_raw = ""
+        for line in posts_raw.splitlines():
             if not line.strip():
                 continue
             try:
@@ -339,7 +350,10 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
     for name in ("scenario.json", "summary.json", "world.json"):
         path = out_dir / name
         if path.is_file():
-            texts.append(path.read_text(encoding="utf-8"))
+            try:
+                texts.append(inf5.read_run_text(path))
+            except (OSError, ValueError) as exc:
+                log.warning("could not read %s for annotation: %s", path, exc)
     _write(out_dir, texts)
 
 
@@ -357,8 +371,8 @@ def announce(out: Path, scenario=None) -> None:
         paths = []
     for path in paths:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            data = json.loads(inf5.read_run_text(path))
+        except (OSError, ValueError):
             continue
         label = path.parent.name if path.parent != out else ""
         prefix = f"cyber geo-routing ({label}): " if label else "cyber geo-routing: "

@@ -22,6 +22,7 @@ import networkx as nx
 
 from .config import Premise, Scenario
 from .geo import maybe_annotate
+from . import inf5
 from .llm import LLM, ZerkaloLLMError, premise_strength
 from .network import build_graph
 from .personas import Agent, build_population
@@ -119,15 +120,28 @@ class RunResult:
     def save(self, out_dir: str | Path) -> Path:
         d = Path(out_dir)
         d.mkdir(parents=True, exist_ok=True)
-        dump = lambda name, obj: (d / name).write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
-        dump("scenario.json", json.loads(self.scenario.model_dump_json(exclude={"base_dir", "geo_routing"})))
-        dump("world.json", self.world.model_dump())
-        dump("agents.json", [a.to_dict() for a in self.agents])
-        dump("timeline.json", self.timeline)
-        dump("summary.json", self.summary())
-        with (d / "posts.jsonl").open("w", encoding="utf-8") as f:
-            for p in self.posts:
-                f.write(json.dumps(asdict(p), ensure_ascii=False) + "\n")
+        # inf512-v1 encryption at rest when INF512_MASTER_KEY is set; plaintext otherwise.
+        store = inf5.at_rest()
+        posts_data = "".join(json.dumps(asdict(p), ensure_ascii=False) + "\n" for p in self.posts).encode("utf-8")
+        if store is None:
+            payload: dict[str, bytes] = {
+                "scenario.json": json.dumps(json.loads(self.scenario.model_dump_json(exclude={"base_dir", "geo_routing"})), ensure_ascii=False, indent=2).encode("utf-8"),
+                "world.json": json.dumps(self.world.model_dump(), ensure_ascii=False, indent=2).encode("utf-8"),
+                "agents.json": json.dumps([a.to_dict() for a in self.agents], ensure_ascii=False, indent=2).encode("utf-8"),
+                "timeline.json": json.dumps(self.timeline, ensure_ascii=False, indent=2).encode("utf-8"),
+                "summary.json": json.dumps(self.summary(), ensure_ascii=False, indent=2).encode("utf-8"),
+            }
+            for name, blob in payload.items():
+                (d / name).write_bytes(blob)
+            (d / "posts.jsonl").write_bytes(posts_data)
+            maybe_annotate(d, self.scenario, self.posts)
+            return d
+        store.write_json(d / "scenario.json", json.loads(self.scenario.model_dump_json(exclude={"base_dir", "geo_routing"})))
+        store.write_json(d / "world.json", self.world.model_dump())
+        store.write_json(d / "agents.json", [a.to_dict() for a in self.agents])
+        store.write_json(d / "timeline.json", self.timeline)
+        store.write_json(d / "summary.json", self.summary())
+        store.write_bytes(d / "posts.jsonl", posts_data)
         maybe_annotate(d, self.scenario, self.posts)
         return d
 
