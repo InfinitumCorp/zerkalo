@@ -48,8 +48,9 @@ def _models(v: Any, label: str) -> list[str] | str:
         return []
     if v == "auto":
         return "auto"
-    if isinstance(v, list) and all(isinstance(x, str) and x for x in v):
-        return list(v)
+    # Ids are stripped (a pasted trailing newline names a model that never exists); blank ones are refused.
+    if isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v):
+        return [x.strip() for x in v]
     raise ValueError(f'{label} must be "auto" or a list of model ids')
 
 
@@ -79,8 +80,8 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
     # Checked here, not left to urllib, which would only fail mid-run on the first request.
     if not all(_HEADER_NAME.fullmatch(h) and _HEADER_VALUE.fullmatch(v) for h, v in headers.items()):
         raise ValueError("headers must be plain names with single-line values")
-    base = str(raw.get("baseUrl") or "").rstrip("/")
-    if kind != "gemini" and not base.startswith(("http://", "https://")):
+    base = str(raw.get("baseUrl") or "").strip().rstrip("/")
+    if kind != "gemini" and not base.lower().startswith(("http://", "https://")):
         raise ValueError("baseUrl (http/https) is required")
     raw_prio = raw.get("priority", 50)
     try:
@@ -123,7 +124,7 @@ def load_specs(environ: Any = None, warn: Any = None) -> list[ProviderSpec]:
     specs: list[ProviderSpec] = []
     if env.get("AI_PROVIDERS_JSON"):
         specs += parse_specs(env["AI_PROVIDERS_JSON"], warn)
-    path = env.get("AI_PROVIDERS_FILE")
+    path = (env.get("AI_PROVIDERS_FILE") or "").strip()
     if path:
         try:
             with open(path, encoding="utf-8") as f:

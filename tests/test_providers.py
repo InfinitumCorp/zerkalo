@@ -57,6 +57,20 @@ def test_literal_keys_rejected_and_never_logged():
     assert not any("LIVE123" in w for w in warns)
 
 
+def test_pasted_whitespace_in_urls_model_ids_and_file_path_is_stripped(tmp_path):
+    entry = {"name": "local", "kind": "openai", "baseUrl": " HTTPS://m.example/v1/ \n",
+             "smart": ["big-model\n"], "fast": [" small "]}
+    (spec,) = parse_specs(json.dumps([entry]))
+    assert spec.base_url == "HTTPS://m.example/v1"
+    assert spec.smart == ["big-model"] and spec.fast == ["small"]
+    warned = []
+    assert parse_specs(json.dumps([{**entry, "fast": ["  "]}]), warned.append) == []
+    assert warned and "fast" in warned[0]
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps([entry]), encoding="utf-8")
+    assert [s.name for s in load_specs({"AI_PROVIDERS_FILE": f"{f}\r\n"})] == ["local"]
+
+
 def test_load_specs_from_env_and_file(tmp_path):
     f = tmp_path / "p.json"
     f.write_text(json.dumps([ANTH]))
