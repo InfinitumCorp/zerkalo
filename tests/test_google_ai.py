@@ -202,3 +202,12 @@ def test_no_key_means_provider_absent(monkeypatch):
     assert not isinstance(make_llm(Models(), mock=False), GoogleLLM)
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     assert isinstance(make_llm(Models(), mock=False), GoogleLLM)
+
+
+def test_retry_after_is_bounded():
+    from zerkalo.google_ai import DEFAULT_COOLDOWN, NO_QUOTA_COOLDOWN, GoogleAPIError
+
+    for bad in (float("nan"), float("inf"), -5.0, 0.0, None):
+        assert GoogleAPIError(503, "", bad).cooldown == DEFAULT_COOLDOWN
+    assert GoogleAPIError(503, "", 1e12).cooldown == NO_QUOTA_COOLDOWN
+    assert GoogleAPIError(429, "", 7.0).cooldown == 7.0

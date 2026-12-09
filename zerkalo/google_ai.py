@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import time
@@ -60,7 +61,12 @@ class GoogleAPIError(RuntimeError):
         """24 h for a zero-quota 429; else Retry-After; else ~60 s (503 "high demand")."""
         if self.no_quota:
             return NO_QUOTA_COOLDOWN
-        return self.retry_after or DEFAULT_COOLDOWN
+        ra = self.retry_after
+        # A Retry-After of nan/negative would never cool the model (hammering it);
+        # inf or absurd values would bench it for good. Keep it within sane bounds (≤ 24 h).
+        if ra is None or not math.isfinite(ra) or ra <= 0:
+            return DEFAULT_COOLDOWN
+        return min(ra, NO_QUOTA_COOLDOWN)
 
 
 _THOUGHT = re.compile(r"^\s*<(thought|think)>[\s\S]*?</\1>\s*", re.I)
