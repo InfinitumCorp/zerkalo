@@ -863,3 +863,15 @@ def test_report_markdown_keeps_model_headline_and_bullets_on_one_line():
     md = to_markdown(res.summary(), fc)
     assert "**Support rises slightly**" in md
     assert "- one # not a heading\n- two" in md and "\n# not a heading" not in md
+
+
+def test_load_agent_ignores_boolean_id(tmp_path):
+    import json as _json
+
+    from zerkalo.interview import load_agent
+
+    agent = {"name": "A", "age": 30, "occupation": "x", "city": "y", "segment": "s",
+             "initial_stance": 0.0, "stance": 0.1}
+    (tmp_path / "agents.json").write_text(_json.dumps([{**agent, "id": True}, {**agent, "id": 1, "name": "B"}]),
+                                         encoding="utf-8")
+    assert load_agent(tmp_path, 1)["name"] == "B"

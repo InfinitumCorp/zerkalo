@@ -13,7 +13,8 @@ def load_agent(run_path: Path, agent_id: int) -> dict:
     path = run_path / "agents.json"
     agents = read_json(path, list)
     for a in agents:
-        if isinstance(a, dict) and a.get("id") == agent_id:
+        # A damaged file's "id": true would otherwise match --agent 1 (True == 1 in Python).
+        if isinstance(a, dict) and not isinstance(a.get("id"), bool) and a.get("id") == agent_id:
             where = f"{path} agent {agent_id}"
             require_keys(a, AGENT_KEYS, where)
             for k in ("initial_stance", "stance"):
