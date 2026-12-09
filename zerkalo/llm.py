@@ -45,6 +45,28 @@ def read_capped(res, limit: int = MAX_RESPONSE_BYTES) -> bytes:
     return data
 
 
+def urlopen(req, timeout: float):
+    """urllib.request.urlopen, except that a redirect to another origin (scheme, host or port)
+    carries no credentials: urllib copies every request header, the API key included, to
+    wherever a 301/302/303 points, and the model-server URLs here are user-configurable."""
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    class _Redirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            new = super().redirect_request(req, fp, code, msg, headers, newurl)
+            if new is not None:
+                old, nxt = urlsplit(req.full_url), urlsplit(new.full_url)
+                if (old.scheme.lower(), old.netloc.lower()) != (nxt.scheme.lower(), nxt.netloc.lower()):
+                    for h in list(new.headers):
+                        if h.lower() not in {"accept", "user-agent"}:
+                            del new.headers[h]
+                    new.unredirected_hdrs.clear()
+            return new
+
+    return urllib.request.build_opener(_Redirect).open(req, timeout=timeout)
+
+
 class ZerkaloLLMError(RuntimeError):
     pass
 
@@ -225,7 +247,7 @@ class OpenWeightsLLM:
             headers={"content-type": "application/json", **({"authorization": f"Bearer {self._key}"} if self._key else {})},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=600) as res:
+        with urlopen(req, timeout=600) as res:
             return _json.loads(read_capped(res))
 
     async def _chat(self, model: str, messages: list[dict], response_format: dict | None = None) -> dict:

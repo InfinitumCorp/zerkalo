@@ -161,7 +161,8 @@ def test_endless_server_body_is_refused_not_read_whole(monkeypatch):
         def __exit__(self, *exc):
             return False
 
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: Endless())
+    import zerkalo.llm as zl
+    monkeypatch.setattr(zl, "urlopen", lambda req, timeout=None: Endless())
     llm = OpenWeightsLLM(Models(), url="http://m/v1")
     with pytest.raises(ZerkaloLLMError, match="larger than"):
         run(llm.text("s", [{"role": "user", "content": "q"}], role="agent"))
@@ -181,3 +182,64 @@ def test_zerkalo_llm_is_normalised_and_unknown_values_refused(monkeypatch):
     monkeypatch.setenv("ZERKALO_OPEN_WEIGHTS_URL", "http://m:11434/v1")
     monkeypatch.setenv("ZERKALO_LLM", "Claude")
     assert isinstance(make_llm(Models(), False), ClaudeLLM)
+
+
+def test_redirect_to_another_origin_drops_the_api_key():
+    """urllib copies every header, the bearer key included, to wherever a 302 points."""
+    import http.server
+    import json as _json
+    import threading
+    import urllib.request
+
+    from zerkalo.llm import urlopen
+
+    seen = {}
+
+    class B(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen["b"] = {k.lower(): v for k, v in self.headers.items()}
+            body = _json.dumps({"ok": True}).encode()
+            self.send_response(200)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        do_POST = do_GET
+
+        def log_message(self, *a):
+            pass
+
+    b = http.server.ThreadingHTTPServer(("127.0.0.1", 0), B)
+
+    class A(B):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            target = "/same" if self.path == "/same-origin" else f"http://127.0.0.1:{b.server_port}/x"
+            if self.path == "/same":
+                return B.do_GET(self)
+            self.send_response(302)
+            self.send_header("location", target)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        def do_GET(self):
+            seen["a"] = {k.lower(): v for k, v in self.headers.items()}
+            return B.do_GET(self)
+
+    a = http.server.ThreadingHTTPServer(("127.0.0.1", 0), A)
+    for s in (a, b):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    try:
+        def post(path):
+            req = urllib.request.Request(f"http://127.0.0.1:{a.server_port}{path}", data=b"{}", method="POST",
+                                         headers={"authorization": "Bearer SECRET", "x-goog-api-key": "K"})
+            with urlopen(req, timeout=10) as res:
+                return _json.loads(res.read())
+
+        assert post("/elsewhere") == {"ok": True}
+        assert "authorization" not in seen["b"] and "x-goog-api-key" not in seen["b"]
+        assert post("/same-origin") == {"ok": True}  # same server: the key still goes along
+        assert seen["a"]["authorization"] == "Bearer SECRET"
+    finally:
+        for s in (a, b):
+            s.shutdown()
+            s.server_close()

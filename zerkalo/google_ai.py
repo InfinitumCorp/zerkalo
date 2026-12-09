@@ -23,7 +23,7 @@ import re
 import time
 from typing import Any
 
-from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, ZerkaloLLMError, _usage, read_capped
+from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, ZerkaloLLMError, _usage, read_capped, urlopen
 
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 CHAT_URL = f"{BASE}/openai/chat/completions"
@@ -221,7 +221,7 @@ def _http_get(url: str, headers: dict) -> dict:
     import urllib.request
 
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as res:
+    with urlopen(req, timeout=20) as res:
         return json.loads(read_capped(res))
 
 
@@ -231,7 +231,7 @@ def _http_post(url: str, headers: dict, body: dict) -> dict:
 
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"content-type": "application/json", **headers}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=300) as res:
+        with urlopen(req, timeout=300) as res:
             return json.loads(read_capped(res))
     except urllib.error.HTTPError as e:
         ra = e.headers.get("Retry-After") if e.headers else None

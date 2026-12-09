@@ -16,7 +16,7 @@ import time
 from typing import Any
 
 from .google_ai import _EXCLUDE, BAD_KEY_COOLDOWN, GoogleAPIError, strip_thoughts
-from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, read_capped
+from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, read_capped, urlopen
 
 CACHE_SECONDS = 6 * 3600
 DEFAULT_COOLDOWN = 60.0
@@ -31,7 +31,7 @@ def _request(method: str, url: str, headers: dict, body: dict | None = None) -> 
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=300) as res:
+        with urlopen(req, timeout=300) as res:
             return json.loads(read_capped(res))
     except urllib.error.HTTPError as e:
         ra = e.headers.get("Retry-After") if e.headers else None
