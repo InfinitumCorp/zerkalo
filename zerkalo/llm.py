@@ -57,6 +57,16 @@ class Usage:
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
+def _auth_error(e: TypeError) -> Exception:
+    """The Anthropic SDK raises a bare TypeError when no credentials resolve; say what to do instead."""
+    if "authentication" not in str(e).lower():
+        return e
+    return ZerkaloLLMError(
+        "no Claude credentials found: set ANTHROPIC_API_KEY (or run `ant auth login`), "
+        "set GEMINI_API_KEY for the free Gemini tier, point ZERKALO_OPEN_WEIGHTS_URL at a local "
+        "model server, or add --mock for an offline rehearsal")
+
+
 class ClaudeLLM:
     """Claude via the Anthropic SDK. Credentials resolve from the environment
     (ANTHROPIC_API_KEY, or an `ant auth login` profile)."""
@@ -102,6 +112,8 @@ class ClaudeLLM:
                 raise ZerkaloLLMError(f"API error: {e}") from e
             except ValueError as e:  # pydantic ValidationError / bad JSON: output did not fit the schema
                 raise ZerkaloLLMError(f"structured output did not match {schema.__name__}: {str(e)[:300]}") from e
+            except TypeError as e:
+                raise _auth_error(e) from e
         self.usage.add(resp.usage)
         if resp.stop_reason == "refusal":
             raise ZerkaloLLMError(f"model declined ({getattr(resp.stop_details, 'category', None)})")
@@ -129,6 +141,8 @@ class ClaudeLLM:
                 raise ZerkaloLLMError(f"connection error: {e}") from e
             except a.APIError as e:
                 raise ZerkaloLLMError(f"API error: {e}") from e
+            except TypeError as e:
+                raise _auth_error(e) from e
         self.usage.add(resp.usage)
         if resp.stop_reason == "refusal":
             raise ZerkaloLLMError("model declined")
@@ -342,8 +356,9 @@ class MockLLM:
 
 
 def make_llm(models: Models, mock: bool, seed: int = 7) -> LLM:
-    """Claude when credentials exist; the keyless open-weight server when its URL
-    is set (or ZERKALO_LLM=open-weights forces it); the offline mock otherwise."""
+    """The offline mock with --mock; otherwise the keyless open-weight server when its
+    URL is set (or ZERKALO_LLM=open-weights forces it), else Claude. With no Claude
+    credentials the first call raises a ZerkaloLLMError explaining the options."""
     import os
 
     if mock:

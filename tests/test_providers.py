@@ -238,6 +238,14 @@ def test_claude_schema_mismatch_and_sdk_errors_become_llm_errors():
             asyncio.run(llm(exc).structured("s", "p", Out, role="agent"))
     with pytest.raises(ZerkaloLLMError):
         asyncio.run(llm(sdk_err).text("s", [{"role": "user", "content": "hi"}], role="agent"))
+    # No credentials: the SDK raises a bare TypeError; it must become a clear, actionable LLM error.
+    no_auth = TypeError('"Could not resolve authentication method. Expected one of api_key, auth_token"')
+    with pytest.raises(ZerkaloLLMError, match="ANTHROPIC_API_KEY"):
+        asyncio.run(llm(no_auth).structured("s", "p", Out, role="agent"))
+    with pytest.raises(ZerkaloLLMError, match="--mock"):
+        asyncio.run(llm(no_auth).text("s", [{"role": "user", "content": "hi"}], role="agent"))
+    with pytest.raises(TypeError):  # unrelated programming errors are not disguised
+        asyncio.run(llm(TypeError("bad arg")).text("s", [], role="agent"))
 
 
 def test_anthropic_kind_null_usage_keeps_the_answer(monkeypatch):
