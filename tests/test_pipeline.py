@@ -835,3 +835,17 @@ def test_saved_models_read_a_scenario_json_with_bom(tmp_path):
                                             encoding="utf-8-sig")
     assert _saved_models(tmp_path).analyst == "custom-analyst"
     assert _saved_scenario_name(tmp_path) == "n"
+
+
+def test_report_markdown_keeps_model_headline_and_bullets_on_one_line():
+    from zerkalo.report import to_markdown
+    from zerkalo.schemas import ForecastReport
+
+    sc = small()
+    res = run(Simulation(sc, MockLLM()).run())
+    fc = run(MockLLM().structured("s", "p", ForecastReport, role="analyst", hint={"metrics": res.summary()}))
+    fc.headline = "Support rises\n\nslightly"
+    fc.key_drivers = ["one\n\n# not a heading", "two"]
+    md = to_markdown(res.summary(), fc)
+    assert "**Support rises slightly**" in md
+    assert "- one # not a heading\n- two" in md and "\n# not a heading" not in md

@@ -52,13 +52,14 @@ def md_cell(value) -> str:
 
 
 def to_markdown(summary: dict, fc: ForecastReport) -> str:
-    bl = lambda xs: "\n".join(f"- {x}" for x in xs) or "- —"
+    # Model-written lines: a newline inside one would end the bold headline or split a bullet.
+    bl = lambda xs: "\n".join(f"- {one_line(x)}" for x in xs) or "- —"
     segs = "\n".join(f"| {md_cell(k)} | {v['n']} | {v['initial']:+.2f} | {v['final']:+.2f} | {v['final'] - v['initial']:+.2f} |"
                      for k, v in summary["segments"].items())
     pr = summary["premise"] or {}
     return f"""# Zerkalo™ forecast — {one_line(summary['scenario'])}
 
-**{fc.headline}**
+**{one_line(fc.headline)}**
 
 | | |
 |---|---|
