@@ -141,7 +141,9 @@ class Scenario(BaseModel):
 
     def all_premises(self) -> list[Premise]:
         out = list(self.variants)
-        if self.premise and all(v.text != self.premise.text for v in out):
+        # The premise is skipped only when a variant repeats it exactly. Matching on text alone
+        # silently dropped it from an A/B of one message at a different reach or source.
+        if self.premise and all(v.model_dump() != self.premise.model_dump() for v in out):
             out.insert(0, self.premise)
         return out
 

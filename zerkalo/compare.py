@@ -53,6 +53,9 @@ def check_labels(sc: Scenario, out_dir: Path, include_baseline: bool = True) -> 
         raise ValueError("premise labels must be unique (ignoring case); two variants would overwrite one run folder")
     if include_baseline and "baseline" in {_folder_key(x) for x in labels}:
         raise ValueError("premise label 'baseline' is reserved for the no-premise run; rename that variant")
+    if "comparison.md" in {_folder_key(x) for x in labels}:
+        # That variant's folder would take the name of the table compare writes after every (paid) run.
+        raise ValueError("premise label 'comparison.md' is reserved for the comparison table; rename that variant")
     for label in labels:
         variant_dir(Path(out_dir), label)
 

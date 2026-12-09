@@ -738,3 +738,22 @@ def test_memory_names_a_post_only_for_actions_on_it():
     assert "post [0]" not in a.memory[-1] and a.memory[-1].startswith("round 2: you post;")
     sim._apply(a, AgentAction(action="like", target_post_id=0, text=None, new_stance=0.1, reasoning=""), posts, 2, {})
     assert "you like post [0] by Ivan" in a.memory[-1]
+
+
+def test_compare_rejects_label_comparison_md_before_running(tmp_path):
+    sc = small()
+    sc.n_agents, sc.rounds = 12, 1
+    sc.premise = Premise(label="Comparison.md", text="one", stance=0.2)
+    with pytest.raises(ValueError, match="comparison table"):
+        run(compare(sc, MockLLM(), tmp_path / "cmp"))
+    assert list((tmp_path / "cmp").rglob("summary.json")) == []
+
+
+def test_premise_kept_when_a_variant_shares_only_its_text():
+    """Same message, different reach is the usual A/B; matching on text alone dropped the premise."""
+    sc = small()
+    sc.premise = Premise(label="A", text="same", reach=0.1)
+    sc.variants = [Premise(label="B", text="same", reach=0.9)]
+    assert [p.label for p in sc.all_premises()] == ["A", "B"]
+    sc.variants = [Premise(label="A", text="same", reach=0.1)]  # an exact repeat is still one run
+    assert [p.label for p in sc.all_premises()] == ["A"]
