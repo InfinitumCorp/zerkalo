@@ -14,6 +14,13 @@ class ScenarioError(ValueError):
     """A scenario file that is missing, malformed, or fails schema validation."""
 
 
+def _not_blank(v: str) -> str:
+    # Whitespace-only text runs (and bills) a whole simulation about nothing.
+    if not v.strip():
+        raise ValueError("must not be blank")
+    return v
+
+
 class Premise(BaseModel):
     """The message under test, released into the synthetic public."""
 
@@ -26,6 +33,8 @@ class Premise(BaseModel):
     stance: float = Field(0.8, description="Direction the premise pushes: -1 oppose … +1 support")
     reach: float = Field(0.15, description="Share of the public that follows the source at injection")
     inject_round: int = Field(2, ge=1)
+
+    _text = field_validator("text")(_not_blank)
 
     @field_validator("stance")
     @classmethod
@@ -98,6 +107,8 @@ class Scenario(BaseModel):
     )
 
     base_dir: Path = Path(".")
+
+    _proposition = field_validator("proposition")(_not_blank)
 
     def seed_text(self) -> str:
         root = self.base_dir.resolve()

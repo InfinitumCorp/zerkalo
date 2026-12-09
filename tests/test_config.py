@@ -114,3 +114,17 @@ def test_invalid_scenario_fields_read_as_one_line_each(tmp_path):
     msg = str(ei.value)
     assert "  name: Field required" in msg and "  rounds: " in msg and "  models.agent: model id must not be blank" in msg
     assert "errors.pydantic.dev" not in msg and "ctx" not in msg
+
+
+def test_blank_proposition_or_premise_text_rejected():
+    import pytest
+    from pydantic import ValidationError
+
+    from zerkalo.config import Premise, Scenario
+
+    with pytest.raises(ValidationError, match="blank"):
+        Scenario(name="t", proposition="  \n")
+    with pytest.raises(ValidationError, match="blank"):
+        Premise(text="")
+    with pytest.raises(ValidationError, match="blank"):
+        Scenario(name="t", proposition="p", variants=[{"label": "B", "text": " "}])
