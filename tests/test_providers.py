@@ -378,3 +378,13 @@ def test_thought_only_answer_still_counts_its_usage(monkeypatch):
     assert asyncio.run(llm.text("s", [{"role": "user", "content": "q"}], role="agent")) == "base"
     assert nxt.calls == 1  # unusable answer: next in the chain
     assert llm.usage.calls == 1 and llm.usage.input_tokens == 5 and llm.usage.output_tokens == 7  # but it was paid for
+
+
+def test_providers_file_with_bom_and_home_path(tmp_path, monkeypatch):
+    """Notepad writes a UTF-8 BOM ('not valid JSON' before); a quoted '~/x.json' is not expanded by the shell."""
+    (tmp_path / "p.json").write_text(json.dumps([OPENAI]), encoding="utf-8-sig")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    msgs = []
+    assert [s.name for s in load_specs({"AI_PROVIDERS_FILE": "~/p.json"}, msgs.append)] == [OPENAI["name"]]
+    assert msgs == []

@@ -127,7 +127,8 @@ def load_specs(environ: Any = None, warn: Any = None) -> list[ProviderSpec]:
     path = (env.get("AI_PROVIDERS_FILE") or "").strip()
     if path:
         try:
-            with open(path, encoding="utf-8") as f:
+            # utf-8-sig: Windows Notepad saves a BOM, which json.loads rejects; "~" from a quoted .env value
+            with open(os.path.expanduser(path), encoding="utf-8-sig") as f:
                 specs += parse_specs(f.read(), warn)
         except (OSError, UnicodeDecodeError):
             (warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr)))("AI_PROVIDERS_FILE unreadable; ignored")
