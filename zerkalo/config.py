@@ -183,6 +183,9 @@ def load_scenario(path: str | Path) -> Scenario:
         raise ScenarioError(f"scenario file is empty: {path}")
     if not isinstance(data, dict):
         raise ScenarioError(f"scenario must be a YAML mapping of fields, got: {type(data).__name__}")
+    bad = [k for k in data if not isinstance(k, str)]
+    if bad:  # `1: x` or `yes: …` loads as a non-string key; Scenario(**data) would raise a bare TypeError
+        raise ScenarioError(f"scenario field names must be text, got: {', '.join(repr(k) for k in bad)}")
     for where, unknown in _unknown_keys(data):
         print(f"warning: {path}: unknown {where} field(s) ignored: {', '.join(unknown)}", file=sys.stderr)
     try:

@@ -165,3 +165,29 @@ def test_scenario_upper_bounds_catch_typos(tmp_path, capsys):
     assert e.value.code == 2
     assert f"at most {MAX_ROUNDS} rounds" in capsys.readouterr().err
     assert not (tmp_path / "o").exists()
+
+
+def test_non_text_field_name_is_a_scenario_error(tmp_path):
+    from zerkalo.config import ScenarioError, load_scenario
+
+    f = tmp_path / "s.yaml"
+    f.write_text("1: x\nname: a\nproposition: p\n", encoding="utf-8")
+    with pytest.raises(ScenarioError, match="field names must be text"):
+        load_scenario(f)
+
+
+def test_lone_surrogates_in_model_output_are_replaced():
+    import json
+
+    from zerkalo.schemas import AgentAction, PersonaBatch
+
+    a = AgentAction.model_validate(json.loads(
+        '{"action":"post","target_post_id":null,"text":"hi \ud83d","new_stance":0.1,"reasoning":"\udc00"}'))
+    assert a.text == "hi �" and a.reasoning == "�"
+    a.text.encode("utf-8")
+    b = PersonaBatch.model_validate(json.loads(
+        '{"personas":[{"name":"A\ud800","age":3,"occupation":"o","city":"c","bio":"b","values":["v\udfff"],'
+        '"media_diet":[],"stance":0,"certainty":0,"voice":"v"}]}'))
+    assert b.personas[0].name == "A�" and b.personas[0].values == ["v�"]
+    # a real (paired) emoji is untouched
+    assert AgentAction(action="like", target_post_id=None, text="\U0001F600", new_stance=0, reasoning="").text == "\U0001F600"
