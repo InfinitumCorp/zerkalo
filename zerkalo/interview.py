@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from .llm import LLM
+from .rundata import AGENT_KEYS, RunDataError, read_json, require_keys
 
 
 def load_agent(run_path: Path, agent_id: int) -> dict:
-    agents = json.loads((run_path / "agents.json").read_text(encoding="utf-8"))
+    path = run_path / "agents.json"
+    agents = read_json(path, list)
     for a in agents:
-        if a["id"] == agent_id:
+        if isinstance(a, dict) and a.get("id") == agent_id:
+            require_keys(a, AGENT_KEYS, f"{path} agent {agent_id}")
             return a
     raise KeyError(f"no agent {agent_id} in {run_path}")
 
@@ -32,6 +34,9 @@ def system_for(agent: dict, proposition: str) -> str:
 
 async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM) -> str:
     agent = load_agent(run_path, agent_id)
-    sc = json.loads((run_path / "scenario.json").read_text(encoding="utf-8"))
+    path = run_path / "scenario.json"
+    sc = read_json(path, dict)
+    if not isinstance(sc.get("proposition"), str):
+        raise RunDataError(f"{path} is missing: proposition")
     return await llm.text(system_for(agent, sc["proposition"]), history, role="analyst",
                           hint={"name": agent["name"], "stance": agent["stance"]})

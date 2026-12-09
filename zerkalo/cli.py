@@ -15,6 +15,7 @@ from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent
 from .llm import ZerkaloLLMError, make_llm
 from .report import generate
+from .rundata import RunDataError
 from .settings import (
     GeoSettingsError,
     geo_routing_enabled,
@@ -270,6 +271,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except ScenarioError as e:
         print(f"scenario error: {e}", file=sys.stderr)
+        return 2
+    except RunDataError as e:
+        print(f"run data error: {e}", file=sys.stderr)
         return 2
 
 

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from .llm import LLM
+from .rundata import SUMMARY_KEYS, TIMELINE_KEYS, read_json, require_keys
 from .schemas import ForecastReport
 
 SYSTEM = (
@@ -150,9 +151,12 @@ ul{{padding-left:18px}}.posts li{{margin-bottom:12px}}.m{{color:var(--m);font-si
 
 
 async def generate(run_path: Path, llm: LLM) -> ForecastReport:
-    summary = json.loads((run_path / "summary.json").read_text(encoding="utf-8"))
-    timeline = json.loads((run_path / "timeline.json").read_text(encoding="utf-8"))
-    world = json.loads((run_path / "world.json").read_text(encoding="utf-8"))
+    summary = read_json(run_path / "summary.json", dict)
+    require_keys(summary, SUMMARY_KEYS, str(run_path / "summary.json"))
+    timeline = read_json(run_path / "timeline.json", list)
+    for t in timeline:
+        require_keys(t, TIMELINE_KEYS, str(run_path / "timeline.json"))
+    world = read_json(run_path / "world.json", dict)
     fc = await write_forecast(summary, timeline, world, llm)
     (run_path / "forecast.json").write_text(fc.model_dump_json(indent=2), encoding="utf-8")
     (run_path / "report.md").write_text(to_markdown(summary, fc), encoding="utf-8")

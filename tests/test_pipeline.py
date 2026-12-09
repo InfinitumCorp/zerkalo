@@ -207,3 +207,20 @@ def test_missing_seed_file_is_a_clean_scenario_error(tmp_path, capsys):
     rc = main(["run", str(tmp_path / "scenario.yaml"), "--mock", "--out", str(tmp_path / "runs")])
     assert rc == 2
     assert "seed file not readable" in capsys.readouterr().err
+
+
+def test_cli_clean_errors_for_damaged_run_files(tmp_path, capsys):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "summary.json").write_text("{", encoding="utf-8")
+    assert main(["report", str(run), "--mock"]) == 2
+    assert "run data error" in capsys.readouterr().err
+    (run / "summary.json").write_text("{}", encoding="utf-8")
+    assert main(["report", str(run), "--mock"]) == 2
+    assert "missing: scenario" in capsys.readouterr().err
+    (run / "agents.json").write_text("x", encoding="utf-8")
+    assert main(["interview", str(run), "--agent", "1", "--ask", "hi", "--mock"]) == 2
+    assert "not valid JSON" in capsys.readouterr().err
+    (run / "agents.json").write_text('[{"id": 1}]', encoding="utf-8")
+    assert main(["interview", str(run), "--agent", "1", "--ask", "hi", "--mock"]) == 2
+    assert "missing: name" in capsys.readouterr().err
