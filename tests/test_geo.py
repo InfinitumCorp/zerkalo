@@ -371,6 +371,17 @@ def test_fetch_installs_into_zerkalo_geo_dir_when_set(tmp_path, monkeypatch):
     assert default_paths()[1] == lock.parent / "geo"
 
 
+def test_geo_dir_env_expands_home(tmp_path, monkeypatch):
+    """A quoted '~/geo' in .env is not expanded by the shell; reader and fetch script must agree."""
+    from zerkalo.geo import geo_data_dir
+    from zerkalo.geo_fetch import default_paths
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("ZERKALO_GEO_DIR", "~/geo")
+    assert geo_data_dir() == tmp_path / "geo" == default_paths()[1]
+
+
 def test_saved_run_annotation_reads_json_strings_and_bom(tmp_path, monkeypatch):
     """Raw JSON spells a newline as backslash-n: 'nwww.example.com' matched nothing; a BOM lost line 1."""
     from zerkalo.geo import annotate_saved_run

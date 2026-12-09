@@ -43,7 +43,7 @@ def default_paths() -> tuple[Path, Path]:
     root = Path(__file__).resolve().parents[1]
     # Install where geo.geo_data_dir() will look: ZERKALO_GEO_DIR when set, else the checkout's data/geo.
     override = (os.environ.get("ZERKALO_GEO_DIR") or "").strip()
-    return root / "data" / "geo.lock.json", Path(override) if override else root / "data" / "geo"
+    return root / "data" / "geo.lock.json", Path(override).expanduser() if override else root / "data" / "geo"
 
 
 def parse_sha256sum(text: str) -> str:
