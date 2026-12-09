@@ -75,3 +75,23 @@ def test_failing_persona_llm_does_not_abort_setup():
     agents = run(build_population(scenario(24, 8), world(), RateLimited()))
     assert len(agents) == 24
     assert sum(a.is_llm for a in agents) == 0
+
+
+def test_implausible_llm_ages_are_replaced():
+    import asyncio
+
+    from zerkalo.config import Scenario
+    from zerkalo.personas import build_population
+    from zerkalo.schemas import PersonaBatch, PersonaDraft, Segment, WorldModel
+
+    class Fake:
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            d = lambda age: PersonaDraft(name="X", age=age, occupation="o", city="c", bio="", values=[], media_diet=[],
+                                         stance=0, certainty=0.5, voice="v")
+            return PersonaBatch(personas=[d(-3), d(450), d(42)])
+
+    sc = Scenario(name="t", proposition="p", n_agents=3, n_llm_agents=3)
+    w = WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[],
+                   segments=[Segment(name="s", share=1, description="", baseline_stance=0, susceptibility=0.5)])
+    ages = [a.age for a in asyncio.run(build_population(sc, w, Fake()))]
+    assert ages[2] == 42 and all(16 <= x <= 110 for x in ages)
