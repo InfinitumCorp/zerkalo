@@ -155,8 +155,11 @@ class ConfiguredLLM:
         choices = out.get("choices", [])
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             return None, out
-        content = choices[0].get("message", {}).get("content")
-        return (str(content) if content else None), out
+        msg = choices[0].get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, list):  # content-parts form: [{"type": "text", "text": "..."}]
+            content = "".join(p.get("text") or "" for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
+        return (content if isinstance(content, str) and content else None), out
 
     async def _chat(self, role: Role, system: str, messages: list[dict], schema: dict | None,
                     parse: Any = None) -> Any:
@@ -169,8 +172,8 @@ class ConfiguredLLM:
             try:
                 async with self.sem:
                     text, raw = await asyncio.to_thread(self._call, model, system, messages, schema)
+                self.usage.add(_usage(raw))  # a 200 is billed even when unusable (null message, only thoughts, bad JSON)
                 if text is not None:
-                    self.usage.add(_usage(raw))  # spent even if the answer is unusable (only thoughts, bad JSON)
                     cleaned = strip_thoughts(text)
                     if cleaned:
                         return parse(cleaned) if parse else cleaned

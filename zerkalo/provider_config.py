@@ -100,7 +100,7 @@ def parse_specs(text: str, warn: Any = None) -> list[ProviderSpec]:
     """Parse a JSON array. A bad entry is skipped with one warning, never a crash."""
     warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
     try:
-        data = json.loads(text)
+        data = json.loads(text.lstrip("﻿"))  # BOM from a file pasted into AI_PROVIDERS_JSON
     except ValueError:
         warn("AI providers config is not valid JSON; ignored")
         return []
