@@ -765,3 +765,19 @@ def test_run_warns_when_scenario_has_only_variants(tmp_path, capsys):
                  "variants: [{label: B, text: hello}]\n", encoding="utf-8")
     assert main(["run", str(f), "--mock", "--out", str(tmp_path / "o")]) == 0
     assert "variants but no premise" in capsys.readouterr().err
+
+
+def test_run_usage_includes_its_own_setup_but_forks_do_not():
+    from zerkalo.simulation import chain_usage
+
+    sc = small()
+    sc.n_agents, sc.rounds = 30, 2
+    llm = MockLLM()
+    sim = Simulation(sc, llm)
+    run(sim.setup())
+    res = run(sim.run())
+    assert res.usage == chain_usage(llm)  # world + personas + rounds: everything this run spent
+    before = chain_usage(llm)
+    forked = run(sim.fork(None).run())
+    after = chain_usage(llm)
+    assert forked.usage == {k: v - before.get(k, 0) for k, v in after.items()}

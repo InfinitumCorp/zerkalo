@@ -146,11 +146,16 @@ class Simulation:
         self.world: WorldModel | None = None
         self.agents: list[Agent] = []
         self.graph: nx.DiGraph | None = None
+        # Tokens the world and persona calls cost; counted in this simulation's own run, not in forks
+        # (compare's variants share one setup, which would otherwise be counted once per variant).
+        self.setup_usage: dict[str, int] = {}
 
     async def setup(self) -> None:
+        before = chain_usage(self.llm)
         self.world = await build_world(self.sc, self.llm)
         self.agents = await build_population(self.sc, self.world, self.llm)
         self.graph = build_graph(self.agents, self.sc.random_seed)
+        self.setup_usage = {k: v - before.get(k, 0) for k, v in chain_usage(self.llm).items()}
 
     def fork(self, premise: Premise | None) -> "Simulation":
         """Same world, same public, same graph, different premise (for A/B tests)."""
@@ -160,10 +165,10 @@ class Simulation:
 
     # ---------------------------------------------------------------------------
     async def run(self, progress: Callable[[dict], None] | None = None) -> RunResult:
-        # This run's tokens only: compare forks share one LLM, whose counters keep running.
-        before = chain_usage(self.llm)
         if self.world is None:
             await self.setup()
+        # This run's tokens (plus its own setup's): compare forks share one LLM, whose counters keep running.
+        before = chain_usage(self.llm)
         sc, g = self.sc, self.graph
         rng = random.Random(sc.random_seed * 7919 + 1)
         posts: list[Post] = []
@@ -223,7 +228,7 @@ class Simulation:
                 progress(snap)
 
         after = chain_usage(self.llm)
-        usage = {k: v - before.get(k, 0) for k, v in after.items()}
+        usage = {k: v - before.get(k, 0) + self.setup_usage.get(k, 0) for k, v in after.items()}
         return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures)
 
     # ---------------------------------------------------------------------------
