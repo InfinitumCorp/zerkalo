@@ -195,3 +195,46 @@ def test_non_finite_or_bool_priority_rejected_and_non_utf8_file_ignored(tmp_path
     msgs.clear()
     assert load_specs({"AI_PROVIDERS_FILE": str(f)}, msgs.append) == []
     assert msgs == ["AI_PROVIDERS_FILE unreadable; ignored"]
+
+
+def test_claude_schema_mismatch_and_sdk_errors_become_llm_errors():
+    import asyncio
+
+    import httpx
+    import pytest
+    import anthropic
+    from pydantic import BaseModel
+
+    from zerkalo.config import Models
+    from zerkalo.llm import ClaudeLLM, ZerkaloLLMError
+
+    class Out(BaseModel):
+        x: int
+
+    class Beta:
+        def __init__(self, exc):
+            self.exc = exc
+            self.messages = self
+
+        async def parse(self, **_):
+            raise self.exc
+
+        async def create(self, **_):
+            raise self.exc
+
+    def llm(exc):
+        client = type("C", (), {})()
+        client.beta = Beta(exc)
+        return ClaudeLLM(Models(), client=client)
+
+    try:
+        Out(x="nope")
+    except ValueError as e:
+        bad_output = e
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    sdk_err = anthropic.APIResponseValidationError(httpx.Response(200, request=req), None)
+    for exc in (bad_output, sdk_err):
+        with pytest.raises(ZerkaloLLMError):
+            asyncio.run(llm(exc).structured("s", "p", Out, role="agent"))
+    with pytest.raises(ZerkaloLLMError):
+        asyncio.run(llm(sdk_err).text("s", [{"role": "user", "content": "hi"}], role="agent"))

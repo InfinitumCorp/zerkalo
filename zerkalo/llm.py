@@ -98,6 +98,10 @@ class ClaudeLLM:
                 raise ZerkaloLLMError(f"API error {e.status_code}: {e}") from e
             except a.APIConnectionError as e:
                 raise ZerkaloLLMError(f"connection error: {e}") from e
+            except a.APIError as e:  # e.g. a response body the SDK could not validate
+                raise ZerkaloLLMError(f"API error: {e}") from e
+            except ValueError as e:  # pydantic ValidationError / bad JSON: output did not fit the schema
+                raise ZerkaloLLMError(f"structured output did not match {schema.__name__}: {str(e)[:300]}") from e
         self.usage.add(resp.usage)
         if resp.stop_reason == "refusal":
             raise ZerkaloLLMError(f"model declined ({getattr(resp.stop_details, 'category', None)})")
@@ -123,6 +127,8 @@ class ClaudeLLM:
                 raise ZerkaloLLMError(f"API error {e.status_code}: {e}") from e
             except a.APIConnectionError as e:
                 raise ZerkaloLLMError(f"connection error: {e}") from e
+            except a.APIError as e:
+                raise ZerkaloLLMError(f"API error: {e}") from e
         self.usage.add(resp.usage)
         if resp.stop_reason == "refusal":
             raise ZerkaloLLMError("model declined")
