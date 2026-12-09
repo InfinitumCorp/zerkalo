@@ -77,7 +77,7 @@ n_agents: 300                  # whole public
 n_llm_agents: 24               # agents that reason with Claude every round
 rounds: 10
 premise:
-  label: A
+  label: A                     # run folder name in `compare`: unique ignoring case, no / \ : * ? etc.
   source: "City news outlet"
   text: "The message under test."
   stance: 0.8                  # direction it pushes (-1 … +1)
@@ -170,7 +170,7 @@ Set `AI_PROVIDERS_JSON` (a JSON array) and/or `AI_PROVIDERS_FILE` (path to such 
 code change. Each entry: `name`, `kind` (`openai` for any OpenAI-compatible host, `anthropic`
 for the Messages API, `gemini`), `baseUrl`, `apiKeyEnv` (the NAME of the env var holding the
 key), `smart` / `fast` (a list tried in order, or `"auto"` to discover via `GET /models`),
-`priority` (lower runs first; Google is 10, built-in Claude/open-weight backends come last),
+`priority` (a finite number; lower runs first; Google is 10, built-in Claude/open-weight backends come last),
 optional `headers` and `enabled`. Entries with a literal key (`apiKey`, auth headers, a key
 in `apiKeyEnv`) are rejected; a bad entry is skipped with one warning. Providers fail over
 with the same cool-downs as Google (24 h for a zero-quota 429, `Retry-After` or ~60 s
