@@ -74,3 +74,17 @@ def test_unknown_scenario_fields_warn_instead_of_vanishing(tmp_path, capsys):
     assert main(["init", str(tmp_path / "fresh")]) == 0
     load_scenario(tmp_path / "fresh" / "scenario.yaml")
     assert "warning" not in capsys.readouterr().err  # shipped example and init template are clean
+
+
+def test_oversized_seed_material_is_rejected_before_reading(tmp_path):
+    import pytest
+
+    from zerkalo.config import MAX_SEED_BYTES, Scenario, ScenarioError
+
+    (tmp_path / "a.md").write_text("x" * (MAX_SEED_BYTES // 2), encoding="utf-8")
+    (tmp_path / "b.md").write_text("y" * (MAX_SEED_BYTES // 2 + 10), encoding="utf-8")
+    ok = Scenario(name="t", proposition="p", seed_files=["a.md"], base_dir=tmp_path)
+    assert len(ok.seed_text()) > MAX_SEED_BYTES // 2
+    big = Scenario(name="t", proposition="p", seed_files=["a.md", "b.md"], base_dir=tmp_path)
+    with pytest.raises(ScenarioError, match="too large.*b.md"):
+        big.seed_text()

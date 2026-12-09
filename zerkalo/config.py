@@ -57,6 +57,12 @@ class Models(BaseModel):
     concurrency: int = Field(8, ge=1)
 
 
+# Seed material goes into a single analyst prompt. ~1 MB of text is already far past
+# what that prompt can usefully hold; anything bigger is almost always a wrong path
+# (a video, a database dump) and would be read into memory and billed before failing.
+MAX_SEED_BYTES = 1_000_000
+
+
 class Scenario(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
 
@@ -87,11 +93,17 @@ class Scenario(BaseModel):
     def seed_text(self) -> str:
         root = self.base_dir.resolve()
         parts = []
+        total = 0
         for f in self.seed_files:
             p = (root / f).resolve()
             if not p.is_relative_to(root):
                 raise ScenarioError(f"seed file escapes the scenario directory: {f}")
             try:
+                total += p.stat().st_size
+                if total > MAX_SEED_BYTES:
+                    raise ScenarioError(
+                        f"seed material is too large (over {MAX_SEED_BYTES // 1_000_000} MB in total, at {f}); "
+                        "trim it to the passages that matter or split it across scenarios")
                 text = p.read_text(encoding="utf-8")
             except OSError as e:
                 raise ScenarioError(f"seed file not readable: {f}: {e.strerror or e}") from e
