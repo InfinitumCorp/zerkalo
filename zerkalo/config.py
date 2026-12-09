@@ -82,8 +82,14 @@ class Scenario(BaseModel):
         for f in self.seed_files:
             p = (root / f).resolve()
             if not p.is_relative_to(root):
-                raise ValueError(f"seed file escapes the scenario directory: {f}")
-            parts.append(f"### {p.name}\n{p.read_text(encoding='utf-8')}")
+                raise ScenarioError(f"seed file escapes the scenario directory: {f}")
+            try:
+                text = p.read_text(encoding="utf-8")
+            except OSError as e:
+                raise ScenarioError(f"seed file not readable: {f}: {e.strerror or e}") from e
+            except UnicodeDecodeError as e:
+                raise ScenarioError(f"seed file is not UTF-8 text: {f}") from e
+            parts.append(f"### {p.name}\n{text}")
         return "\n\n".join(parts)
 
     def all_premises(self) -> list[Premise]:

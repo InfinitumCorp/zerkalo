@@ -192,3 +192,18 @@ def test_compare_rejects_duplicate_labels(tmp_path):
     with pytest.raises(ValueError, match="unique"):
         run(compare(sc, MockLLM(), tmp_path / "cmp"))
     assert list((tmp_path / "cmp").rglob("summary.json")) == []
+
+
+def test_missing_seed_file_is_a_clean_scenario_error(tmp_path, capsys):
+    from zerkalo.config import ScenarioError
+    (tmp_path / "scenario.yaml").write_text("name: x\nproposition: y\nseed_files:\n  - missing.md\n", encoding="utf-8")
+    (tmp_path / "bin.md").write_bytes(b"\xff\xfe\x00bad")
+    sc = load_scenario(tmp_path / "scenario.yaml")
+    with pytest.raises(ScenarioError, match="not readable"):
+        sc.seed_text()
+    sc.seed_files = ["bin.md"]
+    with pytest.raises(ScenarioError, match="UTF-8"):
+        sc.seed_text()
+    rc = main(["run", str(tmp_path / "scenario.yaml"), "--mock", "--out", str(tmp_path / "runs")])
+    assert rc == 2
+    assert "seed file not readable" in capsys.readouterr().err
