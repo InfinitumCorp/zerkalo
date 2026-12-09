@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -208,7 +209,9 @@ def cmd_init(a) -> int:
     if f.exists():
         print(f"{f} already exists", file=sys.stderr)
         return 1
-    f.write_text(SCENARIO_TEMPLATE.format(name=d.name), encoding="utf-8")
+    # `init .` has no d.name; quote the name so folders like "yes" or "2026" stay YAML strings.
+    name = d.resolve().name or "my-scenario"
+    f.write_text(SCENARIO_TEMPLATE.format(name=json.dumps(name, ensure_ascii=False)), encoding="utf-8")
     (d / "seed" / "brief.md").write_text("# Seed material\n\nPaste news, research and context here.\n", encoding="utf-8")
     print(f"created {f}")
     return 0
@@ -280,6 +283,13 @@ def main(argv: list[str] | None = None) -> int:
     except RunDataError as e:
         print(f"run data error: {e}", file=sys.stderr)
         return 2
+    except OSError as e:  # unwritable --out, a file where a folder should be, disk full …
+        where = f": {e.filename}" if e.filename else ""
+        print(f"file error{where}: {e.strerror or e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

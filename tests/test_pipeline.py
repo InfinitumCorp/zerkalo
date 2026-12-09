@@ -263,3 +263,17 @@ def test_nan_from_model_never_becomes_full_support():
     assert w.segments[0].baseline_stance == 0.0 and w.segments[0].susceptibility == 0.5
     w = normalise(WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[], segments=[seg(0), seg(-1)]))
     assert [s.share for s in w.segments] == [0.5, 0.5]
+
+
+def test_init_scenarios_always_load_and_file_errors_are_clean(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert main(["init", "."]) == 0
+    assert load_scenario(tmp_path / "scenario.yaml").name == tmp_path.name
+    for name in ("yes", "2026"):
+        assert main(["init", name]) == 0
+        assert load_scenario(tmp_path / name / "scenario.yaml").name == name
+    (tmp_path / "afile").write_text("x", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["init", "afile/sub"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("file error") and "Traceback" not in err
