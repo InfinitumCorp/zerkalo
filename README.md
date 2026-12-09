@@ -39,7 +39,8 @@ pip install -e ".[dev]"
 Python 3.10+. To use Claude, set `ANTHROPIC_API_KEY` or sign in with `ant auth login`. Or run keyless
 open-weight models (no API key, no spend): point `ZERKALO_OPEN_WEIGHTS_URL` at any OpenAI-compatible
 server you control — Ollama `http://localhost:11434/v1` by default, llama.cpp, vLLM, LM Studio — and
-name that server's models in the scenario's `models:` block (e.g. `agent: qwen3:8b`).
+name that server's models in the scenario's `models:` block (e.g. `agent: qwen3:8b`). If that
+server wants a bearer token, set `ZERKALO_OPEN_WEIGHTS_KEY`.
 
 ## Use
 
@@ -136,6 +137,8 @@ python scripts/fetch_geo_dat.py
 
 That downloads the pinned v2fly release assets into `data/geo/` and checks them against
 `data/geo.lock.json` and the official `.sha256sum` files. See `THIRD_PARTY_NOTICES`.
+To keep the lists elsewhere, point `ZERKALO_GEO_DIR` at the folder holding `geoip.dat` and
+`geosite.dat`.
 
 ## Develop
 
@@ -155,7 +158,8 @@ automatically from the live model list (cached ~6 h): agents use the fast tier
 (Flash-Lite, Flash, Gemma), analysts the smart tier (Pro, Flash, Gemma), newest stable
 version first. On 429, 403, 404, 5xx, timeouts or a geo-block the model is cooled down and
 the next one is tried, then the existing backend (Claude or open-weight) answers.
-`GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL` pin a model; `ZERKALO_LLM` set to another
+`GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL` pin a model; `GEMINI_MODELS_JSON` (a JSON list of
+model ids) replaces the built-in list used when the live list can't be fetched; `ZERKALO_LLM` set to another
 backend wins over Google.
 
 - The Gemini API does not serve Russia; there is no proxying around that. A "User location
