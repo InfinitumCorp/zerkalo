@@ -123,3 +123,10 @@ def test_odd_usage_blocks_never_crash(usage):
     llm = make([], lambda b: {"choices": [{"message": {"content": "ok"}}], "usage": usage})
     assert run(llm.text("s", [], role="agent")) == "ok"
     assert llm.usage.calls == 1 and llm.usage.input_tokens == 0 and llm.usage.output_tokens == 0
+
+
+@pytest.mark.parametrize("url", ["file:///C:/Windows", "ftp://example.invalid/v1", "notaurl"])
+def test_non_http_server_url_is_refused_before_any_request(url):
+    llm = OpenWeightsLLM(Models(), url=url)
+    with pytest.raises(ZerkaloLLMError, match="must start with http"):
+        run(llm.text("s", [{"role": "user", "content": "q"}], role="agent"))

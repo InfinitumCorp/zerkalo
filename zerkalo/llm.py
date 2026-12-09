@@ -193,6 +193,10 @@ class OpenWeightsLLM:
         import json as _json
         import urllib.request
 
+        # urllib also speaks file:// and ftp://; only an HTTP(S) model server is meant here,
+        # and the optional bearer key must never go anywhere else.
+        if not self.url.lower().startswith(("http://", "https://")):
+            raise ValueError(f"ZERKALO_OPEN_WEIGHTS_URL must start with http:// or https:// (got {self.url[:80]!r})")
         req = urllib.request.Request(
             f"{self.url}{path}",
             data=_json.dumps(body).encode(),
