@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Literal
 
@@ -106,6 +107,23 @@ class Scenario(BaseModel):
         return out
 
 
+def _unknown_keys(data: dict) -> list[tuple[str, list[str]]]:
+    """Field names pydantic would silently drop (a typo like `round:` for `rounds:`)."""
+    def extra(model: type[BaseModel], item, skip: tuple[str, ...] = ()) -> list[str]:
+        if not isinstance(item, dict):
+            return []
+        return sorted(str(k) for k in item if k not in model.model_fields or k in skip)
+
+    found = [("scenario", extra(Scenario, data, ("base_dir",))),
+             ("premise", extra(Premise, data.get("premise"))),
+             ("models", extra(Models, data.get("models")))]
+    for key, model in (("variants", Premise), ("segments", SegmentSpec)):
+        items = data.get(key)
+        for i, item in enumerate(items if isinstance(items, list) else []):
+            found.append((f"{key}[{i}]", extra(model, item)))
+    return [(w, u) for w, u in found if u]
+
+
 def load_scenario(path: str | Path) -> Scenario:
     path = Path(path)
     try:
@@ -120,6 +138,8 @@ def load_scenario(path: str | Path) -> Scenario:
         raise ScenarioError(f"invalid YAML in {path}: {e}") from e
     if not isinstance(data, dict):
         raise ScenarioError(f"scenario must be a YAML mapping of fields, got: {type(data).__name__}")
+    for where, unknown in _unknown_keys(data):
+        print(f"warning: {path}: unknown {where} field(s) ignored: {', '.join(unknown)}", file=sys.stderr)
     try:
         sc = Scenario(**data)
     except ValidationError as e:

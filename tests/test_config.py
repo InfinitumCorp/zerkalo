@@ -52,3 +52,25 @@ def test_non_finite_numbers_and_non_utf8_scenarios_are_clean_errors(tmp_path):
     f.write_bytes(bytes([0xFF, 0xFE, 0x00]))
     with pytest.raises(ScenarioError, match="UTF-8"):
         load_scenario(f)
+
+
+def test_unknown_scenario_fields_warn_instead_of_vanishing(tmp_path, capsys):
+    from zerkalo.config import load_scenario
+
+    f = tmp_path / "s.yaml"
+    f.write_text("name: x\nproposition: p\nround: 3\nrounds: 2\npremise: {text: t, reech: 0.5}\n"
+                 "models: {agnet: m}\nvariants: [{text: v, lable: B}]\nsegments: [{name: a, share: 1, size: 3}]\n",
+                 encoding="utf-8")
+    sc = load_scenario(f)
+    err = capsys.readouterr().err
+    assert sc.rounds == 2
+    for where, key in (("scenario", "round"), ("premise", "reech"), ("models", "agnet"),
+                       ("variants[0]", "lable"), ("segments[0]", "size")):
+        assert f"unknown {where} field(s) ignored: {key}" in err
+    from pathlib import Path
+
+    from zerkalo.cli import main
+    load_scenario(Path(__file__).resolve().parents[1] / "examples" / "weekend-pedestrian" / "scenario.yaml")
+    assert main(["init", str(tmp_path / "fresh")]) == 0
+    load_scenario(tmp_path / "fresh" / "scenario.yaml")
+    assert "warning" not in capsys.readouterr().err  # shipped example and init template are clean
