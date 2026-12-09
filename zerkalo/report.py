@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from .llm import LLM
-from .rundata import check_summary, check_timeline, read_json
+from .rundata import check_summary, check_timeline, read_json, write_text_atomic
 from .schemas import ForecastReport
 
 SYSTEM = (
@@ -166,7 +166,13 @@ async def generate(run_path: Path, llm: LLM) -> ForecastReport:
     check_timeline(timeline, str(run_path / "timeline.json"))
     world = read_json(run_path / "world.json", dict)
     fc = await write_forecast(summary, timeline, world, llm)
-    (run_path / "forecast.json").write_text(fc.model_dump_json(indent=2), encoding="utf-8")
-    (run_path / "report.md").write_text(to_markdown(summary, fc), encoding="utf-8")
-    (run_path / "report.html").write_text(to_html(summary, fc, timeline), encoding="utf-8")
+    # Render everything before touching disk, then swap each file in whole: a rendering error or an
+    # interrupted re-run never leaves a half-written report or a forecast.json that disagrees with it.
+    outputs = {
+        "forecast.json": fc.model_dump_json(indent=2),
+        "report.md": to_markdown(summary, fc),
+        "report.html": to_html(summary, fc, timeline),
+    }
+    for name, text in outputs.items():
+        write_text_atomic(run_path / name, text)
     return fc

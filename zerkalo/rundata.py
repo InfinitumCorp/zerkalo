@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 
 
@@ -18,6 +19,17 @@ SUMMARY_KEYS = (
 )
 TIMELINE_KEYS = ("round", "support", "oppose", "exposed")
 AGENT_KEYS = ("id", "name", "age", "occupation", "city", "segment", "initial_stance", "stance")
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    """Write beside the target and swap in, so an interrupted write never leaves a half-written file."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def read_json(path: Path, kind: type):

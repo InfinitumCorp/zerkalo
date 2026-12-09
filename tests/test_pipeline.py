@@ -627,3 +627,27 @@ def test_interview_sends_only_recent_exchanges(tmp_path):
     run(ask(out, 0, history, Spy()))
     assert len(sent[0]) == 2 * MAX_EXCHANGES - 1
     assert sent[0][0]["role"] == "user" and sent[0][-1]["content"] == "last"
+
+
+def test_report_rerun_failure_leaves_previous_report_whole(tmp_path, monkeypatch):
+    import zerkalo.report as report_mod
+
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r")
+    run(generate(out, MockLLM()))
+    before = {f: (out / f).read_text(encoding="utf-8") for f in ("forecast.json", "report.md", "report.html")}
+
+    def boom(*a, **k):
+        raise RuntimeError("render failed")
+
+    real_write_forecast = report_mod.write_forecast
+
+    async def different_forecast(*a, **k):
+        fc = await real_write_forecast(*a, **k)
+        return fc.model_copy(update={"headline": "A different headline"})
+
+    monkeypatch.setattr(report_mod, "write_forecast", different_forecast)
+    monkeypatch.setattr(report_mod, "to_html", boom)
+    with pytest.raises(RuntimeError):
+        run(generate(out, MockLLM()))
+    assert {f: (out / f).read_text(encoding="utf-8") for f in before} == before
+    assert not list(out.glob(".*.tmp"))
