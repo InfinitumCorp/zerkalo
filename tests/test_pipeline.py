@@ -373,3 +373,11 @@ def test_premise_after_last_round_is_warned(tmp_path, capsys):
     assert "injected in round 5 but the run has only 3 rounds" in capsys.readouterr().err
     assert main(["run", str(f), "--mock", "--rounds", "6", "--out", str(tmp_path / "o2")]) == 0
     assert "injected in round" not in capsys.readouterr().err
+
+
+def test_interview_prompt_survives_odd_saved_memory():
+    from zerkalo.interview import system_for
+    base = {"name": "A B", "age": 30, "occupation": "x", "city": "y", "segment": "s", "initial_stance": 0, "stance": 0.5}
+    assert "- went to a rally" in system_for({**base, "memory": "went to a rally"}, "p")
+    assert "(no notable activity)" in system_for({**base, "memory": None}, "p")
+    assert "(no notable activity)" in system_for({**base, "memory": 5}, "p")
