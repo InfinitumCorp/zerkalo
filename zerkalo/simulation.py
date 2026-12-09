@@ -338,7 +338,10 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
         elif act.action == "like" and target:
             target.likes += 1
         if act.action != "ignore" or abs(a.stance - old) > 0.05:
-            what = f"you {act.action}" + (f" post [{target.id}] by {target.author_name}" if target else "")
+            # Only actions that act on a post name it: a `post` or `ignore` carrying a stray
+            # target_post_id must not be remembered (and replayed to the model) as "you post post [3]".
+            on_target = target is not None and act.action in ("repost", "comment", "like")
+            what = f"you {act.action}" + (f" post [{target.id}] by {target.author_name}" if on_target else "")
             a.remember(f"round {r}: {what}; stance {old:+.2f} → {a.stance:+.2f}" + (f" ({act.reasoning})" if act.reasoning else ""))
 
     def _snapshot(self, r: int, posts: list[Post], exposed: set[int]) -> dict:

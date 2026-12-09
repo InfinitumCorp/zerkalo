@@ -724,3 +724,17 @@ def test_run_files_with_bom_load_and_unreadable_ones_are_rundata_errors(tmp_path
         read_json(d, list)
     with pytest.raises(FileNotFoundError):
         read_json(tmp_path / "missing.json", dict)
+
+
+def test_memory_names_a_post_only_for_actions_on_it():
+    from zerkalo.schemas import AgentAction
+    from zerkalo.simulation import Post
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    a = sim.agents[0]
+    posts = [Post(0, 1, 99, "Ivan", "post", "hello", 0.5)]
+    sim._apply(a, AgentAction(action="post", target_post_id=0, text="mine", new_stance=0.1, reasoning=""), posts, 2, {})
+    assert "post [0]" not in a.memory[-1] and a.memory[-1].startswith("round 2: you post;")
+    sim._apply(a, AgentAction(action="like", target_post_id=0, text=None, new_stance=0.1, reasoning=""), posts, 2, {})
+    assert "you like post [0] by Ivan" in a.memory[-1]
