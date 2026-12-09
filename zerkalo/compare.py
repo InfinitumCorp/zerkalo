@@ -6,6 +6,7 @@ Every variant runs in the same world, with the same agents, graph and random str
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .config import Scenario
@@ -13,10 +14,22 @@ from .llm import LLM
 from .simulation import RunResult, Simulation
 
 
+# Folder names that Windows refuses or silently rewrites (runs are shared across OSes).
+_BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+
+
+def _folder_key(label: str) -> str:
+    """How a case-insensitive filesystem (Windows, macOS) sees the folder name."""
+    return label.casefold()
+
+
 def variant_dir(out_dir: Path, label: str) -> Path:
     """A premise label is a folder name, not a path."""
     if label in {"", ".", ".."} or label != Path(label).name:
         raise ValueError(f"premise label is not a single folder name: {label!r}")
+    if _BAD_CHARS.search(label) or label != label.rstrip(". ") or label.split(".")[0].casefold() in _RESERVED:
+        raise ValueError(f"premise label is not a portable folder name: {label!r}")
     root = out_dir.resolve()
     dest = (root / label).resolve()
     if dest.parent != root:
@@ -27,9 +40,9 @@ def variant_dir(out_dir: Path, label: str) -> Path:
 def check_labels(sc: Scenario, out_dir: Path, include_baseline: bool = True) -> None:
     """Every variant needs its own folder. Raises ValueError before anything is written."""
     labels = [p.label for p in sc.all_premises()]
-    if len(labels) != len(set(labels)):
-        raise ValueError("premise labels must be unique; two variants would overwrite one run folder")
-    if include_baseline and "baseline" in labels:
+    if len({_folder_key(x) for x in labels}) != len(labels):
+        raise ValueError("premise labels must be unique (ignoring case); two variants would overwrite one run folder")
+    if include_baseline and "baseline" in {_folder_key(x) for x in labels}:
         raise ValueError("premise label 'baseline' is reserved for the no-premise run; rename that variant")
     for label in labels:
         variant_dir(Path(out_dir), label)

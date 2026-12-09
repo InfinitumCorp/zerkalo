@@ -277,3 +277,18 @@ def test_init_scenarios_always_load_and_file_errors_are_clean(tmp_path, monkeypa
     assert main(["init", "afile/sub"]) == 1
     err = capsys.readouterr().err
     assert err.startswith("file error") and "Traceback" not in err
+
+
+def test_compare_labels_must_be_portable_and_unique_ignoring_case(tmp_path):
+    from zerkalo.compare import check_labels
+
+    for labels in (["A", "a"], ["Baseline"], ["A.", "B"], ["CON"], ["nul.txt"], ["a?b"], ["a b "]):
+        sc = small()
+        sc.premise = None
+        sc.variants = [Premise(label=lab, text=f"text {i}") for i, lab in enumerate(labels)]
+        with pytest.raises(ValueError):
+            check_labels(sc, tmp_path)
+    sc = small()
+    sc.premise = None
+    sc.variants = [Premise(label=lab, text=f"text {i}") for i, lab in enumerate(["A", "short-v2", "Вариант 1"])]
+    check_labels(sc, tmp_path)
