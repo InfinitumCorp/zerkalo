@@ -76,7 +76,12 @@ class ClaudeLLM:
 
         self._anthropic = anthropic
         self.models = models
-        self.client = client or anthropic.AsyncAnthropic(max_retries=4)
+        import os
+
+        # A key pasted with a trailing newline makes every request fail as a vague
+        # "connection error" (invalid header); strip it. Unset: the SDK resolves a profile.
+        key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        self.client = client or anthropic.AsyncAnthropic(max_retries=4, **({"api_key": key} if key else {}))
         self.sem = asyncio.Semaphore(models.concurrency)
         self.usage = Usage()
 

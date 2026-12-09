@@ -300,3 +300,10 @@ def test_schema_mismatch_tries_the_providers_next_model_before_the_fallback(monk
     assert llm.usage.input_tokens == 10  # the unusable answer's tokens were still spent
     assert asyncio.run(llm.structured("s", "p", Note, role="analyst")).headline == "ok"
     assert tried[2:] == ["careful"]  # the sloppy model is cooled down
+
+
+def test_claude_key_from_env_is_stripped(monkeypatch):
+    from zerkalo.llm import ClaudeLLM
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test\r\n")
+    assert ClaudeLLM(Models()).client.api_key == "sk-ant-test"
