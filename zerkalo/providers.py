@@ -158,7 +158,11 @@ class ConfiguredLLM:
         content = choices[0].get("message", {}).get("content")
         return (str(content) if content else None), out
 
-    async def _chat(self, role: Role, system: str, messages: list[dict], schema: dict | None) -> str | None:
+    async def _chat(self, role: Role, system: str, messages: list[dict], schema: dict | None,
+                    parse: Any = None) -> Any:
+        """First usable answer from this provider's candidate models, or None. ``parse``
+        turns the text into the result; when it raises (JSON that misses the schema) the
+        model is cooled like a failed call and the next candidate gets the request."""
         from .llm import _usage
 
         for model in self.candidates(role):
@@ -168,8 +172,8 @@ class ConfiguredLLM:
                 if text is not None:
                     cleaned = strip_thoughts(text)
                     if cleaned:
-                        self.usage.add(_usage(raw))
-                        return cleaned
+                        self.usage.add(_usage(raw))  # spent even if the answer is unusable
+                        return parse(cleaned) if parse else cleaned
                 self._cool[model] = self._clock() + DEFAULT_COOLDOWN
             except GoogleAPIError as e:
                 self._cool[model] = self._clock() + _cooldown(e)
@@ -178,12 +182,10 @@ class ConfiguredLLM:
         return None
 
     async def structured(self, system, prompt, schema, *, role, hint=None):
-        text = await self._chat(role, system, [{"role": "user", "content": prompt}], schema.model_json_schema())
-        if text is not None:
-            try:
-                return schema.model_validate(json_from_text(text))
-            except Exception:  # noqa: BLE001 - bad JSON: let the next provider answer
-                pass
+        out = await self._chat(role, system, [{"role": "user", "content": prompt}], schema.model_json_schema(),
+                               parse=lambda text: schema.model_validate(json_from_text(text)))
+        if out is not None:
+            return out
         return await self.fallback.structured(system, prompt, schema, role=role, hint=hint)
 
     async def text(self, system, messages, *, role, hint=None):

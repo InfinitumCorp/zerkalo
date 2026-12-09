@@ -282,3 +282,21 @@ def test_api_keys_from_env_are_stripped(monkeypatch):
     monkeypatch.setenv("ZERKALO_OPEN_WEIGHTS_URL", " http://127.0.0.1:8080/v1/ \n")
     llm = OpenWeightsLLM(Models())
     assert llm._key == "ow-key" and llm.url == "http://127.0.0.1:8080/v1"
+
+
+def test_schema_mismatch_tries_the_providers_next_model_before_the_fallback(monkeypatch):
+    raw = {**OPENAI, "smart": ["sloppy", "careful"]}
+    tried = []
+
+    def post(url, headers, body):
+        tried.append(body["model"])
+        content = '{"wrong": 1}' if body["model"] == "sloppy" else '{"headline": "ok"}'
+        return {"choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 5, "completion_tokens": 1}}
+
+    nxt = Base()
+    llm = ConfiguredLLM(spec(raw, monkeypatch), M, nxt, post=post)
+    assert asyncio.run(llm.structured("s", "p", Note, role="analyst")).headline == "ok"
+    assert tried == ["sloppy", "careful"] and nxt.calls == 0
+    assert llm.usage.input_tokens == 10  # the unusable answer's tokens were still spent
+    assert asyncio.run(llm.structured("s", "p", Note, role="analyst")).headline == "ok"
+    assert tried[2:] == ["careful"]  # the sloppy model is cooled down
