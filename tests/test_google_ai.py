@@ -220,3 +220,18 @@ def test_non_object_200_body_fails_over_not_crash():
         assert run(g.text("s", [], role="agent")) == "fallback"
         assert run(g.structured("s", "p", Note, role="agent")).headline == "fb"
         assert fb.calls == 2
+
+
+def test_off_schema_or_empty_answer_tries_the_next_google_model_first():
+    seen = []
+
+    def post(url, headers, body):
+        seen.append(body["model"])
+        return reply(['{"wrong": 1}', "", '{"headline": "good"}'][min(len(seen), 3) - 1])
+
+    fb = Fallback()
+    g = llm(post, fb, LISTING4)
+    assert run(g.structured("s", "p", Note, role="agent")).headline == "good"
+    assert fb.calls == 0 and len(set(seen)) == 3 and g.usage.calls == 3
+    first, second = seen[0], seen[1]
+    assert first not in g.router.candidates("fast") and second not in g.router.candidates("fast")  # both cooled

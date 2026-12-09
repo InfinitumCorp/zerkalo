@@ -252,8 +252,10 @@ class GoogleLLM:
     def _tier(role: Role) -> str:
         return "fast" if role == "agent" else "smart"
 
-    async def _chat(self, role: Role, messages: list[dict], response_format: dict | None) -> dict | None:
-        """Try ranked Google models; None means every Google model failed over."""
+    async def _chat(self, role: Role, messages: list[dict], response_format: dict | None, parse: Any = None) -> Any:
+        """Try ranked Google models; None means every Google model failed over. A 200 with
+        no usable content, or one ``parse`` rejects (JSON that misses the schema), cools
+        that model and moves on to the next one, like a failed call."""
         headers = {"authorization": f"Bearer {self.router.key}"}
         for model in self.router.candidates(self._tier(role)):
             body: dict[str, Any] = {"model": model, "messages": messages}
@@ -263,8 +265,11 @@ class GoogleLLM:
                 async with self.sem:
                     out = await asyncio.to_thread(self._post, CHAT_URL, headers, body)
                 if isinstance(out, dict):
-                    return out
-                self.router.cool(model, DEFAULT_COOLDOWN)  # a 200 that is not a JSON object: next model
+                    self.usage.add(_usage(out))  # spent even if the answer is unusable
+                    text = self._content(out)
+                    if text:
+                        return parse(text) if parse else text
+                self.router.cool(model, DEFAULT_COOLDOWN)  # not a JSON object / no content: next model
             except GoogleAPIError as e:
                 if e.geo_blocked:
                     self.router.cool_all(GEO_COOLDOWN)
@@ -288,28 +293,19 @@ class GoogleLLM:
     async def structured(self, system, prompt, schema, *, role, hint=None):
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         fmt = {"type": "json_schema", "json_schema": {"name": "output", "schema": schema.model_json_schema()}}
-        out = await self._chat(role, messages, fmt)
-        if out is not None:
-            self.usage.add(_usage(out))
-            text = self._content(out)
-            if text is not None:
-                try:
-                    # json_from_text also accepts fenced/wrapped JSON; free models often
-                    # answer inside a ```json fence even with response_format set.
-                    from .providers import json_from_text
+        from .providers import json_from_text
 
-                    return schema.model_validate(json_from_text(text))
-                except Exception:  # noqa: BLE001 - bad JSON from the free model: let the fallback answer
-                    pass
+        # json_from_text also accepts fenced/wrapped JSON; free models often
+        # answer inside a ```json fence even with response_format set.
+        out = await self._chat(role, messages, fmt, parse=lambda text: schema.model_validate(json_from_text(text)))
+        if out is not None:
+            return out
         return await self.fallback.structured(system, prompt, schema, role=role, hint=hint)
 
     async def text(self, system, messages, *, role, hint=None):
         out = await self._chat(role, [{"role": "system", "content": system}, *messages], None)
         if out is not None:
-            self.usage.add(_usage(out))
-            text = self._content(out)
-            if text is not None:
-                return text
+            return out
         return await self.fallback.text(system, messages, role=role, hint=hint)
 
 
