@@ -233,9 +233,12 @@ class Simulation:
         sees_source = a.id in src
         mine = [p for p in recent if p.author != a.id and (p.author in follows or (p.author == SOURCE_ID and sees_source))]
         # Dropping one's own posts from a stable sort keeps the order sorting the rest would give.
+        # The source's post trends only once someone has engaged with it. Otherwise, in a round with
+        # few posts (inject_round 1), the unengaged premise filled everyone's trending slot and the
+        # premise's `reach` stopped mattering: every reach gave the same exposure.
         trending = []
         for p in hot:
-            if p.author != a.id:
+            if p.author != a.id and (p.author != SOURCE_ID or p.engagement > 0 or sees_source):
                 trending.append(p)
                 if len(trending) == 2:
                     break

@@ -693,3 +693,20 @@ def test_report_and_interview_on_the_out_folder_point_at_a_run(tmp_path, capsys)
     assert f"pass one, e.g. {tmp_path / run_name}" in capsys.readouterr().err
     assert main(["interview", str(tmp_path), "--agent", "0", "--ask", "hi", "--mock"]) == 2
     assert "holds 1 run folder(s)" in capsys.readouterr().err
+
+
+def test_premise_reach_matters_when_injected_in_round_one():
+    """With inject_round 1 the premise is the only post, so it used to fill every agent's trending
+    slot: reach 0, 0.05 and 0.5 all gave the same exposure, which made reach A/B tests meaningless."""
+    from zerkalo.config import Scenario
+
+    def exposure(reach):
+        sc = Scenario(name="t", proposition="p", n_agents=200, n_llm_agents=0, rounds=6, active_fraction=1,
+                      premise=Premise(text="Close the ring", reach=reach, inject_round=1))
+        sim = Simulation(sc, MockLLM(seed=7))
+        run(sim.setup())
+        return run(sim.run()).timeline[-1]["exposed"]
+
+    assert exposure(0.0) == 0.0  # nobody follows the source, nobody engaged: nobody sees it
+    assert exposure(0.05) <= exposure(0.5)
+    assert exposure(0.05) > 0
