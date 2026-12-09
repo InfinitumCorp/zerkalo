@@ -392,3 +392,20 @@ def test_report_on_compare_folder_points_to_variant_runs(tmp_path, capsys):
     assert "is a compare folder" in err and "baseline" in err
     assert main(["interview", str(out), "--agent", "0", "--ask", "hi", "--mock"]) == 2
     assert "is a compare folder" in capsys.readouterr().err
+
+
+def test_interview_empty_ask_does_not_prompt(tmp_path, monkeypatch):
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path)]) == 0
+    out = next(p for p in tmp_path.rglob("summary.json")).parent
+    monkeypatch.setattr("builtins.input", lambda *_: (_ for _ in ()).throw(AssertionError("prompted")))
+    assert main(["interview", str(out), "--agent", "0", "--ask", "", "--mock"]) == 0
+
+
+def test_compare_honours_rounds_flag(tmp_path):
+    import json
+    assert main(["compare", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path)]) == 0
+    timelines = list(tmp_path.rglob("timeline.json"))
+    assert timelines
+    for t in timelines:
+        data = json.loads(t.read_text(encoding="utf-8"))
+        assert len(data) <= 3  # baseline round 0 + 2 rounds at most

@@ -54,7 +54,7 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 zerkalo run examples/weekend-pedestrian/scenario.yaml
 
 # A/B test every premise in the scenario, plus a no-premise baseline
-zerkalo compare examples/weekend-pedestrian/scenario.yaml --report
+zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run
 
 # question an agent from a finished run
 zerkalo interview runs/<run-dir> --agent 3

@@ -126,6 +126,8 @@ async def cmd_run(a) -> int:
 
 async def cmd_compare(a) -> int:
     sc = load_scenario(a.scenario)
+    if a.rounds:
+        sc.rounds = a.rounds
     if not sc.all_premises():
         print("scenario has no premise or variants to compare", file=sys.stderr)
         return 2
@@ -191,10 +193,11 @@ async def cmd_interview(a) -> int:
         return 2
     print(f"Interviewing {agent['name']} ({agent['segment']}, stance {agent['stance']:+.2f}). Empty line to quit.")
     history: list[dict] = []
-    questions = [a.ask] if a.ask else None
+    one_shot = a.ask is not None  # `--ask ""` must not fall into the interactive prompt
+    questions = [a.ask.strip()] if one_shot else None
     while True:
         try:
-            q = questions.pop(0) if questions else (None if a.ask else input("you › ").strip())
+            q = questions.pop(0) if questions else (None if one_shot else input("you › ").strip())
         except EOFError:  # piped stdin (scripts): stop the interview cleanly
             break
         if not q:
@@ -203,7 +206,7 @@ async def cmd_interview(a) -> int:
         reply = await ask(path, a.agent, history, llm)
         history.append({"role": "assistant", "content": reply})
         print(f"{agent['name'].split()[0].lower()} › {reply}\n")
-        if a.ask and not questions:
+        if one_shot:
             break
     return 0
 
@@ -255,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("compare", help="A/B test premise variants on the same public")
     c.add_argument("scenario")
     c.add_argument("--out", default="runs")
+    c.add_argument("--rounds", type=_positive_int)
     c.add_argument("--report", action="store_true", help="also write a full report per variant")
     c.add_argument("--mock", action="store_true")
     _add_geo_flag(c)
