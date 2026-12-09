@@ -806,3 +806,24 @@ def test_atomic_writes_get_the_normal_file_mode(tmp_path):
     write_text_atomic(atomic, "x")
     # mkstemp's 0600 used to leave reports owner-only on POSIX; match what write_text gives.
     assert stat.S_IMODE(os.stat(atomic).st_mode) == stat.S_IMODE(os.stat(plain).st_mode)
+
+
+def test_cli_compare_notes_llm_fallbacks(tmp_path, capsys, monkeypatch):
+    """`run` reports agent decisions that fell back to the rule model; `compare` hid them."""
+    from zerkalo import cli
+    from zerkalo.llm import ZerkaloLLMError
+    from zerkalo.schemas import AgentAction
+
+    class Flaky(MockLLM):
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            if schema is AgentAction:
+                raise ZerkaloLLMError("simulated outage")
+            return await super().structured(system, prompt, schema, role=role, hint=hint)
+
+    monkeypatch.setattr(cli, "make_llm", lambda *a, **k: Flaky())
+    (tmp_path / "s.yaml").write_text(
+        "name: x\nproposition: y\nn_agents: 30\nn_llm_agents: 5\nrounds: 2\npremise:\n  label: a\n  text: t\n",
+        encoding="utf-8")
+    assert main(["compare", str(tmp_path / "s.yaml"), "--mock", "--out", str(tmp_path / "o")]) == 0
+    err = capsys.readouterr().err
+    assert "note: baseline:" in err and "note: a:" in err and "fell back to the rule model" in err

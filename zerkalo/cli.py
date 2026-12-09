@@ -184,6 +184,10 @@ async def cmd_compare(a) -> int:
                 failed.append(run_path)
     announce(out, sc)
     print(f"Best: {best.premise.label if best.premise else 'baseline'}  ·  {out}")
+    for r in results:  # like `run`: a variant whose agents fell back to the rule model is less comparable
+        if r.failures:
+            print(f"note: {r.premise.label if r.premise else 'baseline'}: {r.failures} agent decisions fell back "
+                  "to the rule model after LLM errors", file=sys.stderr)
     if failed:
         print("retry the missing report(s) with: " + "; ".join(f"zerkalo report {p}" for p in failed), file=sys.stderr)
         return 1
