@@ -354,3 +354,18 @@ def test_claude_blank_text_answer_is_an_error():
         asyncio.run(llm(resp(thinking_only, "max_tokens")).text("s", msgs, role="analyst"))
     ok = [SimpleNamespace(type="text", text="Because.")]
     assert asyncio.run(llm(resp(ok)).text("s", msgs, role="analyst")) == "Because."
+
+
+def test_provider_with_one_tier_serves_both_roles(monkeypatch):
+    sent = []
+
+    def post(url, headers, body):
+        sent.append(body["model"])
+        return {"choices": [{"message": {"content": "hi"}}]}
+
+    only_smart = {**OPENAI, "fast": []}
+    llm = ConfiguredLLM(spec(only_smart, monkeypatch), M, Base(), post=post)
+    assert asyncio.run(llm.text("s", [], role="agent")) == "hi" and sent == ["big"]
+    only_fast = {**OPENAI, "smart": []}
+    llm = ConfiguredLLM(spec(only_fast, monkeypatch), M, Base(), post=post)
+    assert asyncio.run(llm.text("s", [], role="analyst")) == "hi" and sent[-1] == "small"

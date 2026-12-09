@@ -120,7 +120,8 @@ class ConfiguredLLM:
         self.usage = Usage()
 
     def candidates(self, role: Role) -> list[str]:
-        want = self.spec.fast if role == "agent" else self.spec.smart
+        # A provider that lists only one tier serves both roles with it, instead of never answering the other.
+        want = (self.spec.fast or self.spec.smart) if role == "agent" else (self.spec.smart or self.spec.fast)
         if want == "auto":
             want = self._auto(role)
         now = self._clock()
