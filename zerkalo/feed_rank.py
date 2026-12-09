@@ -123,7 +123,7 @@ def weighted_terms(weights, pred, *, in_network=True, mutual=False, vqv_eligible
         dwell_w += _w(weights, "dwell_boost")
     vqv_w = _w(weights, "vqv") if vqv_eligible else 0.0
     quoted_vqv_w = _w(weights, "quoted_vqv") if pred and pred.get("quoted_vqv_eligible") else 0.0
-    include_unexplored = bool(weights.get("unexplored_out_of_network")) or in_network is True
+    include_unexplored = bool(weights.get("unexplored_out_of_network")) or bool(in_network)
     unexplored_w = _w(weights, "post_unexplored") if include_unexplored else 0.0
     video_cont = _p(pred, "video_open") * _p(pred, "video_continuation_secs")
     profile_secs = _p(pred, "profile_click") * _p(pred, "profile_visit_secs")
@@ -188,28 +188,35 @@ def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_net
         pred = candidate.get("predictions") or {}
         if not isinstance(pred, dict):
             raise ValueError("candidate predictions must be a mapping of action name to number")
+        author = candidate.get("author")
+        try:
+            hash(author)
+        except TypeError:
+            raise ValueError(f"candidate author must be a name or id, got {type(author).__name__}") from None
+        # One truthiness rule for both the unexplored bonus and the out-of-network weight: 1/0/None
+        # used to count as neither in- nor out-of-network.
+        in_network = bool(candidate.get("in_network", True))
         net = combine(
             weights,
             pred,
-            in_network=candidate.get("in_network", True),
+            in_network=in_network,
             mutual=bool(candidate.get("mutual")),
             vqv_eligible=bool(candidate.get("vqv_eligible")),
         )
         weighted = offset_score(net, weights)
-        prepared.append((candidate, weighted))
+        prepared.append((candidate, weighted, author, in_network))
 
     order = sorted(range(len(prepared)), key=lambda i: prepared[i][1], reverse=True)
     seen = {}
     ranked = []
     for index in order:
-        candidate, weighted = prepared[index]
-        author = candidate.get("author")
-        k = seen.get(author, 0)
-        seen[author] = k + 1
+        candidate, weighted, author, in_network = prepared[index]
         multiplier = 1.0
-        if author_diversity:
+        if author_diversity and author is not None:  # unknown authors are not one prolific author
+            k = seen.get(author, 0)
+            seen[author] = k + 1
             multiplier *= diversity_multiplier(diversity_decay, diversity_floor, k)
-        out_of_network = candidate.get("in_network") is False
+        out_of_network = not in_network
         reply_or_repost = bool(candidate.get("reply") or candidate.get("repost"))
         if oon_weight != 1.0 and (out_of_network or (rescore_in_network_replies and reply_or_repost)):
             multiplier *= oon_weight
