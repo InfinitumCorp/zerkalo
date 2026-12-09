@@ -186,6 +186,11 @@ def _compare_hint(path: Path) -> None:
         subs = sorted(d.name for d in path.iterdir() if (d / "summary.json").is_file())
         print(f"hint: {path} is a compare folder; pass one of its variant runs: {', '.join(subs) or '(none)'}",
               file=sys.stderr)
+    elif path.is_dir():
+        # The --out folder itself (e.g. `runs`): point at its newest run.
+        runs = sorted(d.name for d in path.iterdir() if (d / "summary.json").is_file())
+        if runs:
+            print(f"hint: {path} holds {len(runs)} run folder(s); pass one, e.g. {path / runs[-1]}", file=sys.stderr)
 
 
 def _saved_models(run_path: Path):

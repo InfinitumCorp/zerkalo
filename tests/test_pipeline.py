@@ -683,3 +683,13 @@ def test_interactive_interview_reads_agents_json_once(tmp_path, monkeypatch, cap
     monkeypatch.setattr("builtins.input", lambda *_: next(answers))
     assert main(["interview", str(out), "--agent", "0", "--mock"]) == 0
     assert len(loads) == 1
+
+
+def test_report_and_interview_on_the_out_folder_point_at_a_run(tmp_path, capsys):
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path)]) == 0
+    run_name = next(p for p in tmp_path.iterdir() if (p / "summary.json").is_file()).name
+    capsys.readouterr()
+    assert main(["report", str(tmp_path), "--mock"]) == 2
+    assert f"pass one, e.g. {tmp_path / run_name}" in capsys.readouterr().err
+    assert main(["interview", str(tmp_path), "--agent", "0", "--ask", "hi", "--mock"]) == 2
+    assert "holds 1 run folder(s)" in capsys.readouterr().err
