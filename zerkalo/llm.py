@@ -386,17 +386,22 @@ def make_llm(models: Models, mock: bool, seed: int = 7) -> LLM:
 
     if mock:
         return MockLLM(seed=seed)
-    open_weights = os.environ.get("ZERKALO_OPEN_WEIGHTS_URL") or os.environ.get("ZERKALO_LLM") == "open-weights"
+    # Normalised and checked: "Open-Weights" or a pasted trailing newline used to fall
+    # through to Claude silently — the paid backend the user was trying to avoid.
+    explicit = (os.environ.get("ZERKALO_LLM") or "").strip().lower()
+    if explicit not in ("", "google", "open-weights", "claude"):
+        raise ZerkaloLLMError(f"ZERKALO_LLM must be google, open-weights or claude (got {explicit[:40]!r})")
+    open_weights = explicit == "open-weights" or (
+        explicit != "claude" and (os.environ.get("ZERKALO_OPEN_WEIGHTS_URL") or "").strip())
     base: LLM = OpenWeightsLLM(models) if open_weights else ClaudeLLM(models)
     # Google's free Gemini tier goes first whenever a key is set (ZERKALO_LLM pins
     # an explicit backend and wins); configured providers (AI_PROVIDERS_JSON /
     # AI_PROVIDERS_FILE) slot in by priority; the backend above is the last resort.
-    explicit = os.environ.get("ZERKALO_LLM")
     from .google_ai import GoogleLLM, google_enabled
     from .provider_config import load_specs
     from .providers import build_chain
 
-    if explicit not in (None, "", "google"):
+    if explicit not in ("", "google"):
         return base
     use_google = google_enabled()
     return build_chain(base, models, load_specs(), (lambda nxt: GoogleLLM(models, nxt)) if use_google else None)

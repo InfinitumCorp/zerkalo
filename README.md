@@ -160,7 +160,7 @@ version first. On 429, 403, 404, 5xx, timeouts or a geo-block the model is coole
 the next one is tried, then the existing backend (Claude or open-weight) answers.
 `GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL` pin a model; `GEMINI_MODELS_JSON` (a JSON list of
 model ids) replaces the built-in list used when the live list can't be fetched; `ZERKALO_LLM` set to another
-backend wins over Google.
+backend (`open-weights` or `claude`) wins over Google; any other value is refused.
 
 - The Gemini API does not serve Russia; there is no proxying around that. A "User location
   is not supported" error just fails over for an hour.

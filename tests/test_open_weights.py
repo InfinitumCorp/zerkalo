@@ -166,3 +166,18 @@ def test_endless_server_body_is_refused_not_read_whole(monkeypatch):
     with pytest.raises(ZerkaloLLMError, match="larger than"):
         run(llm.text("s", [{"role": "user", "content": "q"}], role="agent"))
     assert asked == [MAX_RESPONSE_BYTES + 1]
+
+
+def test_zerkalo_llm_is_normalised_and_unknown_values_refused(monkeypatch):
+    from zerkalo.llm import ClaudeLLM
+
+    monkeypatch.delenv("ZERKALO_OPEN_WEIGHTS_URL", raising=False)
+    for value in ("Open-Weights", "open-weights\r\n", "  OPEN-WEIGHTS "):
+        monkeypatch.setenv("ZERKALO_LLM", value)
+        assert isinstance(make_llm(Models(), False), OpenWeightsLLM), value
+    monkeypatch.setenv("ZERKALO_LLM", "ollama")  # a typo used to fall through to paid Claude
+    with pytest.raises(ZerkaloLLMError, match="ZERKALO_LLM must be"):
+        make_llm(Models(), False)
+    monkeypatch.setenv("ZERKALO_OPEN_WEIGHTS_URL", "http://m:11434/v1")
+    monkeypatch.setenv("ZERKALO_LLM", "Claude")
+    assert isinstance(make_llm(Models(), False), ClaudeLLM)
