@@ -10,6 +10,7 @@ an entry that embeds a literal key is rejected, and keys are never logged.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
@@ -76,10 +77,15 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
     base = str(raw.get("baseUrl") or "").rstrip("/")
     if kind != "gemini" and not base.startswith(("http://", "https://")):
         raise ValueError("baseUrl (http/https) is required")
+    raw_prio = raw.get("priority", 50)
     try:
-        prio = float(raw.get("priority", 50))
+        if isinstance(raw_prio, bool):
+            raise TypeError
+        prio = float(raw_prio)
     except (TypeError, ValueError):
         raise ValueError("priority must be a number") from None
+    if not math.isfinite(prio):
+        raise ValueError("priority must be a finite number")
     return ProviderSpec(name, kind, base, str(env), _models(raw.get("smart"), "smart"),
                         _models(raw.get("fast"), "fast"), prio, dict(headers))
 
@@ -117,6 +123,6 @@ def load_specs(environ: Any = None, warn: Any = None) -> list[ProviderSpec]:
         try:
             with open(path, encoding="utf-8") as f:
                 specs += parse_specs(f.read(), warn)
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             (warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr)))("AI_PROVIDERS_FILE unreadable; ignored")
     return specs

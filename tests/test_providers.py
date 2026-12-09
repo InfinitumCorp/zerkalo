@@ -183,3 +183,15 @@ def test_json_from_text_finds_object_in_prose_with_braces():
 
     with pytest.raises(ValueError):
         json_from_text("noise, no object here")
+
+
+def test_non_finite_or_bool_priority_rejected_and_non_utf8_file_ignored(tmp_path):
+    msgs = []
+    bad = [{**OPENAI, "name": n, "priority": p} for n, p in (("a", "nan"), ("b", "1e999"), ("c", True))]
+    assert parse_specs(json.dumps(bad), msgs.append) == []
+    assert len(msgs) == 3 and all("priority" in m for m in msgs)
+    f = tmp_path / "providers.json"
+    f.write_bytes(bytes([0xFF, 0xFE, 0x5B]))
+    msgs.clear()
+    assert load_specs({"AI_PROVIDERS_FILE": str(f)}, msgs.append) == []
+    assert msgs == ["AI_PROVIDERS_FILE unreadable; ignored"]
