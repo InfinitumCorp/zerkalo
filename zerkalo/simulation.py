@@ -337,5 +337,12 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
 
 def run_dir(base: str | Path, scenario: Scenario, label: str = "") -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    slug = "".join(c if c.isalnum() else "-" for c in scenario.name.lower()).strip("-")
-    return Path(base) / f"{stamp}-{slug}{'-' + label if label else ''}"
+    slug = "-".join("".join(c if c.isalnum() else " " for c in scenario.name.lower()).split())
+    # Long names would push run files past Windows path limits; blank ones leave a bare stamp.
+    slug = slug[:60].strip("-") or "run"
+    stem = f"{stamp}-{slug}{'-' + label if label else ''}"
+    # Two runs of one scenario in the same second must not overwrite each other.
+    path, k = Path(base) / stem, 2
+    while path.exists():
+        path, k = Path(base) / f"{stem}-{k}", k + 1
+    return path

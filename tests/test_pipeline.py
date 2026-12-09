@@ -442,3 +442,24 @@ def test_llm_fallbacks_are_reproducible_regardless_of_completion_order():
         return res.summary(), [(p.author, p.kind, p.stance) for p in res.posts]
 
     assert go(1) == go(2)
+
+
+def test_run_dir_is_unique_bounded_and_never_blank(tmp_path, monkeypatch):
+    import datetime as dt
+    from zerkalo import simulation
+    from zerkalo.simulation import run_dir
+
+    class Frozen(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 10, 0, 30, 0)
+    monkeypatch.setattr(simulation, "datetime", Frozen)
+    sc = small()
+    first = run_dir(tmp_path, sc)
+    first.mkdir()
+    second = run_dir(tmp_path, sc)  # same second: must not reuse the folder
+    assert second != first and second.name == first.name + "-2"
+    sc.name = "   "
+    assert run_dir(tmp_path, sc).name.endswith("-run")
+    sc.name = "x" * 500 + " / ?"
+    assert len(run_dir(tmp_path, sc).name) < 90
