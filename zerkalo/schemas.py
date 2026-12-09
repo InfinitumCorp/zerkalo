@@ -19,7 +19,7 @@ def scrub(v: Any) -> Any:
     """Replace lone UTF-16 surrogates (a JSON "\\ud83d" escape decodes to one) in every string.
     They cannot be encoded as UTF-8, so they would crash the next prompt or the saved run files."""
     if isinstance(v, str):
-        return _SURROGATE.sub("�", v)
+        return _SURROGATE.sub("Fffd", v)
     if isinstance(v, list):
         return [scrub(x) for x in v]
     if isinstance(v, dict):
