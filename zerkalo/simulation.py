@@ -31,6 +31,8 @@ from .world import build_world
 
 SOURCE_ID = -1
 SUPPORT, OPPOSE = 0.2, -0.2
+# Prompt asks for 280 characters; leave room for scripts that run long, but never let one post flood every feed.
+MAX_TEXT, MAX_REASONING = 600, 300
 
 AGENT_SYSTEM = (
     "You are role-playing one ordinary member of the public inside Zerkalo, a social simulation used "
@@ -200,7 +202,7 @@ class Simulation:
                 feed = feeds[a.id]
                 if a.is_llm:
                     try:
-                        return a, await self._llm_decide(a, feed, pr, strength)
+                        return a, self._sanitise(await self._llm_decide(a, feed, pr, strength), feed)
                     except ZerkaloLLMError:
                         nonlocal failures
                         failures += 1
@@ -268,6 +270,16 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
                 "feed_ids": [p.id for p in feed], "premise_in_feed": any(p.premise for p in feed),
                 "premise_strength": strength, "premise_stance": pr.stance if pr else 0.0}
         return await self.llm.structured(AGENT_SYSTEM, prompt, AgentAction, role="agent", hint=hint)
+
+    @staticmethod
+    def _sanitise(act: AgentAction, feed: list[Post]) -> AgentAction:
+        """A model can only act on posts it was shown, and its text feeds every later prompt:
+        an id outside the feed is dropped and over-long text is cut."""
+        ids = {p.id for p in feed}
+        target = act.target_post_id if act.target_post_id in ids else None
+        text = act.text.strip()[:MAX_TEXT] if isinstance(act.text, str) else None
+        return act.model_copy(update={"target_post_id": target, "text": text or None,
+                                      "reasoning": (act.reasoning or "").strip()[:MAX_REASONING]})
 
     def _rule_decide(self, a: Agent, feed: list[Post], rng: random.Random) -> AgentAction:
         """Bounded-confidence update for the procedural crowd."""

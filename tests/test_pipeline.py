@@ -522,3 +522,15 @@ def test_usage_is_per_run_and_counts_fallback_providers(tmp_path):
     assert len(results) > 2 and all(c > 0 for c in calls)
     # each variant reports only its own calls: a running total would sum to more than was ever made
     assert sum(calls) <= shared.usage.calls
+
+
+def test_llm_actions_only_touch_posts_in_the_feed_and_text_is_bounded():
+    from zerkalo.schemas import AgentAction
+    from zerkalo.simulation import MAX_TEXT, Post
+
+    feed = [Post(3, 1, 7, "x", "post", "hi", 0.5)]
+    act = AgentAction(action="like", target_post_id=0, text="  " + "y" * 5000, new_stance=0.1, reasoning="r" * 900)
+    clean = Simulation._sanitise(act, feed)
+    assert clean.target_post_id is None and len(clean.text) == MAX_TEXT and len(clean.reasoning) == 300
+    assert Simulation._sanitise(act.model_copy(update={"target_post_id": 3, "text": "   "}), feed).target_post_id == 3
+    assert Simulation._sanitise(act.model_copy(update={"text": "   "}), feed).text is None
