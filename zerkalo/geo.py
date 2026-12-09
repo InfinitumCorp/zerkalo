@@ -171,13 +171,13 @@ def parse_geoip(data: bytes) -> IPIndex:
                 country = inner.decode("utf-8", "replace").strip()
             elif sub == 2 and isinstance(inner, (bytes, bytearray)):
                 raw = b""
-                prefix = None
+                prefix = 0  # proto3 omits a zero value, so a missing prefix is /0
                 for leaf, item in _iter_fields(inner):
                     if leaf == 1 and isinstance(item, (bytes, bytearray)):
                         raw = bytes(item)
                     elif leaf == 2 and isinstance(item, int):
                         prefix = item
-                if raw and prefix is not None:
+                if raw:
                     cidrs.append((raw, prefix))
             elif sub == 3 and isinstance(inner, int):
                 reverse = bool(inner)
@@ -244,6 +244,8 @@ class GeoDB:
         try:
             ipaddress.ip_address(token)
         except ValueError:
+            # prose punctuation such as "see example.com:" or "example.com-" is not part of a host
+            token = token.strip(":-.")
             if not _looks_like_domain(token):
                 return None
             categories = self.categories(token)

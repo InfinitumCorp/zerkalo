@@ -297,3 +297,16 @@ def test_init_template_mentions_the_switch(tmp_path):
     assert "geo_routing: false" in text
     assert load_scenario(tmp_path / "fresh" / "scenario.yaml").geo_routing is False
     assert "geo_routing" not in load_scenario(tmp_path / "fresh" / "scenario.yaml").model_fields_set
+
+
+def test_domain_followed_by_prose_punctuation_is_classified():
+    db = GeoDB.load(FIXTURES)
+    assert db.classify("www.example.com:")["value"] == "www.example.com"
+    assert db.classify("www.example.com-")["categories"] == ["news"]
+    assert db.classify("::1")["kind"] == "ip"
+
+
+def test_cidr_with_omitted_zero_prefix_is_default_route():
+    # GeoIP{country_code="ZZ", cidr=[CIDR{ip=0.0.0.0}]} with prefix 0 omitted, as proto3 encodes it
+    data = bytes.fromhex("0a0c0a025a5a12060a0400000000")
+    assert parse_geoip(data).country("8.8.8.8") == "ZZ"
