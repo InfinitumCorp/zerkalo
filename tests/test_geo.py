@@ -407,3 +407,17 @@ def test_settings_file_with_bom_and_tilde_path(monkeypatch, tmp_path):
     assert settings_path() == tmp_path / "zk.json"
     (tmp_path / "zk.json").write_text('{"geo_routing": true}', encoding="utf-8-sig")  # PowerShell 5 Set-Content
     assert load_settings(strict=True).geo_routing is True
+
+
+def test_ip_with_trailing_punctuation_or_port_punycode_tld_and_mapped_ipv4():
+    from zerkalo.geo import GeoDB, IPIndex, SiteIndex, _matches
+
+    db = GeoDB(IPIndex(), SiteIndex())
+    db.ips.add(bytes([8, 8, 8, 8]), 32, "US")
+    db.sites.add("cn", 2, "xn--p1ai")
+    for text in ("see 8.8.8.8: blocked", "8.8.8.8-", "host 8.8.8.8:443", "::ffff:8.8.8.8"):
+        found = _matches(db, [text])
+        assert [(f["kind"], f["country"]) for f in found] == [("ip", "US")], text
+    assert _matches(db, ["::1"])[0]["value"] == "::1"  # IPv6 colons are not stripped
+    assert _matches(db, ["site.xn--p1ai"])[0]["categories"] == ["cn"]
+    assert _matches(db, ["xn--"]) == []

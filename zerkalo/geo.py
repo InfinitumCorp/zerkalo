@@ -99,6 +99,8 @@ class IPIndex:
 
     def country(self, ip: str) -> str | None:
         addr = ipaddress.ip_address(ip)
+        if getattr(addr, "ipv4_mapped", None) is not None:  # ::ffff:8.8.8.8 is the IPv4 host
+            addr = addr.ipv4_mapped
         bits = addr.max_prefixlen
         ip_i = int(addr)
         buckets = self._buckets[addr.version]
@@ -242,9 +244,8 @@ class GeoDB:
         token = value.strip().strip(".")
         if not token:
             return None
-        try:
-            ipaddress.ip_address(token)
-        except ValueError:
+        ip = _as_ip(token)
+        if ip is None:
             # prose punctuation such as "see example.com:" or "example.com-" is not part of a host
             token = token.strip(":-.")
             if not _looks_like_domain(token):
@@ -253,14 +254,31 @@ class GeoDB:
             if not categories:
                 return None
             return {"kind": "domain", "value": token.lower().rstrip("."), "country": None, "categories": categories}
-        return {"kind": "ip", "value": token, "country": self.country(token), "categories": []}
+        return {"kind": "ip", "value": ip, "country": self.country(ip), "categories": []}
+
+
+def _as_ip(token: str) -> str | None:
+    """The IP a token names: as written ("::1"), with prose punctuation after it ("8.8.8.8:" or
+    "8.8.8.8-"), or an IPv4 address with a port ("8.8.8.8:443"). None when it is not an IP."""
+    candidates = [token, token.rstrip(":-.")]
+    host, sep, port = token.rpartition(":")
+    if sep and port.isdigit() and "." in host and ":" not in host:
+        candidates.append(host)
+    for c in candidates:
+        try:
+            ipaddress.ip_address(c)
+        except ValueError:
+            continue
+        return c
+    return None
 
 
 def _looks_like_domain(token: str) -> bool:
     if ":" in token or token.count(".") < 1 or len(token) > 253:
         return False
     labels = token.split(".")
-    if not labels[-1].isalpha():
+    tld = labels[-1]
+    if not (tld.isalpha() or (tld.lower().startswith("xn--") and len(tld) > 4)):  # punycode TLD: xn--p1ai (.рф)
         return False
     for label in labels:
         if not label or len(label) > 63 or label.startswith("-") or label.endswith("-"):
