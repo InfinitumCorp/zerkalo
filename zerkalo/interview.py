@@ -25,7 +25,9 @@ def load_agent(run_path: Path, agent_id: int) -> dict:
 
 
 def system_for(agent: dict, proposition: str) -> str:
-    memory = "\n".join(f"- {m}" for m in agent.get("memory", [])) or "- (no notable activity)"
+    mem = agent.get("memory")
+    mem = [mem] if isinstance(mem, str) else mem if isinstance(mem, list) else []  # damaged run files
+    memory = "\n".join(f"- {m}" for m in mem) or "- (no notable activity)"
     return (
         f"You are {agent['name']}, {agent['age']}, {agent['occupation']} from {agent['city']} "
         f"({agent['segment']}). {agent.get('bio', '')}\n"
