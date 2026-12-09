@@ -176,12 +176,24 @@ def _compare_hint(path: Path) -> None:
               file=sys.stderr)
 
 
+def _saved_models(run_path: Path):
+    """The models a run was made with (its scenario.json), so a later report or interview
+    talks to the same models; the defaults when that record is missing or damaged."""
+    from pydantic import ValidationError
+
+    from .config import Models
+    try:
+        data = json.loads((run_path / "scenario.json").read_text(encoding="utf-8"))
+        return Models(**data["models"])
+    except (OSError, ValueError, KeyError, TypeError, ValidationError):
+        return Models()
+
+
 async def cmd_report(a) -> int:
     path = Path(a.run)
     sc = load_scenario(a.scenario) if a.scenario else None
-    from .config import Models
     geo_routing_enabled(sc)
-    llm = make_llm(sc.models if sc else Models(), a.mock)
+    llm = make_llm(sc.models if sc else _saved_models(path), a.mock)
     try:
         fc = await generate(path, llm)
     except FileNotFoundError as e:
@@ -196,8 +208,7 @@ async def cmd_report(a) -> int:
 
 async def cmd_interview(a) -> int:
     path = Path(a.run)
-    from .config import Models
-    llm = make_llm(Models(), a.mock)
+    llm = make_llm(_saved_models(path), a.mock)
     try:
         agent = load_agent(path, a.agent)
     except FileNotFoundError:

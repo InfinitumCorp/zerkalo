@@ -544,3 +544,21 @@ def test_report_tolerates_damaged_world_context(tmp_path, damage):
     world.update(damage)
     (out / "world.json").write_text(json.dumps(world), encoding="utf-8")
     assert main(["report", str(out), "--mock"]) == 0
+
+
+def test_report_and_interview_reuse_the_runs_saved_models(tmp_path, monkeypatch):
+    from zerkalo import cli
+
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    sc = json.loads((out / "scenario.json").read_text(encoding="utf-8"))
+    sc["models"]["analyst"] = "my-analyst"
+    (out / "scenario.json").write_text(json.dumps(sc), encoding="utf-8")
+    seen = []
+    real = cli.make_llm
+    monkeypatch.setattr(cli, "make_llm", lambda models, mock, *a: seen.append(models.analyst) or real(models, mock, *a))
+    assert main(["report", str(out), "--mock"]) == 0
+    assert main(["interview", str(out), "--agent", "0", "--ask", "hi", "--mock"]) == 0
+    assert seen == ["my-analyst", "my-analyst"]
+    sc["models"] = {"concurrency": 0}  # damaged record: defaults, not a crash
+    (out / "scenario.json").write_text(json.dumps(sc), encoding="utf-8")
+    assert cli._saved_models(out).concurrency >= 1
