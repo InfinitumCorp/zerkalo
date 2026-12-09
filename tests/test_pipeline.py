@@ -757,3 +757,11 @@ def test_premise_kept_when_a_variant_shares_only_its_text():
     assert [p.label for p in sc.all_premises()] == ["A", "B"]
     sc.variants = [Premise(label="A", text="same", reach=0.1)]  # an exact repeat is still one run
     assert [p.label for p in sc.all_premises()] == ["A"]
+
+
+def test_run_warns_when_scenario_has_only_variants(tmp_path, capsys):
+    f = tmp_path / "s.yaml"
+    f.write_text("name: x\nproposition: p\nn_agents: 10\nn_llm_agents: 0\nrounds: 1\n"
+                 "variants: [{label: B, text: hello}]\n", encoding="utf-8")
+    assert main(["run", str(f), "--mock", "--out", str(tmp_path / "o")]) == 0
+    assert "variants but no premise" in capsys.readouterr().err

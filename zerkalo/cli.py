@@ -121,6 +121,9 @@ async def cmd_run(a) -> int:
     if a.rounds:
         sc.rounds = a.rounds
     _warn_late_premises(sc)
+    if not sc.premise and sc.variants:  # `run` simulates only `premise`; it would quietly run a no-premise baseline
+        print("warning: this scenario has variants but no premise; `zerkalo run` simulates the baseline "
+              "without any premise. Use `zerkalo compare` to test the variants.", file=sys.stderr)
     geo_routing_enabled(sc)
     _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
