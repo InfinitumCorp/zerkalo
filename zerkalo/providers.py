@@ -170,9 +170,9 @@ class ConfiguredLLM:
                 async with self.sem:
                     text, raw = await asyncio.to_thread(self._call, model, system, messages, schema)
                 if text is not None:
+                    self.usage.add(_usage(raw))  # spent even if the answer is unusable (only thoughts, bad JSON)
                     cleaned = strip_thoughts(text)
                     if cleaned:
-                        self.usage.add(_usage(raw))  # spent even if the answer is unusable
                         return parse(cleaned) if parse else cleaned
                 self._cool[model] = self._clock() + DEFAULT_COOLDOWN
             except GoogleAPIError as e:

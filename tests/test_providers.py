@@ -369,3 +369,12 @@ def test_provider_with_one_tier_serves_both_roles(monkeypatch):
     only_fast = {**OPENAI, "smart": []}
     llm = ConfiguredLLM(spec(only_fast, monkeypatch), M, Base(), post=post)
     assert asyncio.run(llm.text("s", [], role="analyst")) == "hi" and sent[-1] == "small"
+
+
+def test_thought_only_answer_still_counts_its_usage(monkeypatch):
+    nxt = Base()
+    llm = ConfiguredLLM(spec(OPENAI, monkeypatch), M, nxt, post=lambda u, h, b: {
+        "choices": [{"message": {"content": "<think>hmm</think>"}}], "usage": {"prompt_tokens": 5, "completion_tokens": 7}})
+    assert asyncio.run(llm.text("s", [{"role": "user", "content": "q"}], role="agent")) == "base"
+    assert nxt.calls == 1  # unusable answer: next in the chain
+    assert llm.usage.calls == 1 and llm.usage.input_tokens == 5 and llm.usage.output_tokens == 7  # but it was paid for
