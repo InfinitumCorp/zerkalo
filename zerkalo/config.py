@@ -9,6 +9,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from .schemas import scrub
+
 
 class ScenarioError(ValueError):
     """A scenario file that is missing, malformed, or fails schema validation."""
@@ -186,6 +188,9 @@ def load_scenario(path: str | Path) -> Scenario:
     bad = [k for k in data if not isinstance(k, str)]
     if bad:  # `1: x` or `yes: …` loads as a non-string key; Scenario(**data) would raise a bare TypeError
         raise ScenarioError(f"scenario field names must be text, got: {', '.join(repr(k) for k in bad)}")
+    # A YAML "\ud83d" escape loads as a lone surrogate, which cannot be encoded: it crashed the
+    # first prompt or, in a premise label, the save after every paid round.
+    data = scrub(data)
     for where, unknown in _unknown_keys(data):
         print(f"warning: {path}: unknown {where} field(s) ignored: {', '.join(unknown)}", file=sys.stderr)
     try:
