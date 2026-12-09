@@ -106,3 +106,26 @@ def test_large_llm_segments_are_filled_beyond_three_batches():
     agents = run(build_population(scenario(60, 45), w, MockLLM()))
     assert len(agents) == 60
     assert sum(a.is_llm for a in agents) == 45
+
+
+def test_llm_persona_text_is_length_bounded():
+    """Persona text is replayed into every round's prompt: runaway fields are trimmed."""
+    from zerkalo.personas import MAX_BIO, MAX_ITEM, MAX_ITEMS, MAX_SHORT
+    from zerkalo.schemas import PersonaDraft, Segment
+
+    class Fake:
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            return PersonaBatch(personas=[PersonaDraft(
+                name="N" * 5000, age=40, occupation="o" * 900, city="c\n" * 400, bio="b " * 5000,
+                values=["v" * 300] * 200 + ["", "  "], media_diet=["m"] * 500, stance=0, certainty=0.5,
+                voice="  ")])
+
+    sc = Scenario(name="t", proposition="p", n_agents=1, n_llm_agents=1)
+    w = WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[],
+                   segments=[Segment(name="s", share=1, description="", baseline_stance=0, susceptibility=0.5)])
+    (a,) = run(build_population(sc, w, Fake()))
+    assert a.is_llm
+    assert len(a.name) <= MAX_SHORT and len(a.occupation) <= MAX_SHORT and len(a.city) <= MAX_SHORT
+    assert "\n" not in a.city and len(a.bio) <= MAX_BIO
+    assert len(a.values) == MAX_ITEMS and all(len(v) <= MAX_ITEM for v in a.values)
+    assert len(a.media_diet) == MAX_ITEMS and a.voice == "plain"

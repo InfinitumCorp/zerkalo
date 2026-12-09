@@ -50,6 +50,19 @@ class Agent:
         return asdict(self)
 
 
+# LLM-written persona text is replayed into every round's agent prompt (and interviews):
+# a runaway bio or a 500-item media diet would multiply token spend across the whole run.
+MAX_SHORT, MAX_BIO, MAX_ITEMS, MAX_ITEM = 80, 600, 8, 60
+
+
+def _cut(text, n: int) -> str:
+    return " ".join(str(text or "").split())[:n].strip()
+
+
+def _items(xs) -> list[str]:
+    return [t for t in (_cut(x, MAX_ITEM) for x in (xs or [])) if t][:MAX_ITEMS]
+
+
 def _allocate(total: int, shares: list[float]) -> list[int]:
     raw = [s * total for s in shares]
     counts = [int(x) for x in raw]
@@ -102,12 +115,13 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
     for seg, p in drafts:
         st = clamp(p.stance)
         agents.append(Agent(
-            id=len(agents), name=p.name.strip() or f"Respondent {len(agents)}", segment=seg.name,
+            id=len(agents), name=_cut(p.name, MAX_SHORT) or f"Respondent {len(agents)}", segment=seg.name,
             age=p.age if 16 <= p.age <= 110 else rng.randint(18, 80),  # a model's -3 or 450 is not a person
-            occupation=p.occupation, city=p.city,
-            bio=p.bio, values=p.values, media_diet=p.media_diet, stance=st, initial_stance=st,
+            occupation=_cut(p.occupation, MAX_SHORT), city=_cut(p.city, MAX_SHORT),
+            bio=_cut(p.bio, MAX_BIO), values=_items(p.values), media_diet=_items(p.media_diet),
+            stance=st, initial_stance=st,
             certainty=clamp(p.certainty, 0, 1), susceptibility=seg.susceptibility,
-            activity=rng.uniform(0.6, 1.0), voice=p.voice, is_llm=True,
+            activity=rng.uniform(0.6, 1.0), voice=_cut(p.voice, MAX_SHORT) or "plain", is_llm=True,
         ))
     for seg, c in zip(segs, crowd_counts):
         for _ in range(c):
