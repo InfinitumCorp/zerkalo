@@ -793,3 +793,16 @@ def test_newline_in_scenario_name_keeps_markdown_headings_whole(tmp_path, capsys
     md = table(sc, [res])
     assert md.startswith("# Zerkalo™ comparison — Ring # injected\n") and "support for: Close the ring\n" in md
     assert main(["init", "  "]) == 2 and "needs a folder name" in capsys.readouterr().err
+
+
+def test_atomic_writes_get_the_normal_file_mode(tmp_path):
+    import os
+    import stat
+
+    from zerkalo.rundata import write_text_atomic
+
+    plain, atomic = tmp_path / "plain.md", tmp_path / "atomic.md"
+    plain.write_text("x", encoding="utf-8")
+    write_text_atomic(atomic, "x")
+    # mkstemp's 0600 used to leave reports owner-only on POSIX; match what write_text gives.
+    assert stat.S_IMODE(os.stat(atomic).st_mode) == stat.S_IMODE(os.stat(plain).st_mode)

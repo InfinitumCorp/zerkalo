@@ -21,6 +21,13 @@ TIMELINE_KEYS = ("round", "support", "oppose", "exposed")
 AGENT_KEYS = ("id", "name", "age", "occupation", "city", "segment", "initial_stance", "stance")
 
 
+def _umask() -> int:
+    """The process umask (only readable by setting it, so set it straight back)."""
+    old = os.umask(0o022)
+    os.umask(old)
+    return old
+
+
 def write_text_atomic(path: Path, text: str) -> None:
     """Write beside the target and swap in, so an interrupted write never leaves a half-written file."""
     import tempfile
@@ -32,6 +39,9 @@ def write_text_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:  # same newlines as write_text
             f.write(text)
+        # mkstemp creates the file owner-only (0600); give it the mode write_text would (0666 minus
+        # the umask) so reports stay readable by whoever could read them before.
+        os.chmod(tmp, 0o666 & ~_umask())
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
