@@ -607,7 +607,7 @@ def test_interactive_interview_survives_one_failed_answer(tmp_path, monkeypatch,
     monkeypatch.setattr("builtins.input", lambda *_: next(questions))
     seen = []
 
-    async def flaky(path, agent_id, history, llm):
+    async def flaky(path, agent_id, history, llm, agent=None):
         seen.append([m["content"] for m in history])
         if len(seen) == 1:
             raise ZerkaloLLMError("rate limited")
@@ -663,3 +663,23 @@ def test_report_rerun_failure_leaves_previous_report_whole(tmp_path, monkeypatch
         run(generate(out, MockLLM()))
     assert {f: (out / f).read_text(encoding="utf-8") for f in before} == before
     assert not list(out.glob(".*.tmp"))
+
+
+def test_interactive_interview_reads_agents_json_once(tmp_path, monkeypatch, capsys):
+    import zerkalo.interview as interview_mod
+
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path)]) == 0
+    out = next(p for p in tmp_path.rglob("summary.json")).parent
+    loads = []
+    real = interview_mod.load_agent
+
+    def counting(*a, **k):
+        loads.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(interview_mod, "load_agent", counting)
+    monkeypatch.setattr("zerkalo.cli.load_agent", counting)
+    answers = iter(["why?", "and now?", "last one", ""])
+    monkeypatch.setattr("builtins.input", lambda *_: next(answers))
+    assert main(["interview", str(out), "--agent", "0", "--mock"]) == 0
+    assert len(loads) == 1

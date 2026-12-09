@@ -43,8 +43,11 @@ def system_for(agent: dict, proposition: str) -> str:
 MAX_EXCHANGES = 20
 
 
-async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM) -> str:
-    agent = load_agent(run_path, agent_id)
+async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM, agent: dict | None = None) -> str:
+    # An interactive session passes the agent it already loaded: agents.json for a large
+    # public is tens of MB and would otherwise be parsed again for every question.
+    if agent is None:
+        agent = load_agent(run_path, agent_id)
     path = run_path / "scenario.json"
     sc = read_json(path, dict)
     if not isinstance(sc.get("proposition"), str):

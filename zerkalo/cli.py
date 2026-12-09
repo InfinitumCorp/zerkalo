@@ -259,7 +259,7 @@ async def cmd_interview(a) -> int:
             break
         history.append({"role": "user", "content": q})
         try:
-            reply = await ask(path, a.agent, history, llm)
+            reply = await ask(path, a.agent, history, llm, agent)
         except ZerkaloLLMError as e:
             history.pop()  # unanswered: don't leave a dangling user turn in the conversation
             if one_shot:
