@@ -41,9 +41,12 @@ def read_json(path: Path, kind: type):
     """Parse one run file. Missing files raise FileNotFoundError; damaged ones raise RunDataError."""
     path = Path(path)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        # utf-8-sig: a run file re-saved by an editor or PowerShell often starts with a BOM.
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         raise
+    except OSError as exc:  # a folder where the file should be, or no permission to read it
+        raise RunDataError(f"{path} cannot be read: {exc.strerror or exc}") from exc
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RunDataError(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(data, kind):

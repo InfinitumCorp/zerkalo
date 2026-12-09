@@ -710,3 +710,17 @@ def test_premise_reach_matters_when_injected_in_round_one():
     assert exposure(0.0) == 0.0  # nobody follows the source, nobody engaged: nobody sees it
     assert exposure(0.05) <= exposure(0.5)
     assert exposure(0.05) > 0
+
+
+def test_run_files_with_bom_load_and_unreadable_ones_are_rundata_errors(tmp_path):
+    from zerkalo.rundata import RunDataError, read_json
+
+    f = tmp_path / "summary.json"
+    f.write_text('{"a": 1}', encoding="utf-8-sig")  # as PowerShell / Notepad re-save it
+    assert read_json(f, dict) == {"a": 1}
+    d = tmp_path / "timeline.json"
+    d.mkdir()  # a folder where the file should be
+    with pytest.raises(RunDataError, match="cannot be read"):
+        read_json(d, list)
+    with pytest.raises(FileNotFoundError):
+        read_json(tmp_path / "missing.json", dict)
