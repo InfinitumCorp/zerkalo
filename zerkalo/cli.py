@@ -189,9 +189,21 @@ def _saved_models(run_path: Path):
         return Models()
 
 
+def _saved_scenario_name(run_path: Path) -> str | None:
+    try:
+        name = json.loads((run_path / "scenario.json").read_text(encoding="utf-8"))["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return name if isinstance(name, str) else None
+
+
 async def cmd_report(a) -> int:
     path = Path(a.run)
     sc = load_scenario(a.scenario) if a.scenario else None
+    saved = _saved_scenario_name(path)
+    if sc and saved is not None and saved != sc.name:
+        # --scenario only adds models/geo context, but a wrong file mislabels the report.
+        print(f"warning: --scenario is '{sc.name}' but this run was made from '{saved}'", file=sys.stderr)
     geo_routing_enabled(sc)
     llm = make_llm(sc.models if sc else _saved_models(path), a.mock)
     try:

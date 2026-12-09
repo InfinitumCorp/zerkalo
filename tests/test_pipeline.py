@@ -562,3 +562,14 @@ def test_report_and_interview_reuse_the_runs_saved_models(tmp_path, monkeypatch)
     sc["models"] = {"concurrency": 0}  # damaged record: defaults, not a crash
     (out / "scenario.json").write_text(json.dumps(sc), encoding="utf-8")
     assert cli._saved_models(out).concurrency >= 1
+
+
+def test_report_warns_when_scenario_file_is_for_another_run(tmp_path, capsys):
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    other = tmp_path / "other.yaml"
+    other.write_text(EXAMPLE.read_text(encoding="utf-8").replace("name:", "name: other-", 1), encoding="utf-8")
+    capsys.readouterr()
+    assert main(["report", str(out), "--mock", "--scenario", str(EXAMPLE)]) == 0
+    assert "this run was made from" not in capsys.readouterr().err
+    assert main(["report", str(out), "--mock", "--scenario", str(other)]) == 0
+    assert "this run was made from" in capsys.readouterr().err
