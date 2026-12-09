@@ -90,10 +90,19 @@ def _add_geo_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _warn_late_premises(sc) -> None:
+    """A premise injected after the last round never reaches the public; say so instead of a silent no-op."""
+    for p in sc.all_premises():
+        if p.inject_round > sc.rounds:
+            print(f"warning: premise {p.label!r} is injected in round {p.inject_round} but the run has only "
+                  f"{sc.rounds} rounds; it will have no effect", file=sys.stderr)
+
+
 async def cmd_run(a) -> int:
     sc = load_scenario(a.scenario)
     if a.rounds:
         sc.rounds = a.rounds
+    _warn_late_premises(sc)
     geo_routing_enabled(sc)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {sc.name}")
@@ -125,6 +134,7 @@ async def cmd_compare(a) -> int:
     except ValueError as e:
         print(f"scenario error: {e}", file=sys.stderr)
         return 2
+    _warn_late_premises(sc)
     geo_routing_enabled(sc)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     out = run_dir(a.out, sc, "compare")

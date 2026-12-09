@@ -360,3 +360,16 @@ def test_blank_and_repeated_segment_names_stay_separate():
     sc.segments = [SegmentSpec(name="a", share=0.5, baseline_stance=0.9), SegmentSpec(name="a", share=0.5, baseline_stance=-0.9)]
     s = run(Simulation(sc, MockLLM()).run()).summary()
     assert set(s["segments"]) == {"a", "a (2)"} and sum(v["n"] for v in s["segments"].values()) == 120
+
+
+def test_premise_after_last_round_is_warned(tmp_path, capsys):
+    import yaml
+    data = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    data.update(n_agents=60, n_llm_agents=4, rounds=3, variants=[], seed_files=[])
+    data["premise"]["inject_round"] = 5
+    f = tmp_path / "late.yaml"
+    f.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert main(["run", str(f), "--mock", "--out", str(tmp_path / "o")]) == 0
+    assert "injected in round 5 but the run has only 3 rounds" in capsys.readouterr().err
+    assert main(["run", str(f), "--mock", "--rounds", "6", "--out", str(tmp_path / "o2")]) == 0
+    assert "injected in round" not in capsys.readouterr().err
