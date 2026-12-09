@@ -232,6 +232,10 @@ async def cmd_report(a) -> int:
 
 async def cmd_interview(a) -> int:
     path = Path(a.run)
+    if a.ask is not None and not a.ask.strip():
+        # A script passing an empty variable would otherwise "succeed" with no answer at all.
+        print("--ask needs a question (omit --ask for an interactive interview)", file=sys.stderr)
+        return 2
     llm = make_llm(_saved_models(path), a.mock)
     try:
         agent = load_agent(path, a.agent)

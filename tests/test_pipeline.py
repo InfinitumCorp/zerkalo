@@ -400,11 +400,14 @@ def test_report_on_compare_folder_points_to_variant_runs(tmp_path, capsys):
     assert "is a compare folder" in capsys.readouterr().err
 
 
-def test_interview_empty_ask_does_not_prompt(tmp_path, monkeypatch):
+def test_interview_empty_ask_does_not_prompt(tmp_path, monkeypatch, capsys):
     assert main(["run", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path)]) == 0
     out = next(p for p in tmp_path.rglob("summary.json")).parent
     monkeypatch.setattr("builtins.input", lambda *_: (_ for _ in ()).throw(AssertionError("prompted")))
-    assert main(["interview", str(out), "--agent", "0", "--ask", "", "--mock"]) == 0
+    capsys.readouterr()
+    for blank in ("", "   "):
+        assert main(["interview", str(out), "--agent", "0", "--ask", blank, "--mock"]) == 2
+        assert "--ask needs a question" in capsys.readouterr().err
 
 
 def test_compare_honours_rounds_flag(tmp_path):
