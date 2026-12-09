@@ -152,3 +152,27 @@ def test_one_segments_failed_batch_does_not_skew_the_segment_mix():
     # A segment already over its target (rounding) is never filled further, and totals hold.
     assert _top_up(10, [0.5, 0.5], [6, 0]) == [0, 4]
     assert _top_up(7, [0.3, 0.7], [0, 0]) == _allocate(7, [0.3, 0.7])
+
+
+def test_runaway_world_model_is_count_and_length_bounded():
+    from zerkalo.schemas import Segment, Stakeholder
+    from zerkalo.world import MAX_LINE, MAX_SEGMENTS, MAX_SUMMARY, bound, normalise
+
+    w = world()
+    w.summary = "word " * 5000
+    w.key_facts = ["f" * 5000] * 50
+    w.fault_lines = ["", "x"] * 40
+    w.stakeholders = [Stakeholder(name="n" * 500, role="r", likely_position="p" * 900)] * 30
+    w.segments = [Segment(name=f"S{i} " + "x" * 300, share=i + 1, description="d" * 2000,
+                          baseline_stance=0, susceptibility=0.5) for i in range(40)]
+    w = normalise(bound(w))
+    assert len(w.summary) <= MAX_SUMMARY
+    assert len(w.key_facts) == 12 and all(len(f) <= MAX_LINE for f in w.key_facts)
+    assert w.fault_lines == ["x"] * 12
+    assert len(w.stakeholders) == 12 and len(w.stakeholders[0].name) <= 80
+    assert len(w.segments) == MAX_SEGMENTS
+    assert [s.name.split()[0] for s in w.segments] == [f"S{i}" for i in range(28, 40)]  # largest shares kept
+    assert abs(sum(s.share for s in w.segments) - 1) < 1e-9
+    assert all(len(s.name) <= 80 and len(s.description) <= MAX_LINE for s in w.segments)
+    agents = run(build_population(scenario(50, 0), w, MockLLM()))
+    assert len(agents) == 50

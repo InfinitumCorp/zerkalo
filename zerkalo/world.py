@@ -51,7 +51,39 @@ Return:
 async def build_world(sc: Scenario, llm: LLM) -> WorldModel:
     hint = {"proposition": sc.proposition, "segments": [s.model_dump() for s in sc.segments] or None}
     world = await llm.structured(SYSTEM, _prompt(sc, sc.seed_text()), WorldModel, role="analyst", hint=hint)
-    return normalise(apply_client_segments(sc, world))
+    return normalise(apply_client_segments(sc, bound(world, keep_all_segments=bool(sc.segments))))
+
+
+# The world model is replayed into every persona prompt and the forecast prompt. The model is
+# asked for 3-6 segments and a few sentences; a runaway answer must not multiply that cost.
+MAX_SEGMENTS, MAX_LIST, MAX_SUMMARY, MAX_LINE, MAX_NAME = 12, 12, 2000, 300, 80
+
+
+def _cut(text, n: int) -> str:
+    return " ".join(str(text or "").split())[:n].strip()
+
+
+def bound(world: WorldModel, keep_all_segments: bool = False) -> WorldModel:
+    """Length- and count-bound a model-written world. Client-defined segments are binding, so
+    their count is never trimmed (apply_client_segments replaces the model's anyway)."""
+    world.summary = _cut(world.summary, MAX_SUMMARY)
+    world.key_facts = [t for t in (_cut(x, MAX_LINE) for x in world.key_facts) if t][:MAX_LIST]
+    world.fault_lines = [t for t in (_cut(x, MAX_LINE) for x in world.fault_lines) if t][:MAX_LIST]
+    for st in world.stakeholders[:MAX_LIST]:
+        st.name, st.role = _cut(st.name, MAX_NAME), _cut(st.role, MAX_NAME)
+        st.likely_position = _cut(st.likely_position, MAX_LINE)
+    world.stakeholders = world.stakeholders[:MAX_LIST]
+    segs = world.segments
+    if not keep_all_segments and len(segs) > MAX_SEGMENTS:
+        usable = lambda sg: sg.share if math.isfinite(sg.share) and sg.share > 0 else 0.0
+        keep = sorted(range(len(segs)), key=lambda i: usable(segs[i]), reverse=True)[:MAX_SEGMENTS]
+        segs = [segs[i] for i in sorted(keep)]  # largest shares, original order; normalise rescales
+    for sg in segs:
+        if not keep_all_segments:  # client names are matched against these; the client's own name wins anyway
+            sg.name = _cut(sg.name, MAX_NAME)
+        sg.description = _cut(sg.description, MAX_LINE)
+    world.segments = segs
+    return world
 
 
 def apply_client_segments(sc: Scenario, world: WorldModel) -> WorldModel:
