@@ -51,7 +51,7 @@ class SegmentSpec(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
 
     name: str
-    share: float
+    share: float = Field(..., ge=0)  # a negative share is a typo; normalise() would silently zero it
     description: str = ""
     baseline_stance: float = 0.0
     susceptibility: float = 0.5

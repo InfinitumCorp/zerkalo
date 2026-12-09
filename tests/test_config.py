@@ -128,3 +128,10 @@ def test_blank_proposition_or_premise_text_rejected():
         Premise(text="")
     with pytest.raises(ValidationError, match="blank"):
         Scenario(name="t", proposition="p", variants=[{"label": "B", "text": " "}])
+
+
+def test_negative_segment_share_rejected():
+    ok = Scenario(name="t", proposition="p", segments=[{"name": "A", "share": 0}, {"name": "B", "share": 2}])
+    assert [s.share for s in ok.segments] == [0, 2]
+    with pytest.raises(ValidationError, match="greater than or equal to 0"):
+        Scenario(name="t", proposition="p", segments=[{"name": "A", "share": -0.3}])
