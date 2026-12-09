@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import functools
 import os
 from pathlib import Path
 
@@ -21,8 +22,10 @@ TIMELINE_KEYS = ("round", "support", "oppose", "exposed")
 AGENT_KEYS = ("id", "name", "age", "occupation", "city", "segment", "initial_stance", "stance")
 
 
+@functools.lru_cache(maxsize=1)
 def _umask() -> int:
-    """The process umask (only readable by setting it, so set it straight back)."""
+    """The process umask (only readable by setting it, so set it straight back). Read once:
+    briefly changing a process-wide setting on every write would race other threads' file creation."""
     old = os.umask(0o022)
     os.umask(old)
     return old
