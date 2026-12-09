@@ -158,6 +158,8 @@ def _unknown_keys(data: dict) -> list[tuple[str, list[str]]]:
 
 def load_scenario(path: str | Path) -> Scenario:
     path = Path(path)
+    if path.is_dir():  # Windows reports a folder as "Permission denied", which sends people the wrong way
+        raise ScenarioError(f"scenario path is a folder, not a YAML file: {path}")
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError as e:
@@ -168,6 +170,8 @@ def load_scenario(path: str | Path) -> Scenario:
         data = yaml.safe_load(raw)
     except yaml.YAMLError as e:
         raise ScenarioError(f"invalid YAML in {path}: {e}") from e
+    if data is None:
+        raise ScenarioError(f"scenario file is empty: {path}")
     if not isinstance(data, dict):
         raise ScenarioError(f"scenario must be a YAML mapping of fields, got: {type(data).__name__}")
     for where, unknown in _unknown_keys(data):

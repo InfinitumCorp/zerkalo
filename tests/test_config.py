@@ -135,3 +135,14 @@ def test_negative_segment_share_rejected():
     assert [s.share for s in ok.segments] == [0, 2]
     with pytest.raises(ValidationError, match="greater than or equal to 0"):
         Scenario(name="t", proposition="p", segments=[{"name": "A", "share": -0.3}])
+
+
+def test_empty_scenario_file_and_folder_path_have_clear_errors(tmp_path):
+    from zerkalo.config import ScenarioError, load_scenario
+
+    (tmp_path / "empty.yaml").write_text("", encoding="utf-8")
+    with pytest.raises(ScenarioError, match="scenario file is empty"):
+        load_scenario(tmp_path / "empty.yaml")
+    (tmp_path / "dir.yaml").mkdir()
+    with pytest.raises(ScenarioError, match="is a folder"):
+        load_scenario(tmp_path / "dir.yaml")

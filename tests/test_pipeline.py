@@ -113,7 +113,7 @@ def test_cli_clean_errors_for_bad_scenario_files(tmp_path, capsys):
     empty = tmp_path / "empty.yaml"
     empty.write_text("", encoding="utf-8")
     assert main(["run", str(empty), "--mock"]) == 2
-    assert "mapping" in capsys.readouterr().err.lower()
+    assert "scenario file is empty" in capsys.readouterr().err
 
     bad = tmp_path / "bad.yaml"
     bad.write_text("name: [\n", encoding="utf-8")
