@@ -254,7 +254,15 @@ async def cmd_interview(a) -> int:
         if not q:
             break
         history.append({"role": "user", "content": q})
-        reply = await ask(path, a.agent, history, llm)
+        try:
+            reply = await ask(path, a.agent, history, llm)
+        except ZerkaloLLMError as e:
+            history.pop()  # unanswered: don't leave a dangling user turn in the conversation
+            if one_shot:
+                raise
+            # One rate limit or network blip must not end an interactive interview.
+            print(f"LLM error: {e}\n(ask again, or an empty line to quit)", file=sys.stderr)
+            continue
         history.append({"role": "assistant", "content": reply})
         print(f"{agent['name'].split()[0].lower()} › {reply}\n")
         if one_shot:

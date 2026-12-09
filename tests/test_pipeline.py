@@ -584,3 +584,26 @@ def test_unusable_out_fails_before_the_simulation(tmp_path, monkeypatch, capsys)
         assert "file error" in capsys.readouterr().err
     monkeypatch.undo()
     assert main(["run", str(EXAMPLE), "--mock", "--rounds", "1", "--out", str(tmp_path / "new" / "dir")]) == 0
+
+
+def test_interactive_interview_survives_one_failed_answer(tmp_path, monkeypatch, capsys):
+    from zerkalo import cli
+    from zerkalo.llm import ZerkaloLLMError
+
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    questions = iter(["first?", "second?", ""])
+    monkeypatch.setattr("builtins.input", lambda *_: next(questions))
+    seen = []
+
+    async def flaky(path, agent_id, history, llm):
+        seen.append([m["content"] for m in history])
+        if len(seen) == 1:
+            raise ZerkaloLLMError("rate limited")
+        return "fine"
+
+    monkeypatch.setattr(cli, "ask", flaky)
+    assert main(["interview", str(out), "--agent", "0", "--mock"]) == 0
+    assert seen == [["first?"], ["second?"]]  # the failed turn is not replayed
+    assert "rate limited" in capsys.readouterr().err
+    monkeypatch.setattr(cli, "ask", lambda *a: (_ for _ in ()).throw(ZerkaloLLMError("down")))
+    assert main(["interview", str(out), "--agent", "0", "--ask", "hi", "--mock"]) == 1
