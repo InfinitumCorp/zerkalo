@@ -25,10 +25,11 @@ class Settings:
 
 
 def settings_path() -> Path:
-    override = os.environ.get("ZERKALO_SETTINGS_PATH")
+    # Stripped: a pasted trailing newline would otherwise name a different, empty settings file.
+    override = (os.environ.get("ZERKALO_SETTINGS_PATH") or "").strip()
     if override:
         return Path(override)
-    xdg = os.environ.get("XDG_CONFIG_HOME")
+    xdg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
     base = Path(xdg) if xdg else Path.home() / ".config"
     return base / "zerkalo" / "settings.json"
 

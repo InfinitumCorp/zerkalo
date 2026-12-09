@@ -345,3 +345,13 @@ def test_settings_command_repairs_an_unreadable_file(capsys):
     assert "replacing it" in capsys.readouterr().err
     assert json.loads(path.read_text(encoding="utf-8")) == {"geo_routing": False}
     assert not list(path.parent.glob(".*.tmp"))
+
+
+def test_settings_and_geo_dir_env_paths_are_stripped(tmp_path, monkeypatch):
+    from zerkalo.geo import geo_data_dir
+    from zerkalo.settings import settings_path
+
+    monkeypatch.setenv("ZERKALO_SETTINGS_PATH", f"  {tmp_path / 's.json'}\r\n")
+    assert settings_path() == tmp_path / "s.json"
+    monkeypatch.setenv("ZERKALO_GEO_DIR", f"{tmp_path}\n")
+    assert geo_data_dir() == tmp_path

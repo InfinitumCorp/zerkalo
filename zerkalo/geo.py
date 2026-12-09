@@ -24,7 +24,7 @@ _TOKEN = re.compile(r"[A-Za-z0-9:.-]{2,}")
 
 
 def geo_data_dir() -> Path:
-    override = os.environ.get("ZERKALO_GEO_DIR")
+    override = (os.environ.get("ZERKALO_GEO_DIR") or "").strip()
     if override:
         return Path(override)
     repo = Path(__file__).resolve().parents[1] / "data" / "geo"
