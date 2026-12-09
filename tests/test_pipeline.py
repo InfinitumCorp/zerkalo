@@ -224,3 +224,22 @@ def test_cli_clean_errors_for_damaged_run_files(tmp_path, capsys):
     (run / "agents.json").write_text('[{"id": 1}]', encoding="utf-8")
     assert main(["interview", str(run), "--agent", "1", "--ask", "hi", "--mock"]) == 2
     assert "missing: name" in capsys.readouterr().err
+
+
+def test_compare_rejects_premise_labelled_baseline(tmp_path):
+    sc = small()
+    sc.n_agents, sc.rounds = 12, 1
+    sc.premise = Premise(label="baseline", text="one", stance=0.2)
+    with pytest.raises(ValueError, match="reserved"):
+        run(compare(sc, MockLLM(), tmp_path / "cmp"))
+    assert list((tmp_path / "cmp").rglob("summary.json")) == []
+
+
+def test_cli_compare_bad_labels_are_clean_errors(tmp_path, capsys):
+    for label in ("baseline", "../up"):
+        (tmp_path / "s.yaml").write_text(
+            f"name: x\nproposition: y\nn_agents: 12\nrounds: 1\npremise:\n  label: '{label}'\n  text: t\n",
+            encoding="utf-8")
+        assert main(["compare", str(tmp_path / "s.yaml"), "--mock", "--out", str(tmp_path / "o")]) == 2
+        assert "scenario error" in capsys.readouterr().err
+        assert not (tmp_path / "o").exists()

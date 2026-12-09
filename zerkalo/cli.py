@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .compare import compare, rank
+from .compare import check_labels, compare, rank
 from .config import ScenarioError, load_scenario
 from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent
@@ -118,6 +118,11 @@ async def cmd_compare(a) -> int:
     sc = load_scenario(a.scenario)
     if not sc.all_premises():
         print("scenario has no premise or variants to compare", file=sys.stderr)
+        return 2
+    try:
+        check_labels(sc, Path(a.out))
+    except ValueError as e:
+        print(f"scenario error: {e}", file=sys.stderr)
         return 2
     geo_routing_enabled(sc)
     llm = make_llm(sc.models, a.mock, sc.random_seed)

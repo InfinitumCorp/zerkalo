@@ -24,10 +24,19 @@ def variant_dir(out_dir: Path, label: str) -> Path:
     return dest
 
 
-async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None) -> list[RunResult]:
+def check_labels(sc: Scenario, out_dir: Path, include_baseline: bool = True) -> None:
+    """Every variant needs its own folder. Raises ValueError before anything is written."""
     labels = [p.label for p in sc.all_premises()]
     if len(labels) != len(set(labels)):
         raise ValueError("premise labels must be unique; two variants would overwrite one run folder")
+    if include_baseline and "baseline" in labels:
+        raise ValueError("premise label 'baseline' is reserved for the no-premise run; rename that variant")
+    for label in labels:
+        variant_dir(Path(out_dir), label)
+
+
+async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None) -> list[RunResult]:
+    check_labels(sc, out_dir, include_baseline)
     base = Simulation(sc, llm)
     await base.setup()
     premises = ([None] if include_baseline else []) + sc.all_premises()
