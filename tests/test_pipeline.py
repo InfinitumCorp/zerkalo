@@ -409,3 +409,30 @@ def test_compare_honours_rounds_flag(tmp_path):
     for t in timelines:
         data = json.loads(t.read_text(encoding="utf-8"))
         assert len(data) <= 3  # baseline round 0 + 2 rounds at most
+
+
+def test_llm_fallbacks_are_reproducible_regardless_of_completion_order():
+    """Failed LLM agents fall back to the rule model; network timing must not change the run."""
+    import random as _random
+    from zerkalo.llm import ZerkaloLLMError
+    from zerkalo.schemas import AgentAction
+
+    class FlakyLLM(MockLLM):
+        def __init__(self, jitter_seed):
+            super().__init__()
+            self._jitter = _random.Random(jitter_seed)
+
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            if schema is AgentAction:
+                await asyncio.sleep(self._jitter.random() * 0.002)  # completion order differs per run
+                raise ZerkaloLLMError("simulated outage")
+            return await super().structured(system, prompt, schema, role=role, hint=hint)
+
+    def go(jitter_seed):
+        sc = small()
+        sc.rounds = 4
+        res = run(Simulation(sc, FlakyLLM(jitter_seed)).run())
+        assert res.failures > 0
+        return res.summary(), [(p.author, p.kind, p.stance) for p in res.posts]
+
+    assert go(1) == go(2)

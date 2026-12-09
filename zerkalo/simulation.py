@@ -202,7 +202,9 @@ class Simulation:
                     except ZerkaloLLMError:
                         nonlocal failures
                         failures += 1
-                return a, self._rule_decide(a, feed, rng)
+                # Per-agent, per-round stream: a fallback after a failed LLM call runs in network-completion
+                # order, so drawing from the shared rng would make the run irreproducible and shift later rounds.
+                return a, self._rule_decide(a, feed, random.Random(f"{sc.random_seed}:{r}:{a.id}"))
 
             decisions = await asyncio.gather(*(decide(a) for a in active))
             for a, act in decisions:
