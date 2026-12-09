@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import math
 import random
 import statistics
 from dataclasses import asdict, dataclass, field
@@ -290,7 +291,8 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
 
     def _apply(self, a: Agent, act: AgentAction, posts: list[Post], r: int, by_id: dict[int, Agent]) -> None:
         old = a.stance
-        a.stance = clamp(act.new_stance)
+        # A non-finite stance from a model is noise, not a signal: keep the current view.
+        a.stance = clamp(act.new_stance) if math.isfinite(act.new_stance) else old
         target = posts[act.target_post_id] if act.target_post_id is not None and 0 <= act.target_post_id < len(posts) else None
         if act.action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))

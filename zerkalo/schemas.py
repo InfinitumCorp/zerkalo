@@ -6,13 +6,19 @@ numeric ranges are enforced in code (see ``clamp``), not in the schema.
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 from pydantic import BaseModel
 
 
 def clamp(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
-    return max(lo, min(hi, float(x)))
+    """Clamp into [lo, hi]. NaN (a model can emit it; JSON parsers accept it) maps to the
+    midpoint instead of silently becoming ``hi`` the way ``min``/``max`` would make it."""
+    x = float(x)
+    if math.isnan(x):
+        return (lo + hi) / 2
+    return max(lo, min(hi, x))
 
 
 class Stakeholder(BaseModel):

@@ -243,3 +243,23 @@ def test_cli_compare_bad_labels_are_clean_errors(tmp_path, capsys):
         assert main(["compare", str(tmp_path / "s.yaml"), "--mock", "--out", str(tmp_path / "o")]) == 2
         assert "scenario error" in capsys.readouterr().err
         assert not (tmp_path / "o").exists()
+
+
+def test_nan_from_model_never_becomes_full_support():
+    from zerkalo.schemas import AgentAction, Segment, WorldModel, clamp
+    from zerkalo.world import normalise
+
+    nan = float("nan")
+    assert clamp(nan) == 0.0 and clamp(nan, 0, 1) == 0.5 and clamp(float("inf")) == 1.0
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    a = sim.agents[0]
+    before = a.stance
+    sim._apply(a, AgentAction(action="ignore", target_post_id=None, text=None, new_stance=nan, reasoning=""), [], 1, {})
+    assert a.stance == before
+    seg = lambda share: Segment(name="s", share=share, description="", baseline_stance=nan, susceptibility=nan)
+    w = normalise(WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[], segments=[seg(nan), seg(0.5)]))
+    assert [s.share for s in w.segments] == [0.0, 1.0]
+    assert w.segments[0].baseline_stance == 0.0 and w.segments[0].susceptibility == 0.5
+    w = normalise(WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[], segments=[seg(0), seg(-1)]))
+    assert [s.share for s in w.segments] == [0.5, 0.5]

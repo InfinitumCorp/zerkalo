@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from .config import Scenario
 from .llm import LLM
 from .schemas import Segment, WorldModel, clamp
@@ -49,11 +51,15 @@ async def build_world(sc: Scenario, llm: LLM) -> WorldModel:
 
 def normalise(world: WorldModel) -> WorldModel:
     segs = world.segments or [Segment(name="General public", share=1, description="", baseline_stance=0, susceptibility=0.5)]
-    total = sum(max(s.share, 0.0) for s in segs) or 1.0
+    # A non-finite share (NaN/inf from a model) counts as 0 rather than poisoning the total.
+    share = lambda s: s.share if math.isfinite(s.share) and s.share > 0 else 0.0
+    total = sum(share(s) for s in segs)
+    if total <= 0:  # no usable shares at all: split the public evenly
+        share, total = (lambda s: 1.0), float(len(segs))
     world.segments = [
         Segment(
             name=s.name,
-            share=max(s.share, 0.0) / total,
+            share=share(s) / total,
             description=s.description,
             baseline_stance=clamp(s.baseline_stance),
             susceptibility=clamp(s.susceptibility, 0, 1),
