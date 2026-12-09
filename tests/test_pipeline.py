@@ -292,3 +292,14 @@ def test_compare_labels_must_be_portable_and_unique_ignoring_case(tmp_path):
     sc.premise = None
     sc.variants = [Premise(label=lab, text=f"text {i}") for i, lab in enumerate(["A", "short-v2", "Вариант 1"])]
     check_labels(sc, tmp_path)
+
+
+def test_interview_blank_name_and_bad_stance_in_saved_agents(tmp_path, capsys):
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    ag = json.loads((out / "agents.json").read_text(encoding="utf-8"))
+    ag[0]["name"], ag[1]["stance"] = "  ", "x"
+    (out / "agents.json").write_text(json.dumps(ag), encoding="utf-8")
+    assert main(["interview", str(out), "--agent", "0", "--ask", "hi", "--mock"]) == 0
+    assert "Respondent 0" in capsys.readouterr().out
+    assert main(["interview", str(out), "--agent", "1", "--ask", "hi", "--mock"]) == 2
+    assert "stance must be a number" in capsys.readouterr().err

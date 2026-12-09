@@ -13,7 +13,13 @@ def load_agent(run_path: Path, agent_id: int) -> dict:
     agents = read_json(path, list)
     for a in agents:
         if isinstance(a, dict) and a.get("id") == agent_id:
-            require_keys(a, AGENT_KEYS, f"{path} agent {agent_id}")
+            where = f"{path} agent {agent_id}"
+            require_keys(a, AGENT_KEYS, where)
+            for k in ("initial_stance", "stance"):
+                if isinstance(a[k], bool) or not isinstance(a[k], (int, float)):
+                    raise RunDataError(f"{where}: {k} must be a number")
+            if not isinstance(a["name"], str) or not a["name"].strip():
+                a["name"] = f"Respondent {agent_id}"
             return a
     raise KeyError(f"no agent {agent_id} in {run_path}")
 

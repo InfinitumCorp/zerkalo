@@ -101,7 +101,7 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
     for seg, p in drafts:
         st = clamp(p.stance)
         agents.append(Agent(
-            id=len(agents), name=p.name, segment=seg.name, age=p.age, occupation=p.occupation, city=p.city,
+            id=len(agents), name=p.name.strip() or f"Respondent {len(agents)}", segment=seg.name, age=p.age, occupation=p.occupation, city=p.city,
             bio=p.bio, values=p.values, media_diet=p.media_diet, stance=st, initial_stance=st,
             certainty=clamp(p.certainty, 0, 1), susceptibility=seg.susceptibility,
             activity=rng.uniform(0.6, 1.0), voice=p.voice, is_llm=True,
