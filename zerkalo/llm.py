@@ -31,6 +31,20 @@ T = TypeVar("T", bound=BaseModel)
 Role = Literal["agent", "analyst"]
 
 
+# A model answer is a few hundred KB at most. A misbehaving or hostile server (the URLs are
+# user-configurable) streaming without end must not be read whole into memory.
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+MAX_ERROR_BODY_BYTES = 64 * 1024
+
+
+def read_capped(res, limit: int = MAX_RESPONSE_BYTES) -> bytes:
+    """Read an HTTP response body, refusing one larger than ``limit`` bytes."""
+    data = res.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"response body larger than {limit} bytes; refusing it")
+    return data
+
+
 class ZerkaloLLMError(RuntimeError):
     pass
 
@@ -209,7 +223,7 @@ class OpenWeightsLLM:
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=600) as res:
-            return _json.loads(res.read())
+            return _json.loads(read_capped(res))
 
     async def _chat(self, model: str, messages: list[dict], response_format: dict | None = None) -> dict:
         body: dict[str, Any] = {"model": model, "max_tokens": 16000, "messages": messages}

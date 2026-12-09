@@ -130,3 +130,39 @@ def test_non_http_server_url_is_refused_before_any_request(url):
     llm = OpenWeightsLLM(Models(), url=url)
     with pytest.raises(ZerkaloLLMError, match="must start with http"):
         run(llm.text("s", [{"role": "user", "content": "q"}], role="agent"))
+
+
+def test_read_capped_refuses_oversized_bodies():
+    import io
+
+    from zerkalo.llm import read_capped
+
+    assert read_capped(io.BytesIO(b"12345"), limit=5) == b"12345"
+    with pytest.raises(ValueError, match="larger than 5 bytes"):
+        read_capped(io.BytesIO(b"123456"), limit=5)
+
+
+def test_endless_server_body_is_refused_not_read_whole(monkeypatch):
+    import urllib.request
+
+    from zerkalo.llm import MAX_RESPONSE_BYTES
+
+    asked = []
+
+    class Endless:
+        def read(self, n=-1):
+            assert n != -1, "unbounded read of a server body"
+            asked.append(n)
+            return b" " * n
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: Endless())
+    llm = OpenWeightsLLM(Models(), url="http://m/v1")
+    with pytest.raises(ZerkaloLLMError, match="larger than"):
+        run(llm.text("s", [{"role": "user", "content": "q"}], role="agent"))
+    assert asked == [MAX_RESPONSE_BYTES + 1]
