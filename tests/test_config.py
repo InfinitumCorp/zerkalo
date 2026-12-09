@@ -146,3 +146,22 @@ def test_empty_scenario_file_and_folder_path_have_clear_errors(tmp_path):
     (tmp_path / "dir.yaml").mkdir()
     with pytest.raises(ScenarioError, match="is a folder"):
         load_scenario(tmp_path / "dir.yaml")
+
+
+def test_scenario_upper_bounds_catch_typos(tmp_path, capsys):
+    """rounds: 100000 (for 10) would mean millions of paid model calls; refuse it at load and on the CLI."""
+    from zerkalo.cli import main
+    from zerkalo.config import MAX_AGENTS, MAX_LLM_AGENTS, MAX_ROUNDS
+
+    ok = Scenario(name="t", proposition="p", n_agents=MAX_AGENTS, n_llm_agents=MAX_LLM_AGENTS, rounds=MAX_ROUNDS)
+    assert ok.rounds == MAX_ROUNDS
+    for field, value in (("rounds", MAX_ROUNDS + 1), ("n_agents", MAX_AGENTS + 1), ("n_llm_agents", MAX_LLM_AGENTS + 1)):
+        with pytest.raises(ValidationError):
+            Scenario(name="t", proposition="p", **{field: value})
+    f = tmp_path / "s.yaml"
+    f.write_text("name: x\nproposition: p\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        main(["run", str(f), "--mock", "--rounds", str(MAX_ROUNDS + 1), "--out", str(tmp_path / "o")])
+    assert e.value.code == 2
+    assert f"at most {MAX_ROUNDS} rounds" in capsys.readouterr().err
+    assert not (tmp_path / "o").exists()

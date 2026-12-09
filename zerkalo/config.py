@@ -81,6 +81,13 @@ class Models(BaseModel):
 MAX_SEED_BYTES = 1_000_000
 
 
+# Upper bounds catch typos (rounds: 10000 for 10) before they become a run of millions of paid
+# model calls or a public that exhausts memory; far above anything a forecast needs.
+MAX_ROUNDS = 1000
+MAX_AGENTS = 1_000_000
+MAX_LLM_AGENTS = 5000
+
+
 class Scenario(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
 
@@ -94,9 +101,9 @@ class Scenario(BaseModel):
     variants: list[Premise] = []
     # Bounds keep degenerate values from crashing later (empty public, empty rounds)
     # or hanging (concurrency 0); the CLI flags share these limits via load_scenario.
-    n_agents: int = Field(300, ge=1)
-    n_llm_agents: int = Field(24, ge=0)
-    rounds: int = Field(10, ge=1)
+    n_agents: int = Field(300, ge=1, le=MAX_AGENTS)
+    n_llm_agents: int = Field(24, ge=0, le=MAX_LLM_AGENTS)
+    rounds: int = Field(10, ge=1, le=MAX_ROUNDS)
     active_fraction: float = Field(0.35, ge=0.0, le=1.0)
     language: str = "English"
     random_seed: int = 7

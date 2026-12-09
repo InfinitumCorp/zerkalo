@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__
 from .compare import check_labels, compare, rank
-from .config import ScenarioError, load_scenario
+from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent
 from .llm import ZerkaloLLMError, make_llm
@@ -74,6 +74,13 @@ def _positive_int(text: str) -> int:
         raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from None
     if v < 1:
         raise argparse.ArgumentTypeError("must be a positive integer (>= 1)")
+    return v
+
+
+def _rounds(text: str) -> int:
+    v = _positive_int(text)
+    if v > MAX_ROUNDS:
+        raise argparse.ArgumentTypeError(f"at most {MAX_ROUNDS} rounds")
     return v
 
 
@@ -328,14 +335,14 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="simulate one scenario and write a forecast")
     r.add_argument("scenario")
     r.add_argument("--out", default="runs")
-    r.add_argument("--rounds", type=_positive_int)
+    r.add_argument("--rounds", type=_rounds)
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
     _add_geo_flag(r)
 
     c = sub.add_parser("compare", help="A/B test premise variants on the same public")
     c.add_argument("scenario")
     c.add_argument("--out", default="runs")
-    c.add_argument("--rounds", type=_positive_int)
+    c.add_argument("--rounds", type=_rounds)
     c.add_argument("--report", action="store_true", help="also write a full report per variant")
     c.add_argument("--mock", action="store_true")
     _add_geo_flag(c)

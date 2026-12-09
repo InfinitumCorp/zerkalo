@@ -104,6 +104,8 @@ scale the public with `n_agents` and the depth of reasoning with `n_llm_agents`.
 cost of large swarms. Calls go through the Anthropic SDK with structured outputs, retries and
 server-side refusal fallbacks. Any agent decision that fails falls back to the rule model and is
 counted in `summary.json → llm_failures`.
+To catch typos before they turn into a huge bill, a scenario is capped at 1,000 `rounds`,
+1,000,000 `n_agents` and 5,000 `n_llm_agents`.
 
 ## Reading the numbers
 
