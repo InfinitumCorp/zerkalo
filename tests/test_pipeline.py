@@ -573,3 +573,14 @@ def test_report_warns_when_scenario_file_is_for_another_run(tmp_path, capsys):
     assert "this run was made from" not in capsys.readouterr().err
     assert main(["report", str(out), "--mock", "--scenario", str(other)]) == 0
     assert "this run was made from" in capsys.readouterr().err
+
+
+def test_unusable_out_fails_before_the_simulation(tmp_path, monkeypatch, capsys):
+    blocker = tmp_path / "afile"
+    blocker.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(Simulation, "setup", lambda self: (_ for _ in ()).throw(AssertionError("simulated anyway")))
+    for cmd in ("run", "compare"):
+        assert main([cmd, str(EXAMPLE), "--mock", "--rounds", "1", "--out", str(blocker)]) == 1
+        assert "file error" in capsys.readouterr().err
+    monkeypatch.undo()
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "1", "--out", str(tmp_path / "new" / "dir")]) == 0

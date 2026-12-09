@@ -99,12 +99,23 @@ def _warn_late_premises(sc) -> None:
                   f"{sc.rounds} rounds; it will have no effect", file=sys.stderr)
 
 
+def _check_out(base: str) -> None:
+    """Fail before the (paid) simulation, not after it, when --out can't hold the results:
+    a file in the way or a read-only folder raises OSError, reported by main()."""
+    import tempfile
+
+    Path(base).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=base):
+        pass
+
+
 async def cmd_run(a) -> int:
     sc = load_scenario(a.scenario)
     if a.rounds:
         sc.rounds = a.rounds
     _warn_late_premises(sc)
     geo_routing_enabled(sc)
+    _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {sc.name}")
     sim = Simulation(sc, llm)
@@ -145,6 +156,7 @@ async def cmd_compare(a) -> int:
         return 2
     _warn_late_premises(sc)
     geo_routing_enabled(sc)
+    _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     out = run_dir(a.out, sc, "compare")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
