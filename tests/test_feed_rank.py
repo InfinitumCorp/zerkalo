@@ -63,3 +63,22 @@ def test_published_weights_penalise_a_likely_report():
     assert reported[0]["score"] < liked[0]["score"]
     assert FOR_YOU_WEIGHTS["report"] == -234.0
     assert FOR_YOU_WEIGHTS["share_via_copy_link"] == 20.0
+
+
+def test_bad_numbers_fail_clearly():
+    import math
+
+    import pytest
+
+    for bad in ("abc", math.nan, math.inf, True, [1]):
+        with pytest.raises(ValueError, match="favorite"):
+            score_candidates([{"author": "a", "predictions": {"favorite": bad}}])
+    with pytest.raises(ValueError, match="reply"):
+        score_candidates([{"author": "a", "predictions": {"reply": 0.1}}], {"reply": "lots"})
+    with pytest.raises(ValueError, match="predictions"):
+        score_candidates([{"author": "a", "predictions": [0.1]}])
+    with pytest.raises(ValueError, match="candidate"):
+        score_candidates(["draft"])
+    # Numeric strings and a falsy-zero weight still work as before.
+    ranked = score_candidates([{"author": "a", "predictions": {"favorite": "0.5"}}], {"favorite": 0})
+    assert ranked[0]["score"] == 0.0

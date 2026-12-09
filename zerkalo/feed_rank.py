@@ -15,6 +15,8 @@ takedowns, and the moderation rules. Those are not a marketing score.
 
 from __future__ import annotations
 
+import math
+
 NEGATIVE_SCORES_OFFSET = 0.001
 
 # Published For You weights. Negative actions are stored as negative numbers.
@@ -60,14 +62,34 @@ POSITIVE = (
 NEGATIVE = ("not_interested", "block_author", "mute_author", "report", "not_dwelled")
 
 
+def _num(value, kind, name):
+    """A finite float, or a clear ValueError naming the bad field.
+
+    NaN would silently scramble the ranking (every comparison is False),
+    so non-finite values are refused rather than sorted.
+    """
+    if isinstance(value, bool):
+        raise ValueError(f"{kind} {name!r} must be a number, got {value!r}")
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{kind} {name!r} must be a number, got {value!r}") from None
+    if not math.isfinite(out):
+        raise ValueError(f"{kind} {name!r} must be finite, got {value!r}")
+    return out
+
+
 def _w(weights, name):
-    return float(weights.get(name, 0.0) or 0.0)
+    value = weights.get(name)
+    if value is None:
+        return 0.0
+    return _num(value, "weight", name)
 
 
 def _p(pred, name):
     if not pred or pred.get(name) is None:
         return 0.0
-    return float(pred[name])
+    return _num(pred[name], "prediction", name)
 
 
 def positive_sum(weights):
@@ -157,9 +179,15 @@ def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_net
     The existing rehearsal feed is not changed by this.
     """
     weights = FOR_YOU_WEIGHTS if weights is None else weights
+    if not isinstance(weights, dict):
+        raise ValueError("weights must be a mapping of action name to number")
     prepared = []
     for candidate in candidates:
+        if not isinstance(candidate, dict):
+            raise ValueError(f"each candidate must be a mapping, got {type(candidate).__name__}")
         pred = candidate.get("predictions") or {}
+        if not isinstance(pred, dict):
+            raise ValueError("candidate predictions must be a mapping of action name to number")
         net = combine(
             weights,
             pred,
