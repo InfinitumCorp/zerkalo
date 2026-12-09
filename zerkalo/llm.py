@@ -165,7 +165,10 @@ class ClaudeLLM:
         self.usage.add(resp.usage)
         if resp.stop_reason == "refusal":
             raise ZerkaloLLMError("model declined")
-        return "".join(b.text for b in resp.content if b.type == "text")
+        out = "".join(b.text for b in resp.content if b.type == "text")
+        if not out.strip():  # e.g. the token budget spent before any text: an error, not a blank answer
+            raise ZerkaloLLMError(f"empty answer (stop_reason={resp.stop_reason})")
+        return out
 
 
 def _choice_text(out: dict) -> str:

@@ -321,3 +321,36 @@ def test_claude_key_from_env_is_stripped(monkeypatch):
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test\r\n")
     assert ClaudeLLM(Models()).client.api_key == "sk-ant-test"
+
+
+def test_claude_blank_text_answer_is_an_error():
+    import asyncio
+    from types import SimpleNamespace
+
+    import pytest
+
+    from zerkalo.config import Models
+    from zerkalo.llm import ClaudeLLM, ZerkaloLLMError
+
+    def resp(blocks, stop="end_turn"):
+        return SimpleNamespace(content=blocks, stop_reason=stop,
+                               usage=SimpleNamespace(input_tokens=3, output_tokens=0))
+
+    class Beta:
+        def __init__(self, r):
+            self.r, self.messages = r, self
+
+        async def create(self, **_):
+            return self.r
+
+    def llm(r):
+        client = type("C", (), {})()
+        client.beta = Beta(r)
+        return ClaudeLLM(Models(), client=client)
+
+    msgs = [{"role": "user", "content": "hi"}]
+    thinking_only = [SimpleNamespace(type="thinking", thinking="...")]
+    with pytest.raises(ZerkaloLLMError, match="empty answer"):
+        asyncio.run(llm(resp(thinking_only, "max_tokens")).text("s", msgs, role="analyst"))
+    ok = [SimpleNamespace(type="text", text="Because.")]
+    assert asyncio.run(llm(resp(ok)).text("s", msgs, role="analyst")) == "Because."
