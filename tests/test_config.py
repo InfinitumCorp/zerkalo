@@ -88,3 +88,29 @@ def test_oversized_seed_material_is_rejected_before_reading(tmp_path):
     big = Scenario(name="t", proposition="p", seed_files=["a.md", "b.md"], base_dir=tmp_path)
     with pytest.raises(ScenarioError, match="too large.*b.md"):
         big.seed_text()
+
+
+def test_blank_model_ids_are_rejected_and_ids_trimmed():
+    import pytest
+    from pydantic import ValidationError
+
+    from zerkalo.config import Models
+
+    assert Models(agent=" claude-x ").agent == "claude-x"
+    for bad in ("", "   "):
+        with pytest.raises(ValidationError, match="blank"):
+            Models(analyst=bad)
+
+
+def test_invalid_scenario_fields_read_as_one_line_each(tmp_path):
+    import pytest
+
+    from zerkalo.config import ScenarioError, load_scenario
+
+    f = tmp_path / "s.yaml"
+    f.write_text('proposition: p\nrounds: 0\nmodels:\n  agent: ""\n', encoding="utf-8")
+    with pytest.raises(ScenarioError) as ei:
+        load_scenario(f)
+    msg = str(ei.value)
+    assert "  name: Field required" in msg and "  rounds: " in msg and "  models.agent: model id must not be blank" in msg
+    assert "errors.pydantic.dev" not in msg and "ctx" not in msg

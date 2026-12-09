@@ -56,6 +56,15 @@ class Models(BaseModel):
     # 0 would build an asyncio.Semaphore(0) that nothing can ever acquire: the run hangs.
     concurrency: int = Field(8, ge=1)
 
+    @field_validator("agent", "analyst")
+    @classmethod
+    def _model_id(cls, v: str) -> str:
+        # A blank id only fails at the API, where every agent call quietly drops to the rule model.
+        v = v.strip()
+        if not v:
+            raise ValueError("model id must not be blank")
+        return v
+
 
 # Seed material goes into a single analyst prompt. ~1 MB of text is already far past
 # what that prompt can usefully hold; anything bigger is almost always a wrong path
@@ -155,6 +164,13 @@ def load_scenario(path: str | Path) -> Scenario:
     try:
         sc = Scenario(**data)
     except ValidationError as e:
-        raise ScenarioError(f"scenario is missing/invalid fields: {e.errors()}") from e
+        # One readable line per problem ("models.agent: model id must not be blank"), not
+        # pydantic's raw error dicts with their internal ctx objects and docs URLs.
+        lines = []
+        for err in e.errors():
+            where = ".".join(str(x) for x in err.get("loc", ())) or "scenario"
+            msg = str(err.get("msg", "invalid")).removeprefix("Value error, ")
+            lines.append(f"  {where}: {msg}")
+        raise ScenarioError("scenario is missing/invalid fields:\n" + "\n".join(lines)) from e
     sc.base_dir = path.parent
     return sc
