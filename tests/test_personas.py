@@ -95,3 +95,14 @@ def test_implausible_llm_ages_are_replaced():
                    segments=[Segment(name="s", share=1, description="", baseline_stance=0, susceptibility=0.5)])
     ages = [a.age for a in asyncio.run(build_population(sc, w, Fake()))]
     assert ages[2] == 42 and all(16 <= x <= 110 for x in ages)
+
+
+def test_large_llm_segments_are_filled_beyond_three_batches():
+    """Personas come 10 per call: a segment needing 45 must get 45, not a silent cap of 30."""
+    from zerkalo.schemas import Segment
+
+    w = world()
+    w.segments = [Segment(name="s", share=1, description="", baseline_stance=0, susceptibility=0.5)]
+    agents = run(build_population(scenario(60, 45), w, MockLLM()))
+    assert len(agents) == 60
+    assert sum(a.is_llm for a in agents) == 45

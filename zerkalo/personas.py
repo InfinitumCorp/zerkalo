@@ -78,9 +78,8 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
             "media_diet = channels they actually use; voice = how they write online (a few words)."
         )
         out: list = []
-        for _ in range(MAX_TOP_UPS):  # the model may return fewer than asked; top up, but never spin forever
-            if len(out) >= n:
-                break
+        short = 0  # batches of 10 until n are filled; a model that keeps coming back short gets MAX_TOP_UPS tries
+        while len(out) < n and short < MAX_TOP_UPS:
             k = min(10, n - len(out))
             try:
                 batch = await llm.structured(SYSTEM, prompt.replace(f"Write {n}", f"Write {k}"), PersonaBatch, role="analyst",
@@ -89,7 +88,9 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
                 # Setup must survive a rate-limited / refusing backend: the procedural
                 # crowd below exists to fill whatever the LLM could not deliver.
                 break
-            out.extend(batch.personas[:k])
+            got = batch.personas[:k]
+            short += len(got) < k
+            out.extend(got)
         return [(seg, p) for p in out]
 
     drafts = [d for chunk in await asyncio.gather(*(llm_batch(s, c) for s, c in zip(segs, llm_counts))) for d in chunk]
