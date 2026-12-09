@@ -254,3 +254,15 @@ def test_anthropic_kind_null_usage_keeps_the_answer(monkeypatch):
     llm = ConfiguredLLM(spec(ANTH, monkeypatch), M, base, post=post, get=lambda u, h: {"data": [{"id": "c-small"}]})
     assert asyncio.run(llm.text("s", [{"role": "user", "content": "q"}], role="analyst")) == "hello"
     assert base.calls == 0 and llm.usage.input_tokens == 0
+
+
+def test_header_injection_and_bad_header_names_rejected():
+    import pytest
+
+    from zerkalo.provider_config import parse_entry
+
+    base = {"name": "p", "kind": "openai", "baseUrl": "https://x.test/v1"}
+    assert parse_entry({**base, "headers": {"X-Org": "acme"}}).headers == {"X-Org": "acme"}
+    for bad in ({"X-Org": "a\r\nX-Evil: 1"}, {"X-Org": "a\nb"}, {"X-Org": "a\0"}, {"Bad Name": "v"}, {"X:y": "v"}, {"": "v"}):
+        with pytest.raises(ValueError, match="single-line"):
+            parse_entry({**base, "headers": bad})

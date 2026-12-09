@@ -23,6 +23,8 @@ _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _KEY_FIELDS = {"apikey", "api_key", "key", "token", "secret", "password", "authorization"}
 _SECRET_HEADERS = {"authorization", "x-api-key", "api-key", "x-goog-api-key", "proxy-authorization"}
 _KNOWN = {"name", "kind", "baseurl", "apikeyenv", "smart", "fast", "priority", "headers", "enabled"}
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")  # RFC 9110 token
+_HEADER_VALUE = re.compile(r"[^\x00-\x08\x0a-\x1f\x7f]*")  # no CR/LF/NUL: they would split the request
 
 
 @dataclass
@@ -74,6 +76,9 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
         raise ValueError("headers must be an object of strings")
     if any(h.lower() in _SECRET_HEADERS for h in headers):
         raise ValueError("auth headers are not allowed in headers; use apiKeyEnv")
+    # Checked here, not left to urllib, which would only fail mid-run on the first request.
+    if not all(_HEADER_NAME.fullmatch(h) and _HEADER_VALUE.fullmatch(v) for h, v in headers.items()):
+        raise ValueError("headers must be plain names with single-line values")
     base = str(raw.get("baseUrl") or "").rstrip("/")
     if kind != "gemini" and not base.startswith(("http://", "https://")):
         raise ValueError("baseUrl (http/https) is required")
