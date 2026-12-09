@@ -129,3 +129,26 @@ def test_llm_persona_text_is_length_bounded():
     assert "\n" not in a.city and len(a.bio) <= MAX_BIO
     assert len(a.values) == MAX_ITEMS and all(len(v) <= MAX_ITEM for v in a.values)
     assert len(a.media_diet) == MAX_ITEMS and a.voice == "plain"
+
+
+def test_one_segments_failed_batch_does_not_skew_the_segment_mix():
+    from zerkalo.llm import ZerkaloLLMError
+    from zerkalo.personas import _allocate, _top_up
+    from zerkalo.schemas import Segment
+
+    w = world()
+    w.segments = [Segment(name="A", share=0.5, description="", baseline_stance=0, susceptibility=0.5),
+                  Segment(name="B", share=0.5, description="", baseline_stance=0, susceptibility=0.5)]
+
+    class FailsForB(MockLLM):
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            if schema is PersonaBatch and "Segment: B" in prompt:
+                raise ZerkaloLLMError("rate limited")
+            return await super().structured(system, prompt, schema, role=role, hint=hint)
+
+    agents = run(build_population(scenario(100, 40), w, FailsForB()))
+    assert len(agents) == 100
+    assert sum(a.segment == "A" for a in agents) == 50 == sum(a.segment == "B" for a in agents)
+    # A segment already over its target (rounding) is never filled further, and totals hold.
+    assert _top_up(10, [0.5, 0.5], [6, 0]) == [0, 4]
+    assert _top_up(7, [0.3, 0.7], [0, 0]) == _allocate(7, [0.3, 0.7])

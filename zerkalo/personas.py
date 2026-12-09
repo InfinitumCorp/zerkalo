@@ -71,6 +71,18 @@ def _allocate(total: int, shares: list[float]) -> list[int]:
     return counts
 
 
+def _top_up(total: int, shares: list[float], have: list[int]) -> list[int]:
+    """How many procedural agents each segment needs so the public totals ``total`` and every
+    segment gets as close to its share as the personas it already has allow."""
+    need = [max(0, t - h) for t, h in zip(_allocate(total, shares), have)]
+    excess = sum(need) + sum(have) - total  # > 0 only when a segment already has more than its target
+    while excess > 0:
+        i = max(range(len(need)), key=lambda j: need[j])
+        need[i] -= 1
+        excess -= 1
+    return need
+
+
 async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Agent]:
     rng = random.Random(sc.random_seed)
     segs = world.segments
@@ -109,7 +121,9 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
     drafts = [d for chunk in await asyncio.gather(*(llm_batch(s, c) for s, c in zip(segs, llm_counts))) for d in chunk]
     # Whatever the LLM failed to deliver is made up by the procedural crowd, so the
     # public always totals n_agents even when persona batches come back short.
-    crowd_counts = _allocate(sc.n_agents - len(drafts), [s.share for s in segs])
+    # Each segment is topped up to its own target, so one segment's failed batch does not
+    # shift the public's make-up toward the others (a 50/50 public turning 60/40).
+    crowd_counts = _top_up(sc.n_agents, [s.share for s in segs], [sum(1 for s, _ in drafts if s is seg) for seg in segs])
 
     agents: list[Agent] = []
     for seg, p in drafts:
