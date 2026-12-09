@@ -15,12 +15,11 @@ import re
 import time
 from typing import Any
 
-from .google_ai import _EXCLUDE, GoogleAPIError, strip_thoughts
+from .google_ai import _EXCLUDE, BAD_KEY_COOLDOWN, GoogleAPIError, strip_thoughts
 from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, read_capped
 
 CACHE_SECONDS = 6 * 3600
 DEFAULT_COOLDOWN = 60.0
-BAD_KEY_COOLDOWN = 3600.0
 _SMALL = re.compile(r"mini|small|lite|flash|haiku|instant|nano|8b|7b", re.I)
 ANTHROPIC_VERSION = "2023-06-01"
 

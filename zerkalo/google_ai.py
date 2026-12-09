@@ -31,6 +31,7 @@ MODELS_URL = f"{BASE}/models"
 STATIC_FALLBACK = ["gemini-flash-latest", "gemini-flash-lite-latest"]
 CACHE_SECONDS = 6 * 3600
 DEFAULT_COOLDOWN = 60.0
+BAD_KEY_COOLDOWN = 3600.0
 GEO_COOLDOWN = 3600.0
 NO_QUOTA_COOLDOWN = 24 * 3600.0
 # Models that list but must never be chosen for chat.
@@ -202,8 +203,9 @@ class GoogleRouter:
             models = list(data.get("models", []))
         except Exception:  # noqa: BLE001 - list failure is non-fatal; use static fallback
             models = []
-        if models:
-            self._cache = (now, models)
+        # A failed or empty listing is cached for a minute too: otherwise every call where Google is
+        # unreachable repeats a blocking GET (up to its timeout) before falling back to the static list.
+        self._cache = (now, models) if models else (now - CACHE_SECONDS + DEFAULT_COOLDOWN, [])
         return models
 
     def cool(self, model: str, seconds: float) -> None:
@@ -277,7 +279,8 @@ class GoogleLLM:
                 if e.geo_blocked:
                     self.router.cool_all(GEO_COOLDOWN)
                     return None
-                self.router.cool(model, e.cooldown)
+                # A rejected key (401/403) will not fix itself in a minute: bench for an hour, as providers.py does.
+                self.router.cool(model, BAD_KEY_COOLDOWN if e.status in (401, 403) else e.cooldown)
             except Exception:  # noqa: BLE001 - timeout / transport: next model
                 self.router.cool(model, DEFAULT_COOLDOWN)
         return None

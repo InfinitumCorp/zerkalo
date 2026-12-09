@@ -248,3 +248,30 @@ def test_model_pins_and_static_list_are_whitespace_stripped(monkeypatch):
     monkeypatch.setenv("GEMINI_FAST_MODEL", "   ")
     monkeypatch.setenv("GEMINI_MODELS_JSON", '["", " "]')  # nothing usable: built-in list
     assert router.candidates("fast") and "" not in router.candidates("fast")
+
+
+def test_failed_listing_is_cached_for_a_minute_and_bad_key_benches_an_hour():
+    """Where Google is unreachable each call used to repeat the blocking model-list GET."""
+    now = [1000.0]
+    gets = []
+
+    def bad_get(u, h):
+        gets.append(u)
+        raise OSError("down")
+
+    router = GoogleRouter(key="k", get=bad_get, clock=lambda: now[0])
+    g = GoogleLLM(Models(), Fallback(), router, lambda url, h, b: reply())
+    for _ in range(5):
+        run(g.text("s", [], role="agent"))
+    assert len(gets) == 1
+    now[0] += 61
+    run(g.text("s", [], role="agent"))
+    assert len(gets) == 2
+
+    def denied(url, h, b):
+        raise GoogleAPIError(403, "API key not valid", None)
+
+    g = GoogleLLM(Models(), Fallback(), GoogleRouter(key="k", get=lambda u, h: {"models": LISTING}, clock=lambda: now[0]), denied)
+    first = g.router.candidates("fast")[0]
+    run(g.text("s", [], role="agent"))
+    assert g.router._cool[first] >= now[0] + 3600
