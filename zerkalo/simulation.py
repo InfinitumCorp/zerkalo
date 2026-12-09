@@ -193,7 +193,10 @@ class Simulation:
                 posts[-1].root = posts[-1].id
 
             active = [a for a in self.agents if rng.random() < sc.active_fraction * a.activity]
-            feeds = {a.id: self._feed(a, posts, r, source_followers, g) for a in active}
+            # Every feed this round reads the same posts: window and rank them once, not per agent.
+            recent = [p for p in posts if p.round >= r - 3]
+            hot = sorted(recent, key=lambda p: p.engagement, reverse=True)
+            feeds = {a.id: self._feed(a, recent, source_followers, g, hot) for a in active}
             for a in active:
                 if any(p.premise for p in feeds[a.id]):
                     exposed.add(a.id)
@@ -224,11 +227,18 @@ class Simulation:
         return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures)
 
     # ---------------------------------------------------------------------------
-    def _feed(self, a: Agent, posts: list[Post], r: int, src: set[int], g: nx.DiGraph) -> list[Post]:
+    def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post]) -> list[Post]:
+        """``recent``: this round's window of posts; ``hot``: the same posts by engagement (stable sort)."""
         follows = set(g.successors(a.id))
-        recent = [p for p in posts if p.round >= r - 3 and p.author != a.id]
-        mine = [p for p in recent if p.author in follows or (p.author == SOURCE_ID and a.id in src)]
-        trending = sorted(recent, key=lambda p: p.engagement, reverse=True)[:2]
+        sees_source = a.id in src
+        mine = [p for p in recent if p.author != a.id and (p.author in follows or (p.author == SOURCE_ID and sees_source))]
+        # Dropping one's own posts from a stable sort keeps the order sorting the rest would give.
+        trending = []
+        for p in hot:
+            if p.author != a.id:
+                trending.append(p)
+                if len(trending) == 2:
+                    break
         seen, feed = set(), []
         for p in sorted(mine, key=lambda p: (p.round, p.engagement), reverse=True)[:6] + trending:
             if p.id not in seen:
