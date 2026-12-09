@@ -35,3 +35,20 @@ def test_premise_inject_round_must_be_a_real_round():
     assert Premise(text="x", inject_round=1).inject_round == 1
     with pytest.raises(ValidationError):
         Premise(text="x", inject_round=0)  # rounds start at 1; 0 silently never fired
+
+
+def test_non_finite_numbers_and_non_utf8_scenarios_are_clean_errors(tmp_path):
+    import pytest
+
+    from zerkalo.config import ScenarioError, load_scenario
+
+    for bad in ("premise: {text: t, stance: .nan}", "premise: {text: t, reach: .nan}",
+                "segments: [{name: a, share: .nan}]", "premise: {text: t, stance: .inf}"):
+        f = tmp_path / "s.yaml"
+        f.write_text(f"name: x\nproposition: p\n{bad}\n", encoding="utf-8")
+        with pytest.raises(ScenarioError, match="finite"):
+            load_scenario(f)
+    f = tmp_path / "b.yaml"
+    f.write_bytes(bytes([0xFF, 0xFE, 0x00]))
+    with pytest.raises(ScenarioError, match="UTF-8"):
+        load_scenario(f)

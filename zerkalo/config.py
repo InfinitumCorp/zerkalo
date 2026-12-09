@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 
 class ScenarioError(ValueError):
@@ -15,6 +15,9 @@ class ScenarioError(ValueError):
 
 class Premise(BaseModel):
     """The message under test, released into the synthetic public."""
+
+    # YAML accepts .nan/.inf; NaN would slip through the clamps below as 1.0 (min/max quirk).
+    model_config = ConfigDict(allow_inf_nan=False)
 
     label: str = "A"
     source: str = "Owned outlet"
@@ -35,6 +38,8 @@ class Premise(BaseModel):
 
 
 class SegmentSpec(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     name: str
     share: float
     description: str = ""
@@ -52,6 +57,8 @@ class Models(BaseModel):
 
 
 class Scenario(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     name: str
     proposition: str = Field(..., description="The outcome being forecast, phrased so +1 = support")
     goal: Literal["increase", "decrease"] = "increase"
@@ -105,6 +112,8 @@ def load_scenario(path: str | Path) -> Scenario:
         raw = path.read_text(encoding="utf-8")
     except OSError as e:
         raise ScenarioError(f"scenario not readable: {path}: {e.strerror or e}") from e
+    except UnicodeDecodeError as e:
+        raise ScenarioError(f"scenario is not UTF-8 text: {path}") from e
     try:
         data = yaml.safe_load(raw)
     except yaml.YAMLError as e:
