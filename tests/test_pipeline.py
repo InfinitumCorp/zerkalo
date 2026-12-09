@@ -463,3 +463,20 @@ def test_run_dir_is_unique_bounded_and_never_blank(tmp_path, monkeypatch):
     assert run_dir(tmp_path, sc).name.endswith("-run")
     sc.name = "x" * 500 + " / ?"
     assert len(run_dir(tmp_path, sc).name) < 90
+
+
+def test_failed_forecast_keeps_the_run_and_says_how_to_retry(tmp_path, monkeypatch, capsys):
+    from zerkalo.llm import ZerkaloLLMError
+
+    async def broken(path, llm):
+        raise ZerkaloLLMError("rate limited after retries")
+    monkeypatch.setattr("zerkalo.cli.generate", broken)
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path / "r")]) == 1
+    err = capsys.readouterr().err
+    saved = next((tmp_path / "r").rglob("summary.json")).parent
+    assert f"zerkalo report {saved}" in err
+    assert main(["compare", str(EXAMPLE), "--mock", "--rounds", "2", "--report", "--out", str(tmp_path / "c")]) == 1
+    out, err = capsys.readouterr()
+    assert "Best:" in out  # the comparison itself is still printed
+    variants = [p.parent for p in (tmp_path / "c").rglob("summary.json")]
+    assert variants and all(f"zerkalo report {v}" in err for v in variants)

@@ -115,7 +115,13 @@ async def cmd_run(a) -> int:
     out = res.save(run_dir(a.out, sc))
     announce(out, sc)
     print("· reading the forecast …", flush=True)
-    fc = await generate(out, llm)
+    try:
+        fc = await generate(out, llm)
+    except ZerkaloLLMError as e:
+        # The simulation itself is saved; only the analyst's write-up failed. Say how to retry it.
+        print(f"LLM error while writing the forecast: {e}\nThe run is saved in {out}; "
+              f"retry the report with: zerkalo report {out}", file=sys.stderr)
+        return 1
     s = res.summary()
     print(f"\n{fc.headline}\nSupport {s['baseline_support']:.0%} → {s['final_support']:.0%} "
           f"({s['support_delta']:+.0%}) · confidence {fc.confidence}\nReport: {out / 'report.html'}")
@@ -144,11 +150,20 @@ async def cmd_compare(a) -> int:
     results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True))
     best = rank(sc, results)[0]
     print((out / "comparison.md").read_text(encoding="utf-8"))
+    failed: list[Path] = []
     if a.report:
         for r in results:
-            await generate(out / (r.premise.label if r.premise else "baseline"), llm)
+            run_path = out / (r.premise.label if r.premise else "baseline")
+            try:
+                await generate(run_path, llm)
+            except ZerkaloLLMError as e:  # keep writing the other variants' reports
+                print(f"LLM error while writing the report for {run_path.name}: {e}", file=sys.stderr)
+                failed.append(run_path)
     announce(out, sc)
     print(f"Best: {best.premise.label if best.premise else 'baseline'}  ·  {out}")
+    if failed:
+        print("retry the missing report(s) with: " + "; ".join(f"zerkalo report {p}" for p in failed), file=sys.stderr)
+        return 1
     return 0
 
 
