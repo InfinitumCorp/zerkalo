@@ -239,7 +239,11 @@ def _http_post(url: str, headers: dict, body: dict) -> dict:
             retry = float(ra) if ra else None
         except ValueError:
             retry = None
-        raise GoogleAPIError(e.code, e.read(MAX_ERROR_BODY_BYTES).decode("utf-8", "replace"), retry) from None
+        try:
+            body = e.read(MAX_ERROR_BODY_BYTES).decode("utf-8", "replace")
+        finally:
+            e.close()  # release the socket; a run with many failing calls otherwise leaks one per error
+        raise GoogleAPIError(e.code, body, retry) from None
 
 
 class GoogleLLM:
