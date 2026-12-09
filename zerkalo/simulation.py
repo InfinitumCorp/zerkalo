@@ -189,7 +189,7 @@ class Simulation:
                 posts[-1].root = posts[-1].id
 
             active = [a for a in self.agents if rng.random() < sc.active_fraction * a.activity]
-            feeds = {a.id: self._feed(a, posts, r, source_followers, g, rng) for a in active}
+            feeds = {a.id: self._feed(a, posts, r, source_followers, g) for a in active}
             for a in active:
                 if any(p.premise for p in feeds[a.id]):
                     exposed.add(a.id)
@@ -220,7 +220,7 @@ class Simulation:
                          usage=asdict(usage) if usage else {}, failures=failures)
 
     # ---------------------------------------------------------------------------
-    def _feed(self, a: Agent, posts: list[Post], r: int, src: set[int], g: nx.DiGraph, rng: random.Random) -> list[Post]:
+    def _feed(self, a: Agent, posts: list[Post], r: int, src: set[int], g: nx.DiGraph) -> list[Post]:
         follows = set(g.successors(a.id))
         recent = [p for p in posts if p.round >= r - 3 and p.author != a.id]
         mine = [p for p in recent if p.author in follows or (p.author == SOURCE_ID and a.id in src)]

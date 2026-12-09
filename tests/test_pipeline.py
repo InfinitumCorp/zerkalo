@@ -303,6 +303,10 @@ def test_interview_blank_name_and_bad_stance_in_saved_agents(tmp_path, capsys):
     assert "Respondent 0" in capsys.readouterr().out
     assert main(["interview", str(out), "--agent", "1", "--ask", "hi", "--mock"]) == 2
     assert "stance must be a number" in capsys.readouterr().err
+    ag[1]["stance"] = float("nan")  # json.dumps writes NaN, json.loads reads it back
+    (out / "agents.json").write_text(json.dumps(ag), encoding="utf-8")
+    assert main(["interview", str(out), "--agent", "1", "--ask", "hi", "--mock"]) == 2
+    assert "stance must be a number" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("fname,mutate,msg", [
@@ -311,6 +315,8 @@ def test_interview_blank_name_and_bad_stance_in_saved_agents(tmp_path, capsys):
     ("summary.json", lambda d: d.update(top_posts=[{"x": 1}]), "top_posts[0] is missing"),
     ("summary.json", lambda d: d.update(proposition=5), "proposition must be text"),
     ("timeline.json", lambda d: d[0].update(support=None), "support must be a number"),
+    ("summary.json", lambda d: d.update(final_support=float("nan")), "final_support must be a number"),
+    ("timeline.json", lambda d: d[0].update(support=float("inf")), "support must be a number"),
     ("timeline.json", lambda d: d.clear(), "has no rounds"),
 ])
 def test_report_rejects_wrongly_typed_run_files(tmp_path, capsys, fname, mutate, msg):

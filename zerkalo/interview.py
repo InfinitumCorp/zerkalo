@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .llm import LLM
-from .rundata import AGENT_KEYS, RunDataError, read_json, require_keys
+from .rundata import AGENT_KEYS, RunDataError, _is_number, read_json, require_keys
 
 
 def load_agent(run_path: Path, agent_id: int) -> dict:
@@ -16,7 +16,7 @@ def load_agent(run_path: Path, agent_id: int) -> dict:
             where = f"{path} agent {agent_id}"
             require_keys(a, AGENT_KEYS, where)
             for k in ("initial_stance", "stance"):
-                if isinstance(a[k], bool) or not isinstance(a[k], (int, float)):
+                if not _is_number(a[k]):
                     raise RunDataError(f"{where}: {k} must be a number")
             if not isinstance(a["name"], str) or not a["name"].strip():
                 a["name"] = f"Respondent {agent_id}"
