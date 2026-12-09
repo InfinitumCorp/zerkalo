@@ -39,3 +39,55 @@ def require_keys(item, keys: tuple[str, ...], where: str) -> None:
     missing = [k for k in keys if k not in item]
     if missing:
         raise RunDataError(f"{where} is missing: {', '.join(missing)}")
+
+
+_SUMMARY_NUMBERS = ("baseline_support", "final_support", "support_delta", "final_oppose", "exposure",
+                    "agents", "llm_agents", "rounds")
+_SEGMENT_NUMBERS = ("n", "initial", "final")
+_POST_KEYS = ("author", "round", "engagement", "stance", "text")
+_POST_NUMBERS = ("round", "engagement", "stance")
+
+
+def _is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _numbers(item: dict, keys: tuple[str, ...], where: str) -> None:
+    bad = [k for k in keys if not _is_number(item[k])]
+    if bad:
+        raise RunDataError(f"{where}: {', '.join(bad)} must be {'a number' if len(bad) == 1 else 'numbers'}")
+
+
+def _strings(item: dict, keys: tuple[str, ...], where: str) -> None:
+    bad = [k for k in keys if not isinstance(item[k], str)]
+    if bad:
+        raise RunDataError(f"{where}: {', '.join(bad)} must be {'text' if len(bad) == 1 else 'text fields'}")
+
+
+def check_summary(summary: dict, where: str) -> None:
+    """Shape a report needs from summary.json (beyond key presence)."""
+    require_keys(summary, SUMMARY_KEYS, where)
+    _numbers(summary, _SUMMARY_NUMBERS, where)
+    _strings(summary, ("scenario", "proposition", "goal"), where)
+    if summary["premise"] is not None and not isinstance(summary["premise"], dict):
+        raise RunDataError(f"{where}: premise must be an object or null")
+    if not isinstance(summary["segments"], dict):
+        raise RunDataError(f"{where}: segments must be an object")
+    for name, seg in summary["segments"].items():
+        require_keys(seg, _SEGMENT_NUMBERS, f"{where} segment {name!r}")
+        _numbers(seg, _SEGMENT_NUMBERS, f"{where} segment {name!r}")
+    for key in ("top_posts", "biggest_movers"):
+        if not isinstance(summary[key], list):
+            raise RunDataError(f"{where}: {key} must be a list")
+    for i, post in enumerate(summary["top_posts"]):
+        require_keys(post, _POST_KEYS, f"{where} top_posts[{i}]")
+        _numbers(post, _POST_NUMBERS, f"{where} top_posts[{i}]")
+        _strings(post, ("author", "text"), f"{where} top_posts[{i}]")
+
+
+def check_timeline(timeline: list, where: str) -> None:
+    if not timeline:
+        raise RunDataError(f"{where} has no rounds")
+    for i, t in enumerate(timeline):
+        require_keys(t, TIMELINE_KEYS, f"{where} round {i}")
+        _numbers(t, TIMELINE_KEYS, f"{where} round {i}")

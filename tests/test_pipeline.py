@@ -303,3 +303,21 @@ def test_interview_blank_name_and_bad_stance_in_saved_agents(tmp_path, capsys):
     assert "Respondent 0" in capsys.readouterr().out
     assert main(["interview", str(out), "--agent", "1", "--ask", "hi", "--mock"]) == 2
     assert "stance must be a number" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fname,mutate,msg", [
+    ("summary.json", lambda d: d.update(final_support="x"), "final_support must be a number"),
+    ("summary.json", lambda d: d.update(segments=[1]), "segments must be an object"),
+    ("summary.json", lambda d: d.update(top_posts=[{"x": 1}]), "top_posts[0] is missing"),
+    ("summary.json", lambda d: d.update(proposition=5), "proposition must be text"),
+    ("timeline.json", lambda d: d[0].update(support=None), "support must be a number"),
+    ("timeline.json", lambda d: d.clear(), "has no rounds"),
+])
+def test_report_rejects_wrongly_typed_run_files(tmp_path, capsys, fname, mutate, msg):
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    data = json.loads((out / fname).read_text(encoding="utf-8"))
+    mutate(data)
+    (out / fname).write_text(json.dumps(data), encoding="utf-8")
+    assert main(["report", str(out), "--mock"]) == 2
+    err = capsys.readouterr().err
+    assert msg in err and "Traceback" not in err
