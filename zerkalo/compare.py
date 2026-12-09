@@ -12,6 +12,7 @@ from pathlib import Path
 from .config import Scenario
 from .llm import LLM
 from .report import md_cell
+from .rundata import write_text_atomic
 from .simulation import RunResult, Simulation
 
 
@@ -70,7 +71,7 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
         res = await base.fork(p).run()
         res.save(dest)
         results.append(res)
-    (out_dir / "comparison.md").write_text(table(sc, results), encoding="utf-8")
+    write_text_atomic(out_dir / "comparison.md", table(sc, results))
     return results
 
 

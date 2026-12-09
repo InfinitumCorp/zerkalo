@@ -15,6 +15,7 @@ import re
 import sys
 from pathlib import Path
 
+from .rundata import write_text_atomic
 from .settings import geo_routing_enabled
 
 log = logging.getLogger("zerkalo.geo")
@@ -307,11 +308,11 @@ def _write(out_dir: Path, texts: list[str]) -> None:
         matches = _matches(db, texts)
     except (OSError, ValueError) as exc:
         payload = {"enabled": True, "policy": POLICY, "error": str(exc)}
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
         log.warning("cyber geo-routing unavailable: %s", exc)
         return
     payload = {"enabled": True, "policy": POLICY, "matches": matches}
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     log.info("cyber geo-routing annotated %s match(es) in %s", len(matches), out_dir)
 
 

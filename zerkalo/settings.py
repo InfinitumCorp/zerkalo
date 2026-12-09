@@ -8,6 +8,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .rundata import write_text_atomic
+
 log = logging.getLogger("zerkalo.settings")
 
 _ON = {"1", "true", "yes", "on"}
@@ -67,13 +69,9 @@ def load_settings(*, strict: bool = False) -> Settings:
 def save_settings(settings: Settings) -> Path:
     path = settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Write beside the target and swap in, so an interrupted save never leaves a half-written file.
-    tmp = path.with_name(f".{path.name}.tmp")
-    try:
-        tmp.write_text(json.dumps({"geo_routing": settings.geo_routing}, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    # Swapped in whole via a unique temp file: an interrupted save never leaves a half-written
+    # file, and two `zerkalo settings` processes cannot write into each other's temp file.
+    write_text_atomic(path, json.dumps({"geo_routing": settings.geo_routing}, indent=2) + "\n")
     return path
 
 
