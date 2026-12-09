@@ -319,3 +319,14 @@ def test_lockfile_refuses_non_https_urls(tmp_path):
     lock.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ValueError, match="https"):
         load_lock(lock)
+
+
+def test_saved_run_annotation_skips_undecodable_files(tmp_path, monkeypatch):
+    from zerkalo.geo import annotate_saved_run
+    monkeypatch.setenv("ZERKALO_GEO_DIR", str(FIXTURES))
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    (tmp_path / "posts.jsonl").write_bytes(b"\xff\xfe bad")
+    (tmp_path / "summary.json").write_text('{"note": "see www.example.com"}', encoding="utf-8")
+    annotate_saved_run(tmp_path)
+    data = json.loads((tmp_path / "geo.json").read_text(encoding="utf-8"))
+    assert [m["value"] for m in data["matches"]] == ["www.example.com"]

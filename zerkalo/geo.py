@@ -328,8 +328,15 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
     out_dir = Path(out_dir)
     texts: list[str] = []
     posts_path = out_dir / "posts.jsonl"
+    def _read(path: Path) -> str:
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            log.warning("cyber geo-routing skipped unreadable %s: %s", path, exc)
+            return ""
+
     if posts_path.is_file():
-        for line in posts_path.read_text(encoding="utf-8").splitlines():
+        for line in _read(posts_path).splitlines():
             if not line.strip():
                 continue
             try:
@@ -341,7 +348,7 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
     for name in ("scenario.json", "summary.json", "world.json"):
         path = out_dir / name
         if path.is_file():
-            texts.append(path.read_text(encoding="utf-8"))
+            texts.append(_read(path))
     _write(out_dir, texts)
 
 
