@@ -311,6 +311,9 @@ def cmd_settings(a) -> int:
 
 
 def cmd_init(a) -> int:
+    if not a.dir.strip():  # Path("") is the current folder: a blank argument from a script is a mistake
+        print("init needs a folder name", file=sys.stderr)
+        return 2
     d = Path(a.dir)
     (d / "seed").mkdir(parents=True, exist_ok=True)
     f = d / "scenario.yaml"

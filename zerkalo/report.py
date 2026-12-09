@@ -41,6 +41,11 @@ Fill every field. narrative: 3-6 short paragraphs of Markdown explaining how opi
     return await llm.structured(SYSTEM, prompt, ForecastReport, role="analyst", hint={"metrics": summary})
 
 
+def one_line(value) -> str:
+    """Text for a Markdown heading or line: a newline in a scenario name must not end the heading."""
+    return " ".join(str(value).split())
+
+
 def md_cell(value) -> str:
     """Text safe inside one Markdown table cell: no row-breaking newlines or column-splitting pipes."""
     return " ".join(str(value).split()).replace("|", r"\|")
@@ -51,7 +56,7 @@ def to_markdown(summary: dict, fc: ForecastReport) -> str:
     segs = "\n".join(f"| {md_cell(k)} | {v['n']} | {v['initial']:+.2f} | {v['final']:+.2f} | {v['final'] - v['initial']:+.2f} |"
                      for k, v in summary["segments"].items())
     pr = summary["premise"] or {}
-    return f"""# Zerkalo™ forecast — {summary['scenario']}
+    return f"""# Zerkalo™ forecast — {one_line(summary['scenario'])}
 
 **{fc.headline}**
 

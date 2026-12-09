@@ -781,3 +781,15 @@ def test_run_usage_includes_its_own_setup_but_forks_do_not():
     forked = run(sim.fork(None).run())
     after = chain_usage(llm)
     assert forked.usage == {k: v - before.get(k, 0) for k, v in after.items()}
+
+
+def test_newline_in_scenario_name_keeps_markdown_headings_whole(tmp_path, capsys):
+    from zerkalo.compare import table
+
+    sc = small()
+    sc.name, sc.proposition = "Ring\n# injected", "Close\nthe ring"
+    sc.n_agents, sc.rounds = 12, 1
+    res = run(Simulation(sc, MockLLM()).run())
+    md = table(sc, [res])
+    assert md.startswith("# Zerkalo™ comparison — Ring # injected\n") and "support for: Close the ring\n" in md
+    assert main(["init", "  "]) == 2 and "needs a folder name" in capsys.readouterr().err
