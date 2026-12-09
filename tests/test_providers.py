@@ -266,3 +266,19 @@ def test_header_injection_and_bad_header_names_rejected():
     for bad in ({"X-Org": "a\r\nX-Evil: 1"}, {"X-Org": "a\nb"}, {"X-Org": "a\0"}, {"Bad Name": "v"}, {"X:y": "v"}, {"": "v"}):
         with pytest.raises(ValueError, match="single-line"):
             parse_entry({**base, "headers": bad})
+
+
+def test_api_keys_from_env_are_stripped(monkeypatch):
+    from zerkalo.google_ai import api_key
+    from zerkalo.llm import OpenWeightsLLM
+    from zerkalo.provider_config import parse_entry
+
+    monkeypatch.setenv("MY_KEY", "  sk-abc\n")
+    assert parse_entry({"name": "p", "kind": "openai", "baseUrl": "https://x.test", "apiKeyEnv": "MY_KEY"}).key == "sk-abc"
+    monkeypatch.setenv("GEMINI_API_KEY", " \n")
+    monkeypatch.setenv("GOOGLE_API_KEY", "g-key\r\n")
+    assert api_key() == "g-key"
+    monkeypatch.setenv("ZERKALO_OPEN_WEIGHTS_KEY", "ow-key\n")
+    monkeypatch.setenv("ZERKALO_OPEN_WEIGHTS_URL", " http://127.0.0.1:8080/v1/ \n")
+    llm = OpenWeightsLLM(Models())
+    assert llm._key == "ow-key" and llm.url == "http://127.0.0.1:8080/v1"

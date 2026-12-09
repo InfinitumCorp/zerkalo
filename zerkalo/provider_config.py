@@ -40,7 +40,7 @@ class ProviderSpec:
 
     @property
     def key(self) -> str:
-        return os.environ.get(self.api_key_env, "") if self.api_key_env else ""
+        return os.environ.get(self.api_key_env, "").strip() if self.api_key_env else ""
 
 
 def _models(v: Any, label: str) -> list[str] | str:

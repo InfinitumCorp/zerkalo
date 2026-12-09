@@ -109,7 +109,7 @@ class ThoughtStream:
 
 
 def api_key() -> str:
-    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+    return (os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GOOGLE_API_KEY", "").strip())  # pasted keys often end in a newline
 
 
 def _version(model_id: str) -> tuple[float, ...]:

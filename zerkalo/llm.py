@@ -179,8 +179,8 @@ class OpenWeightsLLM:
         import os
 
         self.models = models
-        self.url = (url or os.environ.get("ZERKALO_OPEN_WEIGHTS_URL") or OPEN_WEIGHTS_URL).rstrip("/")
-        self._key = os.environ.get("ZERKALO_OPEN_WEIGHTS_KEY", "")
+        self.url = (url or os.environ.get("ZERKALO_OPEN_WEIGHTS_URL", "").strip() or OPEN_WEIGHTS_URL).rstrip("/")
+        self._key = os.environ.get("ZERKALO_OPEN_WEIGHTS_KEY", "").strip()
         # POST json -> json. Injectable for tests; default uses urllib in a thread.
         self._post = post or self._post_json
         self.sem = asyncio.Semaphore(models.concurrency)
