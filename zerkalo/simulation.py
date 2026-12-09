@@ -14,7 +14,7 @@ import json
 import math
 import random
 import statistics
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -158,6 +158,8 @@ class Simulation:
 
     # ---------------------------------------------------------------------------
     async def run(self, progress: Callable[[dict], None] | None = None) -> RunResult:
+        # This run's tokens only: compare forks share one LLM, whose counters keep running.
+        before = chain_usage(self.llm)
         if self.world is None:
             await self.setup()
         sc, g = self.sc, self.graph
@@ -215,9 +217,9 @@ class Simulation:
             if progress:
                 progress(snap)
 
-        usage = getattr(self.llm, "usage", None)
-        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline,
-                         usage=asdict(usage) if usage else {}, failures=failures)
+        after = chain_usage(self.llm)
+        usage = {k: v - before.get(k, 0) for k, v in after.items()}
+        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures)
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, posts: list[Post], r: int, src: set[int], g: nx.DiGraph) -> list[Post]:
@@ -333,6 +335,21 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
             "exposed": round(len(exposed) / n, 4),
             "segments": {k: round(statistics.fmean(v), 4) for k, v in segs.items()},
         }
+
+
+def chain_usage(llm) -> dict[str, int]:
+    """Token counts summed over a provider chain (Google -> configured providers -> base):
+    a call that failed over was paid for by the provider that finally answered it."""
+    total: dict[str, int] = {}
+    seen: set[int] = set()
+    while llm is not None and id(llm) not in seen:
+        seen.add(id(llm))
+        u = getattr(llm, "usage", None)
+        for k, v in (asdict(u).items() if is_dataclass(u) and not isinstance(u, type) else ()):
+            if isinstance(v, int):
+                total[k] = total.get(k, 0) + v
+        llm = getattr(llm, "fallback", None)
+    return total
 
 
 def run_dir(base: str | Path, scenario: Scenario, label: str = "") -> Path:

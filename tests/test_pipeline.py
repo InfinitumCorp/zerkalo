@@ -502,3 +502,23 @@ def test_client_segments_are_binding_over_the_world_model():
     assert segs[0].baseline_stance == -0.45 and segs[0].susceptibility == 0.9  # client value; model estimate
     assert segs[1].baseline_stance == 0.0 and segs[1].susceptibility == 0.2   # unmatched: client/defaults
     assert segs[0].description == "model"
+
+
+def test_usage_is_per_run_and_counts_fallback_providers(tmp_path):
+    from zerkalo.llm import Usage
+    from zerkalo.simulation import chain_usage
+
+    class Head(MockLLM):  # chain head whose fallback provider also spent tokens
+        pass
+    llm = Head()
+    llm.fallback = type("Next", (), {"usage": Usage(calls=2, input_tokens=50), "fallback": None})()
+    assert chain_usage(llm) == {"calls": 2, "input_tokens": 50, "output_tokens": 0}
+
+    sc = small()
+    sc.rounds = 3
+    shared = MockLLM()
+    results = run(compare(sc, shared, tmp_path))
+    calls = [r.usage["calls"] for r in results]
+    assert len(results) > 2 and all(c > 0 for c in calls)
+    # each variant reports only its own calls: a running total would sum to more than was ever made
+    assert sum(calls) <= shared.usage.calls
