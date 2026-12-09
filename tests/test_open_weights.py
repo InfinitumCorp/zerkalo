@@ -108,3 +108,18 @@ def test_transport_failure_becomes_zerkalo_error():
     llm = OpenWeightsLLM(Models(), url="http://m/v1", post=post)
     with pytest.raises(ZerkaloLLMError):
         run(llm.text("s", [{"role": "user", "content": "go"}], role="agent"))
+
+
+@pytest.mark.parametrize("body", [[1, 2], "text", None])
+def test_non_object_bodies_raise_zerkalo_error(body):
+    llm = make([], lambda b: body)
+    with pytest.raises(ZerkaloLLMError):
+        run(llm.text("s", [], role="agent"))
+
+
+@pytest.mark.parametrize("usage", [None, "n/a", {"prompt_tokens": None, "completion_tokens": "7"},
+                                   {"prompt_tokens": 2.5, "completion_tokens": -3}, {"prompt_tokens": True}])
+def test_odd_usage_blocks_never_crash(usage):
+    llm = make([], lambda b: {"choices": [{"message": {"content": "ok"}}], "usage": usage})
+    assert run(llm.text("s", [], role="agent")) == "ok"
+    assert llm.usage.calls == 1 and llm.usage.input_tokens == 0 and llm.usage.output_tokens == 0

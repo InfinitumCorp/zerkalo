@@ -194,9 +194,12 @@ class OpenWeightsLLM:
             body["response_format"] = response_format
         async with self.sem:
             try:
-                return await asyncio.to_thread(self._post, "/chat/completions", body)
+                out = await asyncio.to_thread(self._post, "/chat/completions", body)
             except Exception as e:  # noqa: BLE001 - surface any transport/server failure as ours
                 raise ZerkaloLLMError(f"open-weight model server error: {e}") from e
+        if not isinstance(out, dict):
+            raise ZerkaloLLMError(f"open-weight model server returned a non-object body: {str(out)[:200]}")
+        return out
 
     @staticmethod
     def _answer(text: Any) -> str:
@@ -233,10 +236,11 @@ def _usage(out: dict) -> Any:
     """A usage object shaped like the Anthropic SDK's, for Usage.add()."""
     from types import SimpleNamespace
 
-    return SimpleNamespace(
-        input_tokens=out.get("usage", {}).get("prompt_tokens", 0) or 0,
-        output_tokens=out.get("usage", {}).get("completion_tokens", 0) or 0,
-    )
+    usage = out.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    # Servers send null, strings or floats here; token counts are bookkeeping, never fatal.
+    count = lambda k: usage[k] if isinstance(usage.get(k), int) and not isinstance(usage[k], bool) and usage[k] > 0 else 0
+    return SimpleNamespace(input_tokens=count("prompt_tokens"), output_tokens=count("completion_tokens"))
 
 
 # ---------------------------------------------------------------------------- Mock
