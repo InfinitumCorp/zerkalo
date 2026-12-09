@@ -56,14 +56,22 @@ def normalise(world: WorldModel) -> WorldModel:
     total = sum(share(s) for s in segs)
     if total <= 0:  # no usable shares at all: split the public evenly
         share, total = (lambda s: 1.0), float(len(segs))
+    # Results are keyed by segment name: blank or repeated names would merge segments in the summary.
+    names: list[str] = []
+    for i, s in enumerate(segs, 1):
+        base = " ".join(str(s.name).split()) or f"Segment {i}"
+        name, k = base, 2
+        while name in names:
+            name, k = f"{base} ({k})", k + 1
+        names.append(name)
     world.segments = [
         Segment(
-            name=s.name,
+            name=name,
             share=share(s) / total,
             description=s.description,
             baseline_stance=clamp(s.baseline_stance),
             susceptibility=clamp(s.susceptibility, 0, 1),
         )
-        for s in segs
+        for s, name in zip(segs, names)
     ]
     return world
