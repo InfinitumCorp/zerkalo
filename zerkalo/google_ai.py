@@ -261,7 +261,10 @@ class GoogleLLM:
                 body["response_format"] = response_format
             try:
                 async with self.sem:
-                    return await asyncio.to_thread(self._post, CHAT_URL, headers, body)
+                    out = await asyncio.to_thread(self._post, CHAT_URL, headers, body)
+                if isinstance(out, dict):
+                    return out
+                self.router.cool(model, DEFAULT_COOLDOWN)  # a 200 that is not a JSON object: next model
             except GoogleAPIError as e:
                 if e.geo_blocked:
                     self.router.cool_all(GEO_COOLDOWN)

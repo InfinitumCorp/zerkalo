@@ -238,3 +238,11 @@ def test_claude_schema_mismatch_and_sdk_errors_become_llm_errors():
             asyncio.run(llm(exc).structured("s", "p", Out, role="agent"))
     with pytest.raises(ZerkaloLLMError):
         asyncio.run(llm(sdk_err).text("s", [{"role": "user", "content": "hi"}], role="agent"))
+
+
+def test_anthropic_kind_null_usage_keeps_the_answer(monkeypatch):
+    post = lambda u, h, b: {"content": [{"type": "text", "text": "hello"}], "usage": None}
+    base = Base()
+    llm = ConfiguredLLM(spec(ANTH, monkeypatch), M, base, post=post, get=lambda u, h: {"data": [{"id": "c-small"}]})
+    assert asyncio.run(llm.text("s", [{"role": "user", "content": "q"}], role="analyst")) == "hello"
+    assert base.calls == 0 and llm.usage.input_tokens == 0

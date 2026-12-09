@@ -77,7 +77,8 @@ def anthropic_text(out: dict) -> str:
 
 
 def anthropic_usage(out: dict) -> dict:
-    u = out.get("usage", {})
+    u = out.get("usage")
+    u = u if isinstance(u, dict) else {}  # null usage must not discard a good answer
     return {"usage": {"prompt_tokens": u.get("input_tokens", 0), "completion_tokens": u.get("output_tokens", 0)}}
 
 

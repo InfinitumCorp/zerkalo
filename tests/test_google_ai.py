@@ -211,3 +211,12 @@ def test_retry_after_is_bounded():
         assert GoogleAPIError(503, "", bad).cooldown == DEFAULT_COOLDOWN
     assert GoogleAPIError(503, "", 1e12).cooldown == NO_QUOTA_COOLDOWN
     assert GoogleAPIError(429, "", 7.0).cooldown == 7.0
+
+
+def test_non_object_200_body_fails_over_not_crash():
+    for body in ([1], "ok", None):
+        fb = Fallback()
+        g = llm(lambda u, h, b: body, fb)
+        assert run(g.text("s", [], role="agent")) == "fallback"
+        assert run(g.structured("s", "p", Note, role="agent")).headline == "fb"
+        assert fb.calls == 2
