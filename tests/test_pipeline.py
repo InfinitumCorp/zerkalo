@@ -480,3 +480,25 @@ def test_failed_forecast_keeps_the_run_and_says_how_to_retry(tmp_path, monkeypat
     assert "Best:" in out  # the comparison itself is still printed
     variants = [p.parent for p in (tmp_path / "c").rglob("summary.json")]
     assert variants and all(f"zerkalo report {v}" in err for v in variants)
+
+
+def test_client_segments_are_binding_over_the_world_model():
+    from zerkalo.config import Scenario
+    from zerkalo.schemas import Segment, WorldModel
+    from zerkalo.world import _prompt, build_world
+
+    class Drifting:  # a model that renames, re-shares and re-estimates the client's segments
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            seg = lambda n, sh, b, su: Segment(name=n, share=sh, description="model", baseline_stance=b, susceptibility=su)
+            return WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[],
+                              segments=[seg("drivers  & commuters", 0.9, 0.7, 0.9), seg("Invented", 0.1, 0, 0.5)])
+
+    sc = Scenario(name="t", proposition="p", segments=[
+        {"name": "Drivers & commuters", "share": 0.25, "baseline_stance": -0.45},
+        {"name": "Cyclists", "share": 0.75, "susceptibility": 0.2}])
+    assert "baseline_stance -0.45" in _prompt(sc, "") and "susceptibility 0.2" in _prompt(sc, "")
+    segs = run(build_world(sc, Drifting())).segments
+    assert [(s.name, s.share) for s in segs] == [("Drivers & commuters", 0.25), ("Cyclists", 0.75)]
+    assert segs[0].baseline_stance == -0.45 and segs[0].susceptibility == 0.9  # client value; model estimate
+    assert segs[1].baseline_stance == 0.0 and segs[1].susceptibility == 0.2   # unmatched: client/defaults
+    assert segs[0].description == "model"

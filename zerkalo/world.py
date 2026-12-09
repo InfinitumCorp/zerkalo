@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from .config import Scenario
+from .config import Scenario, SegmentSpec
 from .llm import LLM
 from .schemas import Segment, WorldModel, clamp
 
@@ -16,11 +16,16 @@ SYSTEM = (
 )
 
 
+def _given_numbers(s: SegmentSpec) -> str:
+    given = [f"{k} {getattr(s, k)}" for k in ("baseline_stance", "susceptibility") if k in s.model_fields_set]
+    return "".join(f"; {g}" for g in given)
+
+
 def _prompt(sc: Scenario, seed_text: str) -> str:
     segs = ""
     if sc.segments:
         segs = "\nThe client has defined these audience segments; keep their names and shares:\n" + "\n".join(
-            f"- {s.name} (share {s.share}): {s.description}" for s in sc.segments
+            f"- {s.name} (share {s.share}{_given_numbers(s)}): {s.description}" for s in sc.segments
         )
     return f"""Build a world model for this simulation.
 
@@ -46,7 +51,26 @@ Return:
 async def build_world(sc: Scenario, llm: LLM) -> WorldModel:
     hint = {"proposition": sc.proposition, "segments": [s.model_dump() for s in sc.segments] or None}
     world = await llm.structured(SYSTEM, _prompt(sc, sc.seed_text()), WorldModel, role="analyst", hint=hint)
-    return normalise(world)
+    return normalise(apply_client_segments(sc, world))
+
+
+def apply_client_segments(sc: Scenario, world: WorldModel) -> WorldModel:
+    """Client-defined segments are binding: the model may rename, re-share or drop them, so
+    names and shares come from the scenario, as do baseline_stance/susceptibility when the
+    client set them. Otherwise the model's estimate for the same-named segment is kept."""
+    if not sc.segments:
+        return world
+    modelled = {" ".join(m.name.split()).casefold(): m for m in world.segments}
+    segs = []
+    for s in sc.segments:
+        m = modelled.get(" ".join(s.name.split()).casefold())
+        pick = lambda k: getattr(s, k) if k in s.model_fields_set or m is None else getattr(m, k)
+        segs.append(Segment(
+            name=s.name, share=s.share, description=s.description or (m.description if m else ""),
+            baseline_stance=pick("baseline_stance"), susceptibility=pick("susceptibility"),
+        ))
+    world.segments = segs
+    return world
 
 
 def normalise(world: WorldModel) -> WorldModel:
