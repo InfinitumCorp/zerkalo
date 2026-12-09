@@ -388,3 +388,15 @@ def test_providers_file_with_bom_and_home_path(tmp_path, monkeypatch):
     msgs = []
     assert [s.name for s in load_specs({"AI_PROVIDERS_FILE": "~/p.json"}, msgs.append)] == [OPENAI["name"]]
     assert msgs == []
+
+
+def test_null_message_counts_usage_and_content_parts_are_joined(monkeypatch):
+    """{"message": null} raised inside _call (usage of a billed call lost); list content came back as repr text."""
+    nxt = Base()
+    llm = ConfiguredLLM(spec(OPENAI, monkeypatch), M, nxt, post=lambda u, h, b: {
+        "choices": [{"message": None}], "usage": {"prompt_tokens": 100, "completion_tokens": 50}})
+    assert asyncio.run(llm.text("s", [{"role": "user", "content": "q"}], role="agent")) == "base"
+    assert llm.usage.calls == 1 and llm.usage.input_tokens == 100 and llm.usage.output_tokens == 50
+    parts = {"choices": [{"message": {"content": [{"type": "text", "text": "h"}, {"type": "text", "text": "i"}]}}]}
+    llm = ConfiguredLLM(spec(OPENAI, monkeypatch), M, Base(), post=lambda u, h, b: parts)
+    assert asyncio.run(llm.text("s", [{"role": "user", "content": "q"}], role="agent")) == "hi"

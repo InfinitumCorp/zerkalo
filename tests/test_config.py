@@ -197,3 +197,25 @@ def test_seed_file_bom_is_not_sent_to_the_model(tmp_path):
     (tmp_path / "a.md").write_text("Facts", encoding="utf-8-sig")
     sc = Scenario(name="t", proposition="p", seed_files=["a.md"], base_dir=tmp_path)
     assert "\ufeff" not in sc.seed_text() and sc.seed_text().endswith("\nFacts")
+
+
+def test_scenario_yaml_lone_surrogate_is_replaced(tmp_path):
+    """A YAML "\\ud83d" escape crashed the first prompt, or in a premise label the save after paid rounds."""
+    from zerkalo.config import load_scenario
+
+    f = tmp_path / "s.yaml"
+    f.write_text('name: "n\\ud83d"\nproposition: "p\\ud83d"\npremise:\n  label: "A\\ud83d"\n  text: "t"\n',
+                 encoding="utf-8")
+    sc = load_scenario(f)
+    assert sc.name == "n\ufffd" and sc.proposition == "p\ufffd"
+    sc.model_dump_json()  # encodable
+
+
+def test_windows_console_device_names_are_not_premise_labels(tmp_path):
+    import pytest as _pytest
+    from zerkalo.compare import variant_dir
+
+    for bad in ("CONIN$", "conout$.txt", "COM\u00b9", "lpt\u00b3", "nul .x"):
+        with _pytest.raises(ValueError):
+            variant_dir(tmp_path, bad)
+    assert variant_dir(tmp_path, "console").name == "console"
