@@ -40,11 +40,18 @@ def system_for(agent: dict, proposition: str) -> str:
     )
 
 
+MAX_EXCHANGES = 20
+
+
 async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM) -> str:
     agent = load_agent(run_path, agent_id)
     path = run_path / "scenario.json"
     sc = read_json(path, dict)
     if not isinstance(sc.get("proposition"), str):
         raise RunDataError(f"{path} is missing: proposition")
-    return await llm.text(system_for(agent, sc["proposition"]), history, role="analyst",
+    # A long interactive session would resend every earlier exchange each turn; keep the
+    # last MAX_EXCHANGES. History alternates user/assistant and ends on the new question,
+    # so an odd-length tail still starts with a user turn.
+    recent = history[-(2 * MAX_EXCHANGES - 1):]
+    return await llm.text(system_for(agent, sc["proposition"]), recent, role="analyst",
                           hint={"name": agent["name"], "stance": agent["stance"]})

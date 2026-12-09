@@ -607,3 +607,23 @@ def test_interactive_interview_survives_one_failed_answer(tmp_path, monkeypatch,
     assert "rate limited" in capsys.readouterr().err
     monkeypatch.setattr(cli, "ask", lambda *a: (_ for _ in ()).throw(ZerkaloLLMError("down")))
     assert main(["interview", str(out), "--agent", "0", "--ask", "hi", "--mock"]) == 1
+
+
+def test_interview_sends_only_recent_exchanges(tmp_path):
+    from zerkalo.interview import MAX_EXCHANGES, ask
+
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    sent = []
+
+    class Spy:
+        async def text(self, system, messages, *, role, hint=None):
+            sent.append(messages)
+            return "ok"
+
+    history = []
+    for i in range(MAX_EXCHANGES + 5):
+        history += [{"role": "user", "content": f"q{i}"}, {"role": "assistant", "content": "a"}]
+    history.append({"role": "user", "content": "last"})
+    run(ask(out, 0, history, Spy()))
+    assert len(sent[0]) == 2 * MAX_EXCHANGES - 1
+    assert sent[0][0]["role"] == "user" and sent[0][-1]["content"] == "last"
