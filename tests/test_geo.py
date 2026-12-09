@@ -355,3 +355,17 @@ def test_settings_and_geo_dir_env_paths_are_stripped(tmp_path, monkeypatch):
     assert settings_path() == tmp_path / "s.json"
     monkeypatch.setenv("ZERKALO_GEO_DIR", f"{tmp_path}\n")
     assert geo_data_dir() == tmp_path
+
+
+def test_fetch_installs_into_zerkalo_geo_dir_when_set(tmp_path, monkeypatch):
+    """The README says to point ZERKALO_GEO_DIR at the lists; the fetch script must write there too,
+    or the simulator never finds what was just downloaded."""
+    from zerkalo.geo import geo_data_dir
+    from zerkalo.geo_fetch import default_paths
+
+    monkeypatch.setenv("ZERKALO_GEO_DIR", f" {tmp_path / 'lists'}\n")
+    lock, dest = default_paths()
+    assert dest == tmp_path / "lists" == geo_data_dir()
+    assert lock.name == "geo.lock.json"
+    monkeypatch.delenv("ZERKALO_GEO_DIR")
+    assert default_paths()[1] == lock.parent / "geo"

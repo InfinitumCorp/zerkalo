@@ -137,7 +137,7 @@ python scripts/fetch_geo_dat.py
 
 That downloads the pinned v2fly release assets into `data/geo/` and checks them against
 `data/geo.lock.json` and the official `.sha256sum` files. See `THIRD_PARTY_NOTICES`.
-To keep the lists elsewhere, point `ZERKALO_GEO_DIR` at the folder holding `geoip.dat` and
+To keep the lists elsewhere, set `ZERKALO_GEO_DIR` (the fetch script then installs there too) to the folder holding `geoip.dat` and
 `geosite.dat`.
 
 ## Develop
