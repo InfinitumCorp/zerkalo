@@ -23,10 +23,15 @@ AGENT_KEYS = ("id", "name", "age", "occupation", "city", "segment", "initial_sta
 
 def write_text_atomic(path: Path, text: str) -> None:
     """Write beside the target and swap in, so an interrupted write never leaves a half-written file."""
+    import tempfile
+
     path = Path(path)
-    tmp = path.with_name(f".{path.name}.tmp")
+    # A unique temp name: two `report` runs on one folder must not write into each other's file.
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp = Path(name)
     try:
-        tmp.write_text(text, encoding="utf-8")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:  # same newlines as write_text
+            f.write(text)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
