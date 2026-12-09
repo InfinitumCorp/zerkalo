@@ -143,8 +143,6 @@ def test_read_capped_refuses_oversized_bodies():
 
 
 def test_endless_server_body_is_refused_not_read_whole(monkeypatch):
-    import urllib.request
-
     from zerkalo.llm import MAX_RESPONSE_BYTES
 
     asked = []

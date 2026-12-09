@@ -827,3 +827,11 @@ def test_cli_compare_notes_llm_fallbacks(tmp_path, capsys, monkeypatch):
     assert main(["compare", str(tmp_path / "s.yaml"), "--mock", "--out", str(tmp_path / "o")]) == 0
     err = capsys.readouterr().err
     assert "note: baseline:" in err and "note: a:" in err and "fell back to the rule model" in err
+
+
+def test_saved_models_read_a_scenario_json_with_bom(tmp_path):
+    from zerkalo.cli import _saved_models, _saved_scenario_name
+    (tmp_path / "scenario.json").write_text(json.dumps({"name": "n", "models": {"analyst": "custom-analyst"}}),
+                                            encoding="utf-8-sig")
+    assert _saved_models(tmp_path).analyst == "custom-analyst"
+    assert _saved_scenario_name(tmp_path) == "n"

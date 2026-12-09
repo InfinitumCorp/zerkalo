@@ -369,3 +369,41 @@ def test_fetch_installs_into_zerkalo_geo_dir_when_set(tmp_path, monkeypatch):
     assert lock.name == "geo.lock.json"
     monkeypatch.delenv("ZERKALO_GEO_DIR")
     assert default_paths()[1] == lock.parent / "geo"
+
+
+def test_saved_run_annotation_reads_json_strings_and_bom(tmp_path, monkeypatch):
+    """Raw JSON spells a newline as backslash-n: 'nwww.example.com' matched nothing; a BOM lost line 1."""
+    from zerkalo.geo import annotate_saved_run
+    monkeypatch.setenv("ZERKALO_GEO_DIR", str(FIXTURES))
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    (tmp_path / "scenario.json").write_text(json.dumps({"context": "line one\nwww.example.com"}), encoding="utf-8")
+    annotate_saved_run(tmp_path)
+    data = json.loads((tmp_path / "geo.json").read_text(encoding="utf-8"))
+    assert [m["value"] for m in data["matches"]] == ["www.example.com"]
+    (tmp_path / "scenario.json").unlink()
+    (tmp_path / "posts.jsonl").write_text(json.dumps({"text": "www.example.com"}) + "\n", encoding="utf-8-sig")
+    annotate_saved_run(tmp_path)
+    data = json.loads((tmp_path / "geo.json").read_text(encoding="utf-8"))
+    assert [m["value"] for m in data["matches"]] == ["www.example.com"]
+
+
+def test_announce_skips_a_damaged_geo_json(tmp_path, monkeypatch, capsys):
+    from zerkalo.geo import announce
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    (tmp_path / "geo.json").write_text("[]", encoding="utf-8")
+    announce(tmp_path)
+    (tmp_path / "geo.json").write_bytes(b"\xff\xfe{")
+    announce(tmp_path)
+    (tmp_path / "geo.json").write_text('{"matches": [1]}', encoding="utf-8-sig")
+    announce(tmp_path)
+    assert "annotated 1 match(es)" in capsys.readouterr().out
+
+
+def test_settings_file_with_bom_and_tilde_path(monkeypatch, tmp_path):
+    from zerkalo.settings import load_settings, settings_path
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("ZERKALO_SETTINGS_PATH", "~/zk.json")
+    assert settings_path() == tmp_path / "zk.json"
+    (tmp_path / "zk.json").write_text('{"geo_routing": true}', encoding="utf-8-sig")  # PowerShell 5 Set-Content
+    assert load_settings(strict=True).geo_routing is True

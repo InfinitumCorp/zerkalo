@@ -331,7 +331,7 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
     posts_path = out_dir / "posts.jsonl"
     def _read(path: Path) -> str:
         try:
-            return path.read_text(encoding="utf-8")
+            return path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as exc:
             log.warning("cyber geo-routing skipped unreadable %s: %s", path, exc)
             return ""
@@ -349,8 +349,23 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
     for name in ("scenario.json", "summary.json", "world.json"):
         path = out_dir / name
         if path.is_file():
-            texts.append(_read(path))
+            raw = _read(path)
+            try:  # scan the decoded strings: in raw JSON a newline is a backslash and "n", which glues an "n" onto the next domain
+                texts.extend(_strings(json.loads(raw)))
+            except ValueError:
+                texts.append(raw)
     _write(out_dir, texts)
+
+
+def _strings(value) -> list[str]:
+    """Every string (keys too) inside parsed JSON, in order."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for k, v in value.items() for s in (*_strings(k), *_strings(v))]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
 
 
 def announce(out: Path, scenario=None) -> None:
@@ -367,8 +382,10 @@ def announce(out: Path, scenario=None) -> None:
         paths = []
     for path in paths:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):  # ValueError: bad JSON or not UTF-8
+            continue
+        if not isinstance(data, dict):
             continue
         label = path.parent.name if path.parent != out else ""
         prefix = f"cyber geo-routing ({label}): " if label else "cyber geo-routing: "

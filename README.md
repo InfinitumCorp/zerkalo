@@ -127,7 +127,7 @@ zerkalo settings --no-geo-routing  # persist off
 zerkalo run scenario.yaml --geo-routing
 ```
 
-The saved switch is `~/.config/zerkalo/settings.json` (override the path with
+The saved switch is `~/.config/zerkalo/settings.json` (`$XDG_CONFIG_HOME/zerkalo/settings.json` when that is set; override the path with
 `ZERKALO_SETTINGS_PATH`). For one process, `INFINITUM_GEO_ENABLED=1` or `0` overrides
 that file, and `--geo-routing` / `--no-geo-routing` overrides both. A scenario can set
 `geo_routing: true` or `false`; omit the key to keep the saved switch. Lists are not

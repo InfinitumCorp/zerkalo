@@ -214,7 +214,7 @@ def _saved_models(run_path: Path):
 
     from .config import Models
     try:
-        data = json.loads((run_path / "scenario.json").read_text(encoding="utf-8"))
+        data = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))
         return Models(**data["models"])
     except (OSError, ValueError, KeyError, TypeError, ValidationError):
         return Models()
@@ -222,7 +222,7 @@ def _saved_models(run_path: Path):
 
 def _saved_scenario_name(run_path: Path) -> str | None:
     try:
-        name = json.loads((run_path / "scenario.json").read_text(encoding="utf-8"))["name"]
+        name = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))["name"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return name if isinstance(name, str) else None

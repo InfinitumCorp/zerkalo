@@ -30,9 +30,9 @@ def settings_path() -> Path:
     # Stripped: a pasted trailing newline would otherwise name a different, empty settings file.
     override = (os.environ.get("ZERKALO_SETTINGS_PATH") or "").strip()
     if override:
-        return Path(override)
+        return Path(override).expanduser()  # "~/x.json" from a quoted value is not a folder named "~"
     xdg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
-    base = Path(xdg) if xdg else Path.home() / ".config"
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
     return base / "zerkalo" / "settings.json"
 
 
@@ -47,7 +47,7 @@ def load_settings(*, strict: bool = False) -> Settings:
     if not path.is_file():
         return Settings()
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = path.read_text(encoding="utf-8-sig")  # hand-edited on Windows: PowerShell 5 writes a BOM
         if not raw.strip():  # an empty file (created by hand, or truncated) holds no settings
             return Settings()
         data = json.loads(raw)
