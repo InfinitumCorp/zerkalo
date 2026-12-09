@@ -54,7 +54,9 @@ def _cooldown(e: GoogleAPIError) -> float:
 
 def discover(spec: Any, get: Any) -> list[str]:
     """Ids from the provider's GET /models list (both OpenAI and Anthropic shape ``data[].id``)."""
-    data = get(f"{spec.base_url}/models", _auth(spec))
+    # Anthropic pages the list at 20 by default (oldest models could fill it); 1000 is its maximum.
+    query = "?limit=1000" if spec.kind == "anthropic" else ""
+    data = get(f"{spec.base_url}/models{query}", _auth(spec))
     ids = [str(m.get("id", "")) for m in data.get("data", []) if isinstance(m, dict)]
     return [i for i in ids if i and not _EXCLUDE.search(i)]
 

@@ -123,7 +123,8 @@ def test_anthropic_adapter_headers_and_message_mapping(monkeypatch):
         sent.append((url, headers, body))
         return {"content": [{"type": "text", "text": "```json\n{\"headline\": \"a\"}\n```"}], "usage": {"input_tokens": 4, "output_tokens": 5}}
 
-    llm = ConfiguredLLM(spec(ANTH, monkeypatch), M, Base(), post=post, get=lambda u, h: {"data": [{"id": "claude-haiku-x"}, {"id": "claude-big"}]})
+    listed = []
+    llm = ConfiguredLLM(spec(ANTH, monkeypatch), M, Base(), post=post, get=lambda u, h: listed.append(u) or {"data": [{"id": "claude-haiku-x"}, {"id": "claude-big"}]})
     assert asyncio.run(llm.text("sys", [{"role": "user", "content": "q"}], role="analyst")) .startswith("```")
     out = asyncio.run(llm.structured("sys", "q", Note, role="analyst"))
     url, headers, body = sent[-1]
@@ -131,6 +132,7 @@ def test_anthropic_adapter_headers_and_message_mapping(monkeypatch):
     assert headers["anthropic-version"] and body["model"] == "c-big" and "JSON" in body["system"]
     assert body["messages"] == [{"role": "user", "content": "q"}] and llm.usage.output_tokens == 10
     assert llm.candidates("agent")[0] == "claude-haiku-x"  # "auto": discovered, small first for agents
+    assert listed == ["https://api.anthropic.com/v1/models?limit=1000"]  # default page is only 20 models
 
 
 def test_failover_custom_to_next_provider_and_24h_cooldown(monkeypatch):
