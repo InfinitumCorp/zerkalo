@@ -103,3 +103,19 @@ def test_candidate_edge_inputs():
     import pytest
     with pytest.raises(ValueError, match="author"):
         score_candidates([{"author": ["x"], "predictions": {}}])
+
+
+def test_bad_ranking_settings_fail_clearly():
+    import math
+
+    import pytest
+
+    drafts = [{"author": "a", "in_network": False, "predictions": {"favorite": 0.1}},
+              {"author": "b", "predictions": {"favorite": 0.5}}]
+    for name in ("oon_weight", "diversity_decay", "diversity_floor"):
+        for bad in (math.nan, "lots", None):
+            with pytest.raises(ValueError, match=name):
+                score_candidates(drafts, author_diversity=True, **{name: bad})
+    # A numeric string still works, as for weights and predictions.
+    ranked = score_candidates(drafts, oon_weight="0.5")
+    assert [r["author"] for r in ranked] == ["b", "a"]

@@ -181,6 +181,10 @@ def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_net
     weights = FOR_YOU_WEIGHTS if weights is None else weights
     if not isinstance(weights, dict):
         raise ValueError("weights must be a mapping of action name to number")
+    # NaN here would make every later score NaN and scramble the order; text raised a bare TypeError.
+    oon_weight = _num(oon_weight, "setting", "oon_weight")
+    diversity_decay = _num(diversity_decay, "setting", "diversity_decay")
+    diversity_floor = _num(diversity_floor, "setting", "diversity_floor")
     prepared = []
     for candidate in candidates:
         if not isinstance(candidate, dict):
