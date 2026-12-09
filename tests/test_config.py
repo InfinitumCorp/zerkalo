@@ -191,3 +191,9 @@ def test_lone_surrogates_in_model_output_are_replaced():
     assert b.personas[0].name == "A�" and b.personas[0].values == ["v�"]
     # a real (paired) emoji is untouched
     assert AgentAction(action="like", target_post_id=None, text="\U0001F600", new_stance=0, reasoning="").text == "\U0001F600"
+
+
+def test_seed_file_bom_is_not_sent_to_the_model(tmp_path):
+    (tmp_path / "a.md").write_text("Facts", encoding="utf-8-sig")
+    sc = Scenario(name="t", proposition="p", seed_files=["a.md"], base_dir=tmp_path)
+    assert "\ufeff" not in sc.seed_text() and sc.seed_text().endswith("\nFacts")

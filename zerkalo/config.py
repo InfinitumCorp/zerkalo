@@ -131,7 +131,7 @@ class Scenario(BaseModel):
                     raise ScenarioError(
                         f"seed material is too large (over {MAX_SEED_BYTES // 1_000_000} MB in total, at {f}); "
                         "trim it to the passages that matter or split it across scenarios")
-                text = p.read_text(encoding="utf-8")
+                text = p.read_text(encoding="utf-8-sig")  # a Notepad BOM is not seed material
             except OSError as e:
                 raise ScenarioError(f"seed file not readable: {f}: {e.strerror or e}") from e
             except UnicodeDecodeError as e:
