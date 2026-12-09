@@ -381,3 +381,14 @@ def test_interview_prompt_survives_odd_saved_memory():
     assert "- went to a rally" in system_for({**base, "memory": "went to a rally"}, "p")
     assert "(no notable activity)" in system_for({**base, "memory": None}, "p")
     assert "(no notable activity)" in system_for({**base, "memory": 5}, "p")
+
+
+def test_report_on_compare_folder_points_to_variant_runs(tmp_path, capsys):
+    sc = small()
+    out = tmp_path / "cmp"
+    run(compare(sc, MockLLM(), out))
+    assert main(["report", str(out), "--mock"]) == 2
+    err = capsys.readouterr().err
+    assert "is a compare folder" in err and "baseline" in err
+    assert main(["interview", str(out), "--agent", "0", "--ask", "hi", "--mock"]) == 2
+    assert "is a compare folder" in capsys.readouterr().err

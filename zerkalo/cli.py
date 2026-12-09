@@ -150,6 +150,14 @@ async def cmd_compare(a) -> int:
     return 0
 
 
+def _compare_hint(path: Path) -> None:
+    """`report`/`interview` take one run folder; a compare folder holds one per variant."""
+    if (path / "comparison.md").is_file():
+        subs = sorted(d.name for d in path.iterdir() if (d / "summary.json").is_file())
+        print(f"hint: {path} is a compare folder; pass one of its variant runs: {', '.join(subs) or '(none)'}",
+              file=sys.stderr)
+
+
 async def cmd_report(a) -> int:
     path = Path(a.run)
     sc = load_scenario(a.scenario) if a.scenario else None
@@ -160,6 +168,7 @@ async def cmd_report(a) -> int:
         fc = await generate(path, llm)
     except FileNotFoundError as e:
         print(f"not found: {e.filename or path}", file=sys.stderr)
+        _compare_hint(path)
         return 2
     annotate_saved_run(path, sc)
     announce(path, sc)
@@ -175,6 +184,7 @@ async def cmd_interview(a) -> int:
         agent = load_agent(path, a.agent)
     except FileNotFoundError:
         print(f"not found: {path}", file=sys.stderr)
+        _compare_hint(path)
         return 2
     except KeyError as e:
         print(e.args[0], file=sys.stderr)
