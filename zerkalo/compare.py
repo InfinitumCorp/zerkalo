@@ -20,6 +20,9 @@ _BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
 
+MAX_LABEL = 64
+
+
 def _folder_key(label: str) -> str:
     """How a case-insensitive filesystem (Windows, macOS) sees the folder name."""
     return label.casefold()
@@ -29,6 +32,10 @@ def variant_dir(out_dir: Path, label: str) -> Path:
     """A premise label is a folder name, not a path."""
     if label in {"", ".", ".."} or label != Path(label).name:
         raise ValueError(f"premise label is not a single folder name: {label!r}")
+    if len(label) > MAX_LABEL:
+        # Each variant is a folder under the run folder; a long label breaks Windows paths (and
+        # the 255-char name limit everywhere) only when that variant is saved, after paid runs.
+        raise ValueError(f"premise label is longer than {MAX_LABEL} characters: {label[:40]!r}…")
     if _BAD_CHARS.search(label) or label != label.rstrip(". ") or label.split(".")[0].casefold() in _RESERVED:
         raise ValueError(f"premise label is not a portable folder name: {label!r}")
     root = out_dir.resolve()
