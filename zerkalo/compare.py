@@ -18,7 +18,8 @@ from .simulation import RunResult, Simulation
 
 # Folder names that Windows refuses or silently rewrites (runs are shared across OSes).
 _BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10)),
+             "conin$", "conout$", "com¹", "com²", "com³", "lpt¹", "lpt²", "lpt³"}  # Windows device names
 
 
 MAX_LABEL = 64
@@ -37,7 +38,7 @@ def variant_dir(out_dir: Path, label: str) -> Path:
         # Each variant is a folder under the run folder; a long label breaks Windows paths (and
         # the 255-char name limit everywhere) only when that variant is saved, after paid runs.
         raise ValueError(f"premise label is longer than {MAX_LABEL} characters: {label[:40]!r}…")
-    if _BAD_CHARS.search(label) or label != label.rstrip(". ") or label.split(".")[0].casefold() in _RESERVED:
+    if _BAD_CHARS.search(label) or label != label.rstrip(". ") or label.split(".")[0].rstrip(" ").casefold() in _RESERVED:
         raise ValueError(f"premise label is not a portable folder name: {label!r}")
     root = out_dir.resolve()
     dest = (root / label).resolve()
