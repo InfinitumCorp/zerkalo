@@ -71,6 +71,10 @@ def check_summary(summary: dict, where: str) -> None:
     _strings(summary, ("scenario", "proposition", "goal"), where)
     if summary["premise"] is not None and not isinstance(summary["premise"], dict):
         raise RunDataError(f"{where}: premise must be an object or null")
+    if summary["premise"]:
+        bad = [k for k in ("label", "text") if k in summary["premise"] and not isinstance(summary["premise"][k], str)]
+        if bad:
+            raise RunDataError(f"{where}: premise {', '.join(bad)} must be text")
     if not isinstance(summary["segments"], dict):
         raise RunDataError(f"{where}: segments must be an object")
     for name, seg in summary["segments"].items():

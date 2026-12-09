@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .config import Scenario
 from .llm import LLM
+from .report import md_cell
 from .simulation import RunResult, Simulation
 
 
@@ -78,7 +79,7 @@ def table(sc: Scenario, results: list[RunResult]) -> str:
         label = r.premise.label if r.premise else "baseline"
         text = (r.premise.text[:70] + "…") if r.premise and len(r.premise.text) > 70 else (r.premise.text if r.premise else "—")
         rows.append(f"| {i} | {label} | {s['final_support']:.0%} | {s['support_delta']:+.0%} | {s['final_oppose']:.0%} "
-                    f"| {s['exposure']:.0%} | {s['final_polarization']:.2f} | {text} |")
+                    f"| {s['exposure']:.0%} | {s['final_polarization']:.2f} | {md_cell(text)} |")
     return (f"# Zerkalo™ comparison — {sc.name}\n\nGoal: **{sc.goal}** support for: {sc.proposition}\n\n"
             "| Rank | Variant | Support | Δ | Oppose | Exposure | Polarization | Premise |\n|---|---|---|---|---|---|---|---|\n"
             + "\n".join(rows) + "\n")

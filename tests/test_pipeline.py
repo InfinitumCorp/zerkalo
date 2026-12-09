@@ -321,3 +321,28 @@ def test_report_rejects_wrongly_typed_run_files(tmp_path, capsys, fname, mutate,
     assert main(["report", str(out), "--mock"]) == 2
     err = capsys.readouterr().err
     assert msg in err and "Traceback" not in err
+
+
+def test_markdown_tables_survive_pipes_and_newlines(tmp_path):
+    from zerkalo.report import md_cell
+    assert md_cell("a | b\nc") == r"a \| b c"
+    sc = small()
+    sc.proposition = "Close the street | on weekends\nfor good"
+    sc.premise = Premise(label="P", text="Line one\n\nline | two")
+    run(compare(sc, MockLLM(), tmp_path / "cmp"))
+    rows = [l for l in (tmp_path / "cmp" / "comparison.md").read_text(encoding="utf-8").splitlines() if l.startswith("| ")]
+    assert len(rows) >= 3 and all(r.replace(r"\|", "").count("|") == 9 for r in rows)
+    out = tmp_path / "cmp" / "P"
+    assert main(["report", str(out), "--mock"]) == 0
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert r"Close the street \| on weekends for good" in md and r"Line one line \| two" in md
+
+
+def test_report_rejects_non_text_premise_fields(tmp_path, capsys):
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    data = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    data["premise"] = {"label": "A", "text": 5}
+    (out / "summary.json").write_text(json.dumps(data), encoding="utf-8")
+    assert main(["report", str(out), "--mock"]) == 2
+    err = capsys.readouterr().err
+    assert "premise text must be text" in err and "Traceback" not in err

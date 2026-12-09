@@ -37,9 +37,14 @@ Fill every field. narrative: 3-6 short paragraphs of Markdown explaining how opi
     return await llm.structured(SYSTEM, prompt, ForecastReport, role="analyst", hint={"metrics": summary})
 
 
+def md_cell(value) -> str:
+    """Text safe inside one Markdown table cell: no row-breaking newlines or column-splitting pipes."""
+    return " ".join(str(value).split()).replace("|", r"\|")
+
+
 def to_markdown(summary: dict, fc: ForecastReport) -> str:
     bl = lambda xs: "\n".join(f"- {x}" for x in xs) or "- —"
-    segs = "\n".join(f"| {k} | {v['n']} | {v['initial']:+.2f} | {v['final']:+.2f} | {v['final'] - v['initial']:+.2f} |"
+    segs = "\n".join(f"| {md_cell(k)} | {v['n']} | {v['initial']:+.2f} | {v['final']:+.2f} | {v['final'] - v['initial']:+.2f} |"
                      for k, v in summary["segments"].items())
     pr = summary["premise"] or {}
     return f"""# Zerkalo™ forecast — {summary['scenario']}
@@ -48,8 +53,8 @@ def to_markdown(summary: dict, fc: ForecastReport) -> str:
 
 | | |
 |---|---|
-| Proposition | {summary['proposition']} |
-| Premise ({pr.get('label', '—')}) | {pr.get('text', '— (baseline, no premise)')} |
+| Proposition | {md_cell(summary['proposition'])} |
+| Premise ({md_cell(pr.get('label', '—'))}) | {md_cell(pr.get('text', '— (baseline, no premise)'))} |
 | Support | {summary['baseline_support']:.0%} → **{summary['final_support']:.0%}** ({summary['support_delta']:+.0%}) |
 | Oppose (final) | {summary['final_oppose']:.0%} |
 | Exposure to premise | {summary['exposure']:.0%} |
