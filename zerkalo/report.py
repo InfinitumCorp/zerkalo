@@ -19,11 +19,15 @@ SYSTEM = (
 
 
 async def write_forecast(summary: dict, timeline: list[dict], world: dict, llm: LLM) -> ForecastReport:
+    # world.json is context for the analyst, not metrics: tolerate a damaged one rather than abort the report.
+    lines = world.get("fault_lines")
+    fault_lines = "; ".join(str(x) for x in lines if x is not None) if isinstance(lines, list) else str(lines or "")
+    world_summary = world.get("summary") if isinstance(world.get("summary"), str) else ""
     curve = ", ".join(f"r{t['round']}: {t['support']:.0%}/{t['oppose']:.0%}" for t in timeline)
     prompt = f"""Write the forecast for this run.
 
-World: {world.get('summary', '')}
-Fault lines: {'; '.join(world.get('fault_lines', []))}
+World: {world_summary}
+Fault lines: {fault_lines}
 
 Proposition: {summary['proposition']}  (client goal: {summary['goal']} support)
 Premise tested: {json.dumps(summary['premise'], ensure_ascii=False)}

@@ -534,3 +534,13 @@ def test_llm_actions_only_touch_posts_in_the_feed_and_text_is_bounded():
     assert clean.target_post_id is None and len(clean.text) == MAX_TEXT and len(clean.reasoning) == 300
     assert Simulation._sanitise(act.model_copy(update={"target_post_id": 3, "text": "   "}), feed).target_post_id == 3
     assert Simulation._sanitise(act.model_copy(update={"text": "   "}), feed).text is None
+
+
+@pytest.mark.parametrize("damage", [{"fault_lines": [1, None, "x"]}, {"fault_lines": "one line"}, {"summary": None},
+                                    {"fault_lines": None}])
+def test_report_tolerates_damaged_world_context(tmp_path, damage):
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    world = json.loads((out / "world.json").read_text(encoding="utf-8"))
+    world.update(damage)
+    (out / "world.json").write_text(json.dumps(world), encoding="utf-8")
+    assert main(["report", str(out), "--mock"]) == 0
