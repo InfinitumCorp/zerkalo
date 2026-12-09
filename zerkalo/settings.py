@@ -44,7 +44,10 @@ def load_settings(*, strict: bool = False) -> Settings:
     if not path.is_file():
         return Settings()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_text(encoding="utf-8")
+        if not raw.strip():  # an empty file (created by hand, or truncated) holds no settings
+            return Settings()
+        data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError("settings file must be a JSON object")
         if "geo_routing" not in data:
@@ -63,7 +66,13 @@ def load_settings(*, strict: bool = False) -> Settings:
 def save_settings(settings: Settings) -> Path:
     path = settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"geo_routing": settings.geo_routing}, indent=2) + "\n", encoding="utf-8")
+    # Write beside the target and swap in, so an interrupted save never leaves a half-written file.
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        tmp.write_text(json.dumps({"geo_routing": settings.geo_routing}, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return path
 
 

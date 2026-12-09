@@ -19,6 +19,7 @@ from .report import generate
 from .rundata import RunDataError
 from .settings import (
     GeoSettingsError,
+    Settings,
     geo_routing_enabled,
     load_settings,
     save_settings,
@@ -227,8 +228,15 @@ async def cmd_interview(a) -> int:
 
 
 def cmd_settings(a) -> int:
-    current = load_settings(strict=True)
     path = settings_path()
+    try:
+        current = load_settings(strict=True)
+    except GeoSettingsError as e:
+        if a.geo_routing is None:
+            raise
+        # Choosing a value is how a person repairs an unreadable file (it holds only this switch).
+        print(f"warning: {e}; replacing it", file=sys.stderr)
+        current = Settings()
     if a.geo_routing is not None:
         current.geo_routing = a.geo_routing
         path = save_settings(current)

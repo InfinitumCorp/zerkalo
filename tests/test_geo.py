@@ -330,3 +330,18 @@ def test_saved_run_annotation_skips_undecodable_files(tmp_path, monkeypatch):
     annotate_saved_run(tmp_path)
     data = json.loads((tmp_path / "geo.json").read_text(encoding="utf-8"))
     assert [m["value"] for m in data["matches"]] == ["www.example.com"]
+
+
+def test_settings_command_repairs_an_unreadable_file(capsys):
+    from zerkalo.settings import settings_path
+
+    path = settings_path()
+    path.write_text("", encoding="utf-8")  # empty file: simply no settings yet
+    assert main(["settings"]) == 0 and "cyber geo-routing: off" in capsys.readouterr().out
+    path.write_text("{broken", encoding="utf-8")
+    assert main(["settings"]) == 2  # viewing still reports the damage
+    capsys.readouterr()
+    assert main(["settings", "--no-geo-routing"]) == 0  # choosing a value rewrites it
+    assert "replacing it" in capsys.readouterr().err
+    assert json.loads(path.read_text(encoding="utf-8")) == {"geo_routing": False}
+    assert not list(path.parent.glob(".*.tmp"))
