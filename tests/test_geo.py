@@ -310,3 +310,12 @@ def test_cidr_with_omitted_zero_prefix_is_default_route():
     # GeoIP{country_code="ZZ", cidr=[CIDR{ip=0.0.0.0}]} with prefix 0 omitted, as proto3 encodes it
     data = bytes.fromhex("0a0c0a025a5a12060a0400000000")
     assert parse_geoip(data).country("8.8.8.8") == "ZZ"
+
+
+def test_lockfile_refuses_non_https_urls(tmp_path):
+    lock = _lock(tmp_path, "geoip.dat", "ab" * 32)
+    data = json.loads(lock.read_text(encoding="utf-8"))
+    data["datasets"][0]["url"] = "file:///etc/passwd"
+    lock.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="https"):
+        load_lock(lock)
