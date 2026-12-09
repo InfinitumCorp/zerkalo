@@ -172,7 +172,8 @@ class GoogleRouter:
         self._cool: dict[str, float] = {}
 
     def candidates(self, tier: str) -> list[str]:
-        pin = os.environ.get("GEMINI_FAST_MODEL" if tier == "fast" else "GEMINI_SMART_MODEL")
+        # Stripped like the keys: a pasted trailing newline would pin a model id that never exists.
+        pin = (os.environ.get("GEMINI_FAST_MODEL" if tier == "fast" else "GEMINI_SMART_MODEL") or "").strip()
         listing = self._listing()
         ranked = rank_models(listing, tier) if listing else self._static()
         order = ([pin] if pin else []) + [m for m in ranked if m != pin]
@@ -184,8 +185,10 @@ class GoogleRouter:
         if raw:
             try:
                 v = json.loads(raw)
-                if isinstance(v, list) and all(isinstance(x, str) for x in v) and v:
-                    return v
+                if isinstance(v, list) and all(isinstance(x, str) for x in v):
+                    ids = [x.strip() for x in v if x.strip()]
+                    if ids:
+                        return ids
             except ValueError:
                 pass
         return list(STATIC_FALLBACK)

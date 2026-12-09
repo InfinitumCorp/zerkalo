@@ -235,3 +235,16 @@ def test_off_schema_or_empty_answer_tries_the_next_google_model_first():
     assert fb.calls == 0 and len(set(seen)) == 3 and g.usage.calls == 3
     first, second = seen[0], seen[1]
     assert first not in g.router.candidates("fast") and second not in g.router.candidates("fast")  # both cooled
+
+
+def test_model_pins_and_static_list_are_whitespace_stripped(monkeypatch):
+    def bad_get(u, h):
+        raise OSError("down")
+
+    monkeypatch.setenv("GEMINI_MODELS_JSON", r'["  m-one\n", "", "m-two"]')
+    monkeypatch.setenv("GEMINI_FAST_MODEL", "m-pinned\r\n")
+    router = GoogleRouter(key="k", get=bad_get)
+    assert router.candidates("fast") == ["m-pinned", "m-one", "m-two"]
+    monkeypatch.setenv("GEMINI_FAST_MODEL", "   ")
+    monkeypatch.setenv("GEMINI_MODELS_JSON", '["", " "]')  # nothing usable: built-in list
+    assert router.candidates("fast") and "" not in router.candidates("fast")
