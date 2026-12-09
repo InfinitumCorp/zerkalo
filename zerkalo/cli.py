@@ -305,7 +305,9 @@ def cmd_init(a) -> int:
     # `init .` has no d.name; quote the name so folders like "yes" or "2026" stay YAML strings.
     name = d.resolve().name or "my-scenario"
     f.write_text(SCENARIO_TEMPLATE.format(name=json.dumps(name, ensure_ascii=False)), encoding="utf-8")
-    (d / "seed" / "brief.md").write_text("# Seed material\n\nPaste news, research and context here.\n", encoding="utf-8")
+    brief = d / "seed" / "brief.md"
+    if not brief.exists():  # seed material the user already gathered must survive `init`
+        brief.write_text("# Seed material\n\nPaste news, research and context here.\n", encoding="utf-8")
     print(f"created {f}")
     return 0
 

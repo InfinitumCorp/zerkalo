@@ -279,6 +279,15 @@ def test_init_scenarios_always_load_and_file_errors_are_clean(tmp_path, monkeypa
     assert err.startswith("file error") and "Traceback" not in err
 
 
+def test_init_keeps_existing_seed_material(tmp_path):
+    brief = tmp_path / "camp" / "seed" / "brief.md"
+    brief.parent.mkdir(parents=True)
+    brief.write_text("my research notes", encoding="utf-8")
+    assert main(["init", str(tmp_path / "camp")]) == 0
+    assert brief.read_text(encoding="utf-8") == "my research notes"
+    assert (tmp_path / "camp" / "scenario.yaml").exists()
+
+
 def test_compare_labels_must_be_portable_and_unique_ignoring_case(tmp_path):
     from zerkalo.compare import check_labels
 
