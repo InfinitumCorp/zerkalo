@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .llm import LLM
 from .rundata import AGENT_KEYS, RunDataError, _is_number, read_json, require_keys
+from .schemas import scrub
 
 
 def load_agent(run_path: Path, agent_id: int) -> dict:
@@ -56,5 +57,7 @@ async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM, agen
     # last MAX_EXCHANGES. History alternates user/assistant and ends on the new question,
     # so an odd-length tail still starts with a user turn.
     recent = history[-(2 * MAX_EXCHANGES - 1):]
-    return await llm.text(system_for(agent, sc["proposition"]), recent, role="analyst",
-                          hint={"name": agent["name"], "stance": agent["stance"]})
+    reply = await llm.text(system_for(agent, sc["proposition"]), recent, role="analyst",
+                           hint={"name": agent["name"], "stance": agent["stance"]})
+    # Free text skips the schemas' scrub; a lone surrogate would break the next turn's request.
+    return scrub(reply)

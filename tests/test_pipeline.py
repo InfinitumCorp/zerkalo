@@ -641,6 +641,20 @@ def test_interview_sends_only_recent_exchanges(tmp_path):
     assert sent[0][0]["role"] == "user" and sent[0][-1]["content"] == "last"
 
 
+
+def test_interview_reply_lone_surrogate_is_replaced(tmp_path):
+    from zerkalo.interview import ask
+
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+
+    class Odd:
+        async def text(self, system, messages, *, role, hint=None):
+            return "half an emoji " + chr(0xD83D)
+
+    reply = run(ask(out, 0, [{"role": "user", "content": "hi"}], Odd()))
+    assert reply == "half an emoji �"
+    reply.encode("utf-8")
+
 def test_report_rerun_failure_leaves_previous_report_whole(tmp_path, monkeypatch):
     import zerkalo.report as report_mod
 
