@@ -63,4 +63,8 @@ def load_public(run_path: str | Path) -> Public:
     seed, proposition = saved.get("random_seed"), saved.get("proposition")
     if type(seed) is not int or not isinstance(proposition, str):
         raise RunDataError(f"{scenario_path} is missing: random_seed or proposition")
-    return Public(world, agents, seed, proposition)
+    # A run that itself reused a public built its graph from that public's seed, not its own.
+    graph_seed = saved.get("graph_seed", seed)
+    if type(graph_seed) is not int:
+        raise RunDataError(f"{scenario_path}: graph_seed must be a whole number")
+    return Public(world, agents, graph_seed, proposition)

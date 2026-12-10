@@ -100,6 +100,7 @@ class RunResult:
     seed: int = 0
     replicates: list[dict] = field(default_factory=list)  # summaries of the same run on further seeds
     spread: dict | None = None  # how the premise travelled; None for a no-premise baseline
+    graph_seed: int | None = None  # what the follow graph was built from, when not the scenario's random_seed
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -171,7 +172,10 @@ class RunResult:
         # Each file is swapped in whole: an interrupted save must not leave a truncated summary.json
         # (or agents.json) that `report` and `interview` later refuse as damaged JSON.
         dump = lambda name, obj: write_text_atomic(d / name, json.dumps(obj, ensure_ascii=False, indent=2))
-        dump("scenario.json", json.loads(self.scenario.model_dump_json(exclude={"base_dir", "geo_routing"})))
+        saved = json.loads(self.scenario.model_dump_json(exclude={"base_dir", "geo_routing"}))
+        if self.graph_seed is not None and self.graph_seed != self.scenario.random_seed:
+            saved["graph_seed"] = self.graph_seed  # a reused public keeps its own graph; `--public` needs it back
+        dump("scenario.json", saved)
         dump("world.json", self.world.model_dump())
         dump("agents.json", [a.to_dict() for a in self.agents])
         dump("timeline.json", self.timeline)
@@ -196,6 +200,7 @@ class Simulation:
         self.world: WorldModel | None = None
         self.agents: list[Agent] = []
         self.graph: nx.DiGraph | None = None
+        self.graph_seed: int | None = None
         # Tokens the world and persona calls cost; counted in this simulation's own run, not in forks
         # (compare's variants share one setup, which would otherwise be counted once per variant).
         self.setup_usage: dict[str, int] = {}
@@ -205,7 +210,8 @@ class Simulation:
         before = chain_usage(self.llm)
         self.world = await build_world(self.sc, self.llm)
         self.agents = await build_population(self.sc, self.world, self.llm)
-        self.graph = build_graph(self.agents, self.sc.random_seed)
+        self.graph_seed = self.sc.random_seed
+        self.graph = build_graph(self.agents, self.graph_seed)
         self.setup_usage = {k: v - before.get(k, 0) for k, v in chain_usage(self.llm).items()}
 
     async def prepare(self, public: "Public | None" = None) -> None:
@@ -214,12 +220,14 @@ class Simulation:
             await self.setup()
             return
         self.world, self.agents = public.world, copy.deepcopy(public.agents)
-        self.graph = build_graph(self.agents, public.graph_seed)
+        self.graph_seed = public.graph_seed
+        self.graph = build_graph(self.agents, self.graph_seed)
 
     def fork(self, premise: Premise | None) -> "Simulation":
         """Same world, same public, same graph, different premise (for A/B tests)."""
         s = Simulation(self.sc, self.llm, premise)
         s.world, s.graph, s.agents = self.world, self.graph, copy.deepcopy(self.agents)
+        s.graph_seed = self.graph_seed
         s.calls = self.calls  # a model that has answered for one variant is not dead for the next
         return s
 
@@ -308,7 +316,8 @@ class Simulation:
         usage = {k: v - before.get(k, 0) + self.setup_usage.get(k, 0) for k, v in after.items()}
         spread = premise_spread(posts, self.agents, exposed, g, pr.stance) if pr else None
         return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures,
-                         decisions=decisions_asked, last_error=last_error, seed=seed, spread=spread)
+                         decisions=decisions_asked, last_error=last_error, seed=seed, spread=spread,
+                         graph_seed=self.graph_seed)
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post]) -> list[Post]:

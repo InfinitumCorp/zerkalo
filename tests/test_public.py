@@ -58,6 +58,19 @@ def test_same_scenario_on_a_reused_public_is_the_same_run_without_setup_calls(ma
     assert "reusing a public of 60 agents (6 LLM-driven)" in capsys.readouterr().out
 
 
+def test_a_public_reused_twice_keeps_its_follow_graph(made, tmp_path):
+    f, run = made
+    f.write_text(YAML.replace("rounds: 3", "rounds: 3\nrandom_seed: 99"), encoding="utf-8")
+    assert main(["run", str(f), "--mock", "--public", str(run), "--out", str(tmp_path / "second")]) == 0
+    (second,) = (tmp_path / "second").iterdir()
+    assert load_public(second).graph_seed == load_public(run).graph_seed == 7
+    assert main(["run", str(f), "--mock", "--public", str(second), "--out", str(tmp_path / "third")]) == 0
+    (third,) = (tmp_path / "third").iterdir()
+    assert read(third / "timeline.json") == read(second / "timeline.json")
+    assert (third / "posts.jsonl").read_bytes() == (second / "posts.jsonl").read_bytes()
+    assert load_public(third).graph_seed == 7
+
+
 def test_loaded_people_start_over(made):
     _, run = made
     public = load_public(run)
@@ -96,6 +109,7 @@ def damaged(run, name, change):
     ("agents.json", lambda d: d[0].update(activity="often"), "0.activity"),
     ("world.json", lambda d: d.pop("segments"), "segments"),
     ("scenario.json", lambda d: d.pop("random_seed"), "random_seed"),
+    ("scenario.json", lambda d: d.update(graph_seed="7"), "graph_seed"),
 ])
 def test_damaged_run_folder_is_named(made, name, change, message):
     _, run = made
