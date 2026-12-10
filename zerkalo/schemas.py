@@ -63,6 +63,14 @@ class Stakeholder(_ModelOutput):
     role: str
     likely_position: str
 
+    @model_validator(mode="before")
+    @classmethod
+    def _lenient(cls, data: Any) -> Any:
+        """A stakeholder with an unknown (null) role or position failed the whole world model."""
+        if isinstance(data, dict):
+            data = {**data, **{k: "" for k in ("role", "likely_position") if k in data and data[k] is None}}
+        return data
+
 
 class Segment(_ModelOutput):
     name: str

@@ -358,3 +358,12 @@ def test_world_and_report_text_lists_given_as_string_or_null_are_accepted():
     with pytest.raises(Exception):
         ForecastReport(headline="h", predicted_outcome="p", confidence="low", key_drivers=5, resistant_groups=[],
                        tipping_points=[], risks=[], recommended_adjustments=[], narrative="n")
+
+
+def test_stakeholder_with_null_role_or_position_is_accepted():
+    from zerkalo.schemas import Stakeholder
+
+    st = Stakeholder(name="Mayor", role=None, likely_position=None)
+    assert (st.role, st.likely_position) == ("", "")
+    with pytest.raises(Exception):
+        Stakeholder(name=None, role="r", likely_position="p")
