@@ -19,7 +19,7 @@ from typing import Any
 
 KINDS = ("openai", "anthropic", "gemini")
 GOOGLE_PRIORITY = 10
-_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _KEY_FIELDS = {"apikey", "api_key", "key", "token", "secret", "password", "authorization"}
 _SECRET_HEADERS = {"authorization", "x-api-key", "api-key", "x-goog-api-key", "proxy-authorization"}
 _KNOWN = {"name", "kind", "baseurl", "apikeyenv", "smart", "fast", "priority", "headers", "enabled"}
@@ -69,8 +69,10 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
         raise ValueError("name is required (letters, digits, . _ -)")
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
-    env = raw.get("apiKeyEnv") or ""
-    if env and not _ENV_NAME.match(str(env)):
+    # Stripped and matched whole: a pasted "MY_KEY" plus newline passed `^…$` (which matches before
+    # a final newline) and then named no variable, so the provider was silently dropped for want of a key.
+    env = str(raw.get("apiKeyEnv") or "").strip()
+    if env and not _ENV_NAME.fullmatch(env):
         raise ValueError("apiKeyEnv must be an environment variable NAME, not a key")
     headers = raw.get("headers") or {}
     if not isinstance(headers, dict) or not all(isinstance(v, str) for v in headers.values()):
@@ -92,7 +94,7 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
         raise ValueError("priority must be a number") from None
     if not math.isfinite(prio):
         raise ValueError("priority must be a finite number")
-    return ProviderSpec(name, kind, base, str(env), _models(raw.get("smart"), "smart"),
+    return ProviderSpec(name, kind, base, env, _models(raw.get("smart"), "smart"),
                         _models(raw.get("fast"), "fast"), prio, dict(headers))
 
 

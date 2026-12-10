@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
 from pydantic import BaseModel
 
 from zerkalo.config import Models
@@ -402,3 +403,15 @@ def test_null_message_counts_usage_and_content_parts_are_joined(monkeypatch):
     parts = {"choices": [{"message": {"content": [{"type": "text", "text": "h"}, {"type": "text", "text": "i"}]}}]}
     llm = ConfiguredLLM(spec(OPENAI, monkeypatch), M, Base(), post=lambda u, h, b: parts)
     assert asyncio.run(llm.text("s", [{"role": "user", "content": "q"}], role="agent")) == "hi"
+
+
+def test_api_key_env_name_is_stripped_and_matched_whole(monkeypatch):
+    from zerkalo.provider_config import parse_entry
+
+    monkeypatch.setenv("MY_KEY", "sk-abc")
+    for env in ("MY_KEY\n", " MY_KEY ", "\tMY_KEY\r\n"):  # pasted from a shell or .env
+        spec = parse_entry({"name": "p", "kind": "openai", "baseUrl": "https://x.test", "apiKeyEnv": env})
+        assert spec.api_key_env == "MY_KEY" and spec.key == "sk-abc"
+    for env in ("MY KEY", "MY_KEY\nOTHER", "1KEY"):
+        with pytest.raises(ValueError, match="apiKeyEnv"):
+            parse_entry({"name": "p", "kind": "openai", "baseUrl": "https://x.test", "apiKeyEnv": env})
