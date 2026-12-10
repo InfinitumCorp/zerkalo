@@ -162,7 +162,8 @@ async def sweep(sc: Scenario, llm: LLM, out_dir: Path, param: str, values: list,
                 seeds: int = 1, progress=None, public: Public | None = None,
                 done: dict[str, RunResult] | None = None) -> dict:
     """Run the baseline and one variant per value; write sweep.md and sweep.json; return the curve.
-    ``done``: runs a stopped sweep already finished, by folder name (see ``resume``)."""
+    ``done``: runs a stopped sweep already finished, by folder name (see ``resume``); any seeds they
+    are short of are added."""
     premise = check_sweep(sc, param, values, label, seeds)
     out_dir = ensure_dir(Path(out_dir))
     base = Simulation(sc, llm)
@@ -170,13 +171,18 @@ async def sweep(sc: Scenario, llm: LLM, out_dir: Path, param: str, values: list,
 
     have = dict(done or {})
 
+    def complete(name: str) -> bool:
+        return name in have and len(supports(have[name])) >= seeds
+
     async def replay(p: Premise | None, name: str) -> RunResult:
-        if name in have:
+        if complete(name):
             return have[name]
         if progress:
             progress(name)
-        res = await run_seeds(base.fork(p), seeds)
-        res.save(variant_dir(out_dir, name))
+        dest = variant_dir(out_dir, name)
+        # A stop between seeds still saves the ones that ran, for --resume to build on.
+        res = await run_seeds(base.fork(p), seeds, earlier=have.get(name), on_stop=lambda r: r.save(dest))
+        res.save(dest)
         return res
 
     baseline = await replay(None, "baseline")
@@ -189,8 +195,9 @@ async def sweep(sc: Scenario, llm: LLM, out_dir: Path, param: str, values: list,
         # A resumed sweep may also hold values listed after the one that stopped it.
         ran = dict(points)
         for v in values:
-            if v not in ran and (res := have.get(point(premise, param, v).label)):
-                ran[v] = res
+            name = point(premise, param, v).label
+            if v not in ran and complete(name):
+                ran[v] = have[name]
         points = [(v, ran[v]) for v in values if v in ran]
         if points:
             try:

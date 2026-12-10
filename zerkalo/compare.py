@@ -77,7 +77,8 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
                   seeds: int = 1, public: Public | None = None,
                   done: dict[str, RunResult] | None = None) -> list[RunResult]:
     """``done``: runs a stopped comparison already finished, by label (see ``resume``); they are
-    compared as they are and not run again. ``public`` must then be the one they were made with."""
+    not run again, except for any seeds they are short of. ``public`` must then be the one they were
+    made with."""
     check_seeds(seeds)
     check_labels(sc, out_dir, include_baseline)
     base = Simulation(sc, llm)
@@ -85,23 +86,27 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
     planned = plan(sc, include_baseline)
     have = {label: r for label, _ in planned if (r := (done or {}).get(label))}
 
+    def complete(label: str) -> bool:
+        return label in have and len(supports(have[label])) >= seeds
+
     def finished() -> list[RunResult]:
-        return [have[label] for label, _ in planned if label in have]
+        return [have[label] for label, _ in planned if complete(label)]
 
     try:
         for label, p in planned:
-            if label in have:
+            if complete(label):
                 continue
             dest = variant_dir(out_dir, label)
             if progress:
                 progress(label)
-            res = await run_seeds(base.fork(p), seeds)
+            # A stop between seeds still saves the ones that ran, for --resume to build on.
+            res = await run_seeds(base.fork(p), seeds, earlier=have.get(label), on_stop=lambda r: r.save(dest))
             res.save(dest)
             have[label] = res
     except BaseException:  # includes Ctrl+C: the finished variants were paid for, so still compare them
-        if have:
+        if finished():
             try:
-                write(sc, finished(), out_dir, missing=[label for label, _ in planned if label not in have])
+                write(sc, finished(), out_dir, missing=[label for label, _ in planned if not complete(label)])
             except OSError:
                 pass  # the error that stopped the run is the one to report
         raise

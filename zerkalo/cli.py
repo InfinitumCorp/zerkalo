@@ -12,7 +12,7 @@ from pathlib import Path
 from . import __version__
 from .compare import check_labels, compare, plan, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
-from .ensemble import MAX_SEEDS, fallback_note, run_seeds, total_decisions, total_failures
+from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decisions, total_failures
 from .estimate import estimate
 from .export import export_run
 from .geo import announce, annotate_saved_run
@@ -162,8 +162,13 @@ def _resume(a, sc, planned, table: str, other: str):
         raise RunDataError(f"--resume: {path} holds {other}, not {table}; use the command that made it")
     done, public = load_finished(sc, path, planned, a.seeds)
     left = [label for label, _ in planned if label not in done]
-    print(f"· resuming {path}: keeping {len(done)} finished run(s) ({', '.join(done)}), "
-          f"{f'running {len(left)} more' if left else 'nothing left to run'}")
+    short = [label for label, res in done.items() if len(supports(res)) < a.seeds]
+    kept = [label for label in done if label not in short]
+    todo = [f"running {len(left)} more"] if left else []
+    if short:
+        todo.append(f"adding seeds to {len(short)} ({', '.join(short)})")
+    names = f" ({', '.join(kept)})" if kept else ""
+    print(f"· resuming {path}: keeping {len(kept)} finished run(s){names}, {', '.join(todo) or 'nothing left to run'}")
     return path, done, public
 
 
@@ -211,8 +216,15 @@ async def cmd_run(a) -> int:
         print(f"· populated {len(sim.agents)} agents ({sum(x.is_llm for x in sim.agents)} LLM-driven), "
               f"{sim.graph.number_of_edges()} follow ties")
     print("· rehearsing:")
+
+    def keep_finished_seeds(partial) -> None:
+        saved = partial.save(run_dir(a.out, sc))
+        print(f"stopped early; the run is saved with the {len(supports(partial))} of {a.seeds} seeds that "
+              f"finished: {saved}\nWrite its forecast with: zerkalo report {saved}", file=sys.stderr)
+
     res = await run_seeds(sim, a.seeds, progress=_progress,
-                          on_seed=lambda seed: print(f"· replaying on seed {seed} …", flush=True))
+                          on_seed=lambda seed: print(f"· replaying on seed {seed} …", flush=True),
+                          on_stop=keep_finished_seeds)
     out = res.save(run_dir(a.out, sc))
     announce(out, sc)
     print("· reading the forecast …", flush=True)
@@ -255,8 +267,10 @@ async def cmd_compare(a) -> int:
     geo_routing_enabled(sc)
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
     done = {}
+    unchanged: set[str] = set()  # resumed runs that get no new seeds, so a report of theirs still holds
     if a.resume is not None:
         out, done, public = _resume(a, sc, plan(sc), "comparison.md", "sweep.md")
+        unchanged = {label for label, res in done.items() if len(supports(res)) >= a.seeds}
         llm = make_llm(sc.models, a.mock, sc.random_seed)
     else:
         public = _public(a, sc)
@@ -277,7 +291,7 @@ async def cmd_compare(a) -> int:
     if a.report:
         for r in results:
             run_path = out / (r.premise.label if r.premise else "baseline")
-            kept = (r.premise.label if r.premise else "baseline") in done
+            kept = (r.premise.label if r.premise else "baseline") in unchanged
             if kept and (run_path / "forecast.json").is_file():
                 continue  # its report was already paid for
             try:

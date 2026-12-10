@@ -22,11 +22,16 @@ def check_seeds(seeds: int) -> None:
 
 
 async def run_seeds(sim: Simulation, seeds: int = 1, progress: Callable[[dict], None] | None = None,
-                    on_seed: Callable[[int], None] | None = None) -> RunResult:
+                    on_seed: Callable[[int], None] | None = None, earlier: RunResult | None = None,
+                    on_stop: Callable[[RunResult], None] | None = None) -> RunResult:
     """Run ``sim`` on the scenario's seed, then replay it on the next ``seeds - 1`` seeds.
 
     Returns the first run; the summaries of the others are in its ``replicates``.
     ``progress`` follows the first run round by round, ``on_seed`` announces each replay.
+    ``earlier``: the same experiment as saved with fewer seeds; only the missing ones are run and
+    added to it (``sim`` must not have been run).
+    ``on_stop``: called with the seeds that did finish when a replay is stopped (Ctrl+C, an error),
+    so that paid-for results can be saved.
     """
     check_seeds(seeds)
     if sim.world is None:
@@ -34,14 +39,22 @@ async def run_seeds(sim: Simulation, seeds: int = 1, progress: Callable[[dict], 
     # Copied before the first run: running moves the agents' stances, and a replay that started
     # from there would be a continuation of the debate, not a second sample of it.
     untouched = sim.fork(sim.premise) if seeds > 1 else None
-    res = await sim.run(progress=progress)
-    for k in range(1, seeds):
-        seed = sim.sc.random_seed + k
-        if on_seed:
-            on_seed(seed)
-        replay = await untouched.fork(sim.premise).run(run_seed=seed)
-        res.replicates.append(replay.summary())
-        res.last_error = replay.last_error or res.last_error
+    res = earlier if earlier is not None else await sim.run(progress=progress)
+    try:
+        for k in range(1 + len(res.replicates), seeds):
+            seed = sim.sc.random_seed + k
+            if on_seed:
+                on_seed(seed)
+            replay = await untouched.fork(sim.premise).run(run_seed=seed)
+            res.replicates.append(replay.summary())
+            res.last_error = replay.last_error or res.last_error
+    except BaseException:  # includes Ctrl+C
+        if on_stop:
+            try:
+                on_stop(res)
+            except OSError:
+                pass  # the error that stopped the run is the one to report
+        raise
     return res
 
 

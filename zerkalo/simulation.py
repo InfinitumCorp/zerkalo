@@ -180,10 +180,12 @@ class RunResult:
         dump("agents.json", [a.to_dict() for a in self.agents])
         dump("timeline.json", self.timeline)
         summary = self.summary()
-        dump("summary.json", summary)
+        # Before summary.json, which says whether to look for it: a save over an earlier one (seeds
+        # added on --resume) that is interrupted between the two must stay readable.
         if self.replicates:
             first = {k: v for k, v in summary.items() if k != "ensemble"}
             dump("replicates.json", [first, *self.replicates])
+        dump("summary.json", summary)
         write_text_atomic(d / "posts.jsonl", "".join(json.dumps(asdict(p), ensure_ascii=False) + "\n" for p in self.posts))
         maybe_annotate(d, self.scenario, self.posts)
         return d

@@ -8,6 +8,7 @@ from zerkalo import cli, compare as compare_mod, sweep as sweep_mod
 from zerkalo.cli import main
 from zerkalo.llm import MockLLM, ZerkaloLLMError
 from zerkalo.schemas import AgentAction, ForecastReport, PersonaBatch, WorldModel
+from zerkalo.simulation import Simulation
 
 YAML = """name: x
 proposition: Close the ring road
@@ -155,7 +156,6 @@ def test_stopping_again_during_a_resume_keeps_every_finished_point(scenario, tmp
     ("rounds: 3", "rounds: 4", [], "rounds was 3, is now 4"),
     ("ring road", "metro fare", [], "proposition was"),
     ("first message", "edited message", [], "different premise"),
-    ("name: x", "name: x", ["--seeds", "3"], "use --seeds 1"),
     ("name: x", "name: x", ["--rounds", "2"], "rounds was 3, is now 2"),
 ])
 def test_a_changed_experiment_is_not_resumed(scenario, tmp_path, asked, capsys, old, new, extra, message):
@@ -167,6 +167,109 @@ def test_a_changed_experiment_is_not_resumed(scenario, tmp_path, asked, capsys, 
     assert main(["compare", str(scenario), *extra, "--resume", str(folder)]) == 2
     assert message in capsys.readouterr().err
     assert asked == [] and {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
+
+
+def test_fewer_seeds_than_were_run_is_refused(scenario, tmp_path, asked, capsys):
+    assert main(["compare", str(scenario), "--seeds", "3", "--out", str(tmp_path / "o")]) == 0
+    folder = only_folder(tmp_path / "o")
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    asked.clear()
+    assert main(["compare", str(scenario), "--seeds", "2", "--resume", str(folder)]) == 2
+    assert "use --seeds 3" in capsys.readouterr().err
+    assert asked == [] and {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
+
+
+def saved_runs(folder):
+    """Every saved result in a compare or sweep folder, without the token counts."""
+    out = {}
+    for path in sorted(folder.rglob("*.json*")):
+        text = path.read_text(encoding="utf-8")
+        if path.name in ("summary.json", "replicates.json"):
+            data = json.loads(text)
+            for item in data if isinstance(data, list) else [data]:
+                item.pop("usage")
+            text = json.dumps(data, sort_keys=True)
+        out[path.relative_to(folder).as_posix()] = text
+    return out
+
+
+@pytest.mark.parametrize("command, first", [(["compare"], 1), (["compare"], 2), (["sweep", *SWEEP], 1)])
+def test_raising_seeds_on_resume_runs_only_the_new_ones(scenario, tmp_path, asked, capsys, command, first):
+    argv = [command[0], str(scenario), *command[1:]]
+    assert main([*argv, "--seeds", "3", "--out", str(tmp_path / "whole")]) == 0
+    whole = only_folder(tmp_path / "whole")
+    all_calls = asked.count(AgentAction)
+    asked.clear()
+    assert main([*argv, "--seeds", str(first), "--out", str(tmp_path / "part")]) == 0
+    folder = only_folder(tmp_path / "part")
+    first_calls = asked.count(AgentAction)
+    asked.clear()
+    capsys.readouterr()
+    assert main([*argv, "--seeds", "3", "--resume", str(folder)]) == 0
+    assert "adding seeds to" in capsys.readouterr().out
+    assert set(asked) == {AgentAction} and len(asked) == all_calls - first_calls
+    assert saved_runs(folder) == saved_runs(whole)
+
+
+def stop_on_call(monkeypatch, n: int):
+    """Raise Ctrl+C when the n-th simulation (counting every seed) is about to start."""
+    real, count = Simulation.run, [0]
+
+    async def limited(self, *a, **k):
+        count[0] += 1
+        if count[0] == n:
+            raise KeyboardInterrupt
+        return await real(self, *a, **k)
+
+    monkeypatch.setattr(Simulation, "run", limited)
+
+
+@pytest.mark.parametrize("command, stop_at", [(["compare"], 3), (["compare"], 5), (["sweep", *SWEEP], 3),
+                                              (["sweep", *SWEEP], 9)])
+def test_seeds_finished_before_a_stop_are_not_paid_for_twice(scenario, tmp_path, monkeypatch, asked, command,
+                                                             stop_at):
+    argv = [command[0], str(scenario), *command[1:], "--seeds", "3"]
+    assert main([*argv, "--out", str(tmp_path / "whole")]) == 0
+    whole = only_folder(tmp_path / "whole")
+    all_calls = asked.count(AgentAction)
+    asked.clear()
+    with monkeypatch.context() as m:
+        stop_on_call(m, stop_at)
+        assert main([*argv, "--out", str(tmp_path / "part")]) == 130
+    folder = only_folder(tmp_path / "part")
+    assert main([*argv, "--resume", str(folder)]) == 0
+    assert asked.count(AgentAction) == all_calls
+    assert saved_runs(folder) == saved_runs(whole)
+
+
+def test_a_variant_short_of_seeds_is_left_out_of_the_partial_table(scenario, tmp_path, monkeypatch):
+    argv = ["compare", str(scenario), "--seeds", "3"]
+    stop_on_call(monkeypatch, 5)  # the baseline's three seeds, then one of variant a
+    assert main([*argv, "--out", str(tmp_path / "o")]) == 130
+    folder = only_folder(tmp_path / "o")
+    data = read(folder / "comparison.json")
+    assert [v["label"] for v in data["variants"]] == ["baseline"] and data["missing"] == ["a", "b"]
+    assert read(folder / "a" / "summary.json").get("ensemble") is None  # one seed: saved as a single run
+
+
+def test_stopped_run_keeps_the_seeds_that_finished(scenario, tmp_path, monkeypatch, capsys):
+    stop_on_call(monkeypatch, 3)
+    assert main(["run", str(scenario), "--seeds", "4", "--out", str(tmp_path / "o")]) == 130
+    folder = only_folder(tmp_path / "o")
+    assert read(folder / "summary.json")["ensemble"]["seeds"] == 2
+    assert len(read(folder / "replicates.json")) == 2
+    err = capsys.readouterr().err
+    assert "2 of 4 seeds" in err and f"zerkalo report {folder}" in err
+    assert main(["report", str(folder), "--mock"]) == 0
+
+
+def test_resume_does_not_keep_a_report_once_seeds_were_added(scenario, tmp_path, asked):
+    argv = ["compare", str(scenario), "--report"]
+    assert main([*argv, "--out", str(tmp_path / "o")]) == 0
+    folder = only_folder(tmp_path / "o")
+    asked.clear()
+    assert main([*argv, "--seeds", "2", "--resume", str(folder)]) == 0
+    assert asked.count(ForecastReport) == 3
 
 
 def test_resume_refuses_the_wrong_folder(scenario, tmp_path, capsys):

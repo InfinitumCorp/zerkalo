@@ -1,9 +1,10 @@
 """Pick up a compare or sweep where it stopped: finished runs are read back, only the rest are run.
 
 A run folder is finished once its posts.jsonl exists (``RunResult.save`` writes it last). A finished
-run is only reused when it is the same experiment: the same premise, the same settings that steer the
-simulation and the same number of seeds. Anything else is refused rather than overwritten, because
-those results were paid for.
+run is only reused when it is the same experiment: the same premise and the same settings that steer
+the simulation. One saved with fewer seeds than asked for (stopped between seeds, or --seeds raised
+since) keeps them and gets the rest. Anything else is refused rather than overwritten, because those
+results were paid for.
 """
 
 from __future__ import annotations
@@ -93,8 +94,8 @@ def load_finished(sc: Scenario, folder: Path, planned: list[tuple[str, Premise |
         if res.premise != premise:
             raise RunDataError(f"cannot resume: {run_path} was run with a different premise than the scenario's "
                                f"{label!r}. Give the changed premise a new label, or start a new folder")
-        if (had := 1 + len(res.replicates)) != seeds:
-            raise RunDataError(f"cannot resume: {run_path} was run on {had} seed(s), not {seeds}; "
+        if (had := 1 + len(res.replicates)) > seeds:
+            raise RunDataError(f"cannot resume: {run_path} was run on {had} seed(s), more than {seeds}; "
                                f"use --seeds {had}")
         done[label] = res
         first = first or run_path
@@ -102,4 +103,6 @@ def load_finished(sc: Scenario, folder: Path, planned: list[tuple[str, Premise |
         raise RunDataError(f"nothing to resume: {folder} holds no finished run of this scenario's premises")
     public = load_public(first)
     public.check(sc)
+    for res in done.values():
+        res.graph_seed = public.graph_seed  # kept in scenario.json if the run is saved again
     return done, public
