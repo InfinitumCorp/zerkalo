@@ -15,12 +15,11 @@ import re
 import time
 from typing import Any
 
-from .google_ai import _EXCLUDE, GoogleAPIError, strip_thoughts
-from .llm import Role, Usage
+from .google_ai import _EXCLUDE, BAD_KEY_COOLDOWN, GoogleAPIError, strip_thoughts
+from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, read_capped, urlopen
 
 CACHE_SECONDS = 6 * 3600
 DEFAULT_COOLDOWN = 60.0
-BAD_KEY_COOLDOWN = 3600.0
 _SMALL = re.compile(r"mini|small|lite|flash|haiku|instant|nano|8b|7b", re.I)
 ANTHROPIC_VERSION = "2023-06-01"
 
@@ -32,15 +31,19 @@ def _request(method: str, url: str, headers: dict, body: dict | None = None) -> 
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=300) as res:
-            return json.loads(res.read())
+        with urlopen(req, timeout=300) as res:
+            return json.loads(read_capped(res))
     except urllib.error.HTTPError as e:
         ra = e.headers.get("Retry-After") if e.headers else None
         try:
             retry = float(ra) if ra else None
         except ValueError:
             retry = None
-        raise GoogleAPIError(e.code, e.read().decode("utf-8", "replace"), retry) from None
+        try:
+            body = e.read(MAX_ERROR_BODY_BYTES).decode("utf-8", "replace")
+        finally:
+            e.close()  # release the socket; a run with many failing calls otherwise leaks one per error
+        raise GoogleAPIError(e.code, body, retry) from None
 
 
 def _cooldown(e: GoogleAPIError) -> float:
@@ -51,7 +54,9 @@ def _cooldown(e: GoogleAPIError) -> float:
 
 def discover(spec: Any, get: Any) -> list[str]:
     """Ids from the provider's GET /models list (both OpenAI and Anthropic shape ``data[].id``)."""
-    data = get(f"{spec.base_url}/models", _auth(spec))
+    # Anthropic pages the list at 20 by default (oldest models could fill it); 1000 is its maximum.
+    query = "?limit=1000" if spec.kind == "anthropic" else ""
+    data = get(f"{spec.base_url}/models{query}", _auth(spec))
     ids = [str(m.get("id", "")) for m in data.get("data", []) if isinstance(m, dict)]
     return [i for i in ids if i and not _EXCLUDE.search(i)]
 
@@ -77,7 +82,8 @@ def anthropic_text(out: dict) -> str:
 
 
 def anthropic_usage(out: dict) -> dict:
-    u = out.get("usage", {})
+    u = out.get("usage")
+    u = u if isinstance(u, dict) else {}  # null usage must not discard a good answer
     return {"usage": {"prompt_tokens": u.get("input_tokens", 0), "completion_tokens": u.get("output_tokens", 0)}}
 
 
@@ -120,7 +126,8 @@ class ConfiguredLLM:
         self.usage = Usage()
 
     def candidates(self, role: Role) -> list[str]:
-        want = self.spec.fast if role == "agent" else self.spec.smart
+        # A provider that lists only one tier serves both roles with it, instead of never answering the other.
+        want = (self.spec.fast or self.spec.smart) if role == "agent" else (self.spec.smart or self.spec.fast)
         if want == "auto":
             want = self._auto(role)
         now = self._clock()
@@ -154,21 +161,28 @@ class ConfiguredLLM:
         choices = out.get("choices", [])
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             return None, out
-        content = choices[0].get("message", {}).get("content")
-        return (str(content) if content else None), out
+        msg = choices[0].get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, list):  # content-parts form: [{"type": "text", "text": "..."}]
+            content = "".join(p.get("text") or "" for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
+        return (content if isinstance(content, str) and content else None), out
 
-    async def _chat(self, role: Role, system: str, messages: list[dict], schema: dict | None) -> str | None:
+    async def _chat(self, role: Role, system: str, messages: list[dict], schema: dict | None,
+                    parse: Any = None) -> Any:
+        """First usable answer from this provider's candidate models, or None. ``parse``
+        turns the text into the result; when it raises (JSON that misses the schema) the
+        model is cooled like a failed call and the next candidate gets the request."""
         from .llm import _usage
 
         for model in self.candidates(role):
             try:
                 async with self.sem:
                     text, raw = await asyncio.to_thread(self._call, model, system, messages, schema)
+                self.usage.add(_usage(raw))  # a 200 is billed even when unusable (null message, only thoughts, bad JSON)
                 if text is not None:
                     cleaned = strip_thoughts(text)
                     if cleaned:
-                        self.usage.add(_usage(raw))
-                        return cleaned
+                        return parse(cleaned) if parse else cleaned
                 self._cool[model] = self._clock() + DEFAULT_COOLDOWN
             except GoogleAPIError as e:
                 self._cool[model] = self._clock() + _cooldown(e)
@@ -177,12 +191,10 @@ class ConfiguredLLM:
         return None
 
     async def structured(self, system, prompt, schema, *, role, hint=None):
-        text = await self._chat(role, system, [{"role": "user", "content": prompt}], schema.model_json_schema())
-        if text is not None:
-            try:
-                return schema.model_validate(json_from_text(text))
-            except Exception:  # noqa: BLE001 - bad JSON: let the next provider answer
-                pass
+        out = await self._chat(role, system, [{"role": "user", "content": prompt}], schema.model_json_schema(),
+                               parse=lambda text: schema.model_validate(json_from_text(text)))
+        if out is not None:
+            return out
         return await self.fallback.structured(system, prompt, schema, role=role, hint=hint)
 
     async def text(self, system, messages, *, role, hint=None):

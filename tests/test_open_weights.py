@@ -108,3 +108,136 @@ def test_transport_failure_becomes_zerkalo_error():
     llm = OpenWeightsLLM(Models(), url="http://m/v1", post=post)
     with pytest.raises(ZerkaloLLMError):
         run(llm.text("s", [{"role": "user", "content": "go"}], role="agent"))
+
+
+@pytest.mark.parametrize("body", [[1, 2], "text", None])
+def test_non_object_bodies_raise_zerkalo_error(body):
+    llm = make([], lambda b: body)
+    with pytest.raises(ZerkaloLLMError):
+        run(llm.text("s", [], role="agent"))
+
+
+@pytest.mark.parametrize("usage", [None, "n/a", {"prompt_tokens": None, "completion_tokens": "7"},
+                                   {"prompt_tokens": 2.5, "completion_tokens": -3}, {"prompt_tokens": True}])
+def test_odd_usage_blocks_never_crash(usage):
+    llm = make([], lambda b: {"choices": [{"message": {"content": "ok"}}], "usage": usage})
+    assert run(llm.text("s", [], role="agent")) == "ok"
+    assert llm.usage.calls == 1 and llm.usage.input_tokens == 0 and llm.usage.output_tokens == 0
+
+
+@pytest.mark.parametrize("url", ["file:///C:/Windows", "ftp://example.invalid/v1", "notaurl"])
+def test_non_http_server_url_is_refused_before_any_request(url):
+    llm = OpenWeightsLLM(Models(), url=url)
+    with pytest.raises(ZerkaloLLMError, match="must start with http"):
+        run(llm.text("s", [{"role": "user", "content": "q"}], role="agent"))
+
+
+def test_read_capped_refuses_oversized_bodies():
+    import io
+
+    from zerkalo.llm import read_capped
+
+    assert read_capped(io.BytesIO(b"12345"), limit=5) == b"12345"
+    with pytest.raises(ValueError, match="larger than 5 bytes"):
+        read_capped(io.BytesIO(b"123456"), limit=5)
+
+
+def test_endless_server_body_is_refused_not_read_whole(monkeypatch):
+    from zerkalo.llm import MAX_RESPONSE_BYTES
+
+    asked = []
+
+    class Endless:
+        def read(self, n=-1):
+            assert n != -1, "unbounded read of a server body"
+            asked.append(n)
+            return b" " * n
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    import zerkalo.llm as zl
+    monkeypatch.setattr(zl, "urlopen", lambda req, timeout=None: Endless())
+    llm = OpenWeightsLLM(Models(), url="http://m/v1")
+    with pytest.raises(ZerkaloLLMError, match="larger than"):
+        run(llm.text("s", [{"role": "user", "content": "q"}], role="agent"))
+    assert asked == [MAX_RESPONSE_BYTES + 1]
+
+
+def test_zerkalo_llm_is_normalised_and_unknown_values_refused(monkeypatch):
+    from zerkalo.llm import ClaudeLLM
+
+    monkeypatch.delenv("ZERKALO_OPEN_WEIGHTS_URL", raising=False)
+    for value in ("Open-Weights", "open-weights\r\n", "  OPEN-WEIGHTS "):
+        monkeypatch.setenv("ZERKALO_LLM", value)
+        assert isinstance(make_llm(Models(), False), OpenWeightsLLM), value
+    monkeypatch.setenv("ZERKALO_LLM", "ollama")  # a typo used to fall through to paid Claude
+    with pytest.raises(ZerkaloLLMError, match="ZERKALO_LLM must be"):
+        make_llm(Models(), False)
+    monkeypatch.setenv("ZERKALO_OPEN_WEIGHTS_URL", "http://m:11434/v1")
+    monkeypatch.setenv("ZERKALO_LLM", "Claude")
+    assert isinstance(make_llm(Models(), False), ClaudeLLM)
+
+
+def test_redirect_to_another_origin_drops_the_api_key():
+    """urllib copies every header, the bearer key included, to wherever a 302 points."""
+    import http.server
+    import json as _json
+    import threading
+    import urllib.request
+
+    from zerkalo.llm import urlopen
+
+    seen = {}
+
+    class B(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen["b"] = {k.lower(): v for k, v in self.headers.items()}
+            body = _json.dumps({"ok": True}).encode()
+            self.send_response(200)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        do_POST = do_GET
+
+        def log_message(self, *a):
+            pass
+
+    b = http.server.ThreadingHTTPServer(("127.0.0.1", 0), B)
+
+    class A(B):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            target = "/same" if self.path == "/same-origin" else f"http://127.0.0.1:{b.server_port}/x"
+            if self.path == "/same":
+                return B.do_GET(self)
+            self.send_response(302)
+            self.send_header("location", target)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        def do_GET(self):
+            seen["a"] = {k.lower(): v for k, v in self.headers.items()}
+            return B.do_GET(self)
+
+    a = http.server.ThreadingHTTPServer(("127.0.0.1", 0), A)
+    for s in (a, b):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    try:
+        def post(path):
+            req = urllib.request.Request(f"http://127.0.0.1:{a.server_port}{path}", data=b"{}", method="POST",
+                                         headers={"authorization": "Bearer SECRET", "x-goog-api-key": "K"})
+            with urlopen(req, timeout=10) as res:
+                return _json.loads(res.read())
+
+        assert post("/elsewhere") == {"ok": True}
+        assert "authorization" not in seen["b"] and "x-goog-api-key" not in seen["b"]
+        assert post("/same-origin") == {"ok": True}  # same server: the key still goes along
+        assert seen["a"]["authorization"] == "Bearer SECRET"
+    finally:
+        for s in (a, b):
+            s.shutdown()
+            s.server_close()

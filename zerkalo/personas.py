@@ -50,12 +50,37 @@ class Agent:
         return asdict(self)
 
 
+# LLM-written persona text is replayed into every round's agent prompt (and interviews):
+# a runaway bio or a 500-item media diet would multiply token spend across the whole run.
+MAX_SHORT, MAX_BIO, MAX_ITEMS, MAX_ITEM = 80, 600, 8, 60
+
+
+def _cut(text, n: int) -> str:
+    return " ".join(str(text or "").split())[:n].strip()
+
+
+def _items(xs) -> list[str]:
+    return [t for t in (_cut(x, MAX_ITEM) for x in (xs or [])) if t][:MAX_ITEMS]
+
+
 def _allocate(total: int, shares: list[float]) -> list[int]:
     raw = [s * total for s in shares]
     counts = [int(x) for x in raw]
     for i in sorted(range(len(raw)), key=lambda i: raw[i] - counts[i], reverse=True)[: total - sum(counts)]:
         counts[i] += 1
     return counts
+
+
+def _top_up(total: int, shares: list[float], have: list[int]) -> list[int]:
+    """How many procedural agents each segment needs so the public totals ``total`` and every
+    segment gets as close to its share as the personas it already has allow."""
+    need = [max(0, t - h) for t, h in zip(_allocate(total, shares), have)]
+    excess = sum(need) + sum(have) - total  # > 0 only when a segment already has more than its target
+    while excess > 0:
+        i = max(range(len(need)), key=lambda j: need[j])
+        need[i] -= 1
+        excess -= 1
+    return need
 
 
 async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Agent]:
@@ -78,9 +103,8 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
             "media_diet = channels they actually use; voice = how they write online (a few words)."
         )
         out: list = []
-        for _ in range(MAX_TOP_UPS):  # the model may return fewer than asked; top up, but never spin forever
-            if len(out) >= n:
-                break
+        short = 0  # batches of 10 until n are filled; a model that keeps coming back short gets MAX_TOP_UPS tries
+        while len(out) < n and short < MAX_TOP_UPS:
             k = min(10, n - len(out))
             try:
                 batch = await llm.structured(SYSTEM, prompt.replace(f"Write {n}", f"Write {k}"), PersonaBatch, role="analyst",
@@ -89,22 +113,29 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
                 # Setup must survive a rate-limited / refusing backend: the procedural
                 # crowd below exists to fill whatever the LLM could not deliver.
                 break
-            out.extend(batch.personas[:k])
+            got = batch.personas[:k]
+            short += len(got) < k
+            out.extend(got)
         return [(seg, p) for p in out]
 
     drafts = [d for chunk in await asyncio.gather(*(llm_batch(s, c) for s, c in zip(segs, llm_counts))) for d in chunk]
     # Whatever the LLM failed to deliver is made up by the procedural crowd, so the
     # public always totals n_agents even when persona batches come back short.
-    crowd_counts = _allocate(sc.n_agents - len(drafts), [s.share for s in segs])
+    # Each segment is topped up to its own target, so one segment's failed batch does not
+    # shift the public's make-up toward the others (a 50/50 public turning 60/40).
+    crowd_counts = _top_up(sc.n_agents, [s.share for s in segs], [sum(1 for s, _ in drafts if s is seg) for seg in segs])
 
     agents: list[Agent] = []
     for seg, p in drafts:
         st = clamp(p.stance)
         agents.append(Agent(
-            id=len(agents), name=p.name, segment=seg.name, age=p.age, occupation=p.occupation, city=p.city,
-            bio=p.bio, values=p.values, media_diet=p.media_diet, stance=st, initial_stance=st,
+            id=len(agents), name=_cut(p.name, MAX_SHORT) or f"Respondent {len(agents)}", segment=seg.name,
+            age=p.age if 16 <= p.age <= 110 else rng.randint(18, 80),  # a model's -3 or 450 is not a person
+            occupation=_cut(p.occupation, MAX_SHORT), city=_cut(p.city, MAX_SHORT),
+            bio=_cut(p.bio, MAX_BIO), values=_items(p.values), media_diet=_items(p.media_diet),
+            stance=st, initial_stance=st,
             certainty=clamp(p.certainty, 0, 1), susceptibility=seg.susceptibility,
-            activity=rng.uniform(0.6, 1.0), voice=p.voice, is_llm=True,
+            activity=rng.uniform(0.6, 1.0), voice=_cut(p.voice, MAX_SHORT) or "plain", is_llm=True,
         ))
     for seg, c in zip(segs, crowd_counts):
         for _ in range(c):

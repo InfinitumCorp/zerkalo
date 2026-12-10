@@ -6,22 +6,52 @@ numeric ranges are enforced in code (see ``clamp``), not in the schema.
 
 from __future__ import annotations
 
-from typing import Literal
+import math
+import re
+from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
+
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def scrub(v: Any) -> Any:
+    """Replace lone UTF-16 surrogates (a JSON "\\ud83d" escape decodes to one) in every string.
+    They cannot be encoded as UTF-8, so they would crash the next prompt or the saved run files."""
+    if isinstance(v, str):
+        return _SURROGATE.sub("\ufffd", v)
+    if isinstance(v, list):
+        return [scrub(x) for x in v]
+    if isinstance(v, dict):
+        return {k: scrub(x) for k, x in v.items()}
+    return v
+
+
+class _ModelOutput(BaseModel):
+    """Base for everything parsed from model output: strings are scrubbed before validation."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _scrub(cls, data: Any) -> Any:
+        return scrub(data)
 
 
 def clamp(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
-    return max(lo, min(hi, float(x)))
+    """Clamp into [lo, hi]. NaN (a model can emit it; JSON parsers accept it) maps to the
+    midpoint instead of silently becoming ``hi`` the way ``min``/``max`` would make it."""
+    x = float(x)
+    if math.isnan(x):
+        return (lo + hi) / 2
+    return max(lo, min(hi, x))
 
 
-class Stakeholder(BaseModel):
+class Stakeholder(_ModelOutput):
     name: str
     role: str
     likely_position: str
 
 
-class Segment(BaseModel):
+class Segment(_ModelOutput):
     name: str
     share: float
     description: str
@@ -29,7 +59,7 @@ class Segment(BaseModel):
     susceptibility: float
 
 
-class WorldModel(BaseModel):
+class WorldModel(_ModelOutput):
     summary: str
     key_facts: list[str]
     stakeholders: list[Stakeholder]
@@ -37,7 +67,7 @@ class WorldModel(BaseModel):
     segments: list[Segment]
 
 
-class PersonaDraft(BaseModel):
+class PersonaDraft(_ModelOutput):
     name: str
     age: int
     occupation: str
@@ -50,11 +80,11 @@ class PersonaDraft(BaseModel):
     voice: str
 
 
-class PersonaBatch(BaseModel):
+class PersonaBatch(_ModelOutput):
     personas: list[PersonaDraft]
 
 
-class AgentAction(BaseModel):
+class AgentAction(_ModelOutput):
     action: Literal["post", "repost", "comment", "like", "ignore"]
     target_post_id: int | None
     text: str | None
@@ -62,7 +92,7 @@ class AgentAction(BaseModel):
     reasoning: str
 
 
-class ForecastReport(BaseModel):
+class ForecastReport(_ModelOutput):
     headline: str
     predicted_outcome: str
     confidence: Literal["low", "medium", "high"]

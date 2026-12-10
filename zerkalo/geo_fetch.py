@@ -2,13 +2,15 @@
 
 Each asset is checked against data/geo.lock.json and the official `.sha256sum`
 published with that release. A mismatch stops the install and leaves no data file.
-The binaries are written under data/geo/, which git ignores.
+The binaries are written under data/geo/, which git ignores, or into ZERKALO_GEO_DIR
+when that is set (the folder the simulator reads them from).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 import urllib.request
@@ -39,7 +41,9 @@ class ChecksumMismatch(RuntimeError):
 
 def default_paths() -> tuple[Path, Path]:
     root = Path(__file__).resolve().parents[1]
-    return root / "data" / "geo.lock.json", root / "data" / "geo"
+    # Install where geo.geo_data_dir() will look: ZERKALO_GEO_DIR when set, else the checkout's data/geo.
+    override = (os.environ.get("ZERKALO_GEO_DIR") or "").strip()
+    return root / "data" / "geo.lock.json", Path(override).expanduser() if override else root / "data" / "geo"
 
 
 def parse_sha256sum(text: str) -> str:
@@ -89,6 +93,9 @@ def load_lock(path: Path) -> list[dict]:
         name = str(item["name"])
         if name not in _ALLOWED or Path(name).name != name:
             raise ValueError(f"refusing unexpected dataset name: {name}")
+        for key in ("url", "sha256sum_url"):
+            if not str(item[key]).lower().startswith("https://"):
+                raise ValueError(f"{name} {key} must be an https:// URL")
         digest = str(item["sha256"]).lower()
         if not _SHA.fullmatch(digest):
             raise ValueError(f"{name} lockfile sha256 is not 64 hex characters")

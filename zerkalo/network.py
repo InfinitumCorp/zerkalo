@@ -21,6 +21,7 @@ def build_graph(agents: list[Agent], seed: int, follows: int = 8, homophily: flo
     by_seg: dict[str, list[int]] = {}
     for a in agents:
         by_seg.setdefault(a.segment, []).append(a.id)
+    everyone = [a.id for a in agents]  # built once: rebuilding it per pick made big publics quadratic
     indeg = {a.id: 1.0 for a in agents}
     order = list(agents)
     rng.shuffle(order)
@@ -30,7 +31,7 @@ def build_graph(agents: list[Agent], seed: int, follows: int = 8, homophily: flo
         tries = 0
         while len(targets) < k and tries < k * 20:
             tries += 1
-            pool = by_seg[a.segment] if rng.random() < homophily else [x.id for x in agents]
+            pool = by_seg[a.segment] if rng.random() < homophily else everyone
             # preferential attachment within the chosen pool (sample a few, keep the most followed)
             cand = max(rng.sample(pool, min(3, len(pool))), key=lambda i: indeg[i] * rng.random())
             if cand != a.id:

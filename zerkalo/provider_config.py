@@ -10,6 +10,7 @@ an entry that embeds a literal key is rejected, and keys are never logged.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
@@ -22,6 +23,8 @@ _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _KEY_FIELDS = {"apikey", "api_key", "key", "token", "secret", "password", "authorization"}
 _SECRET_HEADERS = {"authorization", "x-api-key", "api-key", "x-goog-api-key", "proxy-authorization"}
 _KNOWN = {"name", "kind", "baseurl", "apikeyenv", "smart", "fast", "priority", "headers", "enabled"}
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")  # RFC 9110 token
+_HEADER_VALUE = re.compile(r"[^\x00-\x08\x0a-\x1f\x7f]*")  # no CR/LF/NUL: they would split the request
 
 
 @dataclass
@@ -37,7 +40,7 @@ class ProviderSpec:
 
     @property
     def key(self) -> str:
-        return os.environ.get(self.api_key_env, "") if self.api_key_env else ""
+        return os.environ.get(self.api_key_env, "").strip() if self.api_key_env else ""
 
 
 def _models(v: Any, label: str) -> list[str] | str:
@@ -45,8 +48,9 @@ def _models(v: Any, label: str) -> list[str] | str:
         return []
     if v == "auto":
         return "auto"
-    if isinstance(v, list) and all(isinstance(x, str) and x for x in v):
-        return list(v)
+    # Ids are stripped (a pasted trailing newline names a model that never exists); blank ones are refused.
+    if isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v):
+        return [x.strip() for x in v]
     raise ValueError(f'{label} must be "auto" or a list of model ids')
 
 
@@ -73,13 +77,21 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
         raise ValueError("headers must be an object of strings")
     if any(h.lower() in _SECRET_HEADERS for h in headers):
         raise ValueError("auth headers are not allowed in headers; use apiKeyEnv")
-    base = str(raw.get("baseUrl") or "").rstrip("/")
-    if kind != "gemini" and not base.startswith(("http://", "https://")):
+    # Checked here, not left to urllib, which would only fail mid-run on the first request.
+    if not all(_HEADER_NAME.fullmatch(h) and _HEADER_VALUE.fullmatch(v) for h, v in headers.items()):
+        raise ValueError("headers must be plain names with single-line values")
+    base = str(raw.get("baseUrl") or "").strip().rstrip("/")
+    if kind != "gemini" and not base.lower().startswith(("http://", "https://")):
         raise ValueError("baseUrl (http/https) is required")
+    raw_prio = raw.get("priority", 50)
     try:
-        prio = float(raw.get("priority", 50))
+        if isinstance(raw_prio, bool):
+            raise TypeError
+        prio = float(raw_prio)
     except (TypeError, ValueError):
         raise ValueError("priority must be a number") from None
+    if not math.isfinite(prio):
+        raise ValueError("priority must be a finite number")
     return ProviderSpec(name, kind, base, str(env), _models(raw.get("smart"), "smart"),
                         _models(raw.get("fast"), "fast"), prio, dict(headers))
 
@@ -88,7 +100,7 @@ def parse_specs(text: str, warn: Any = None) -> list[ProviderSpec]:
     """Parse a JSON array. A bad entry is skipped with one warning, never a crash."""
     warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
     try:
-        data = json.loads(text)
+        data = json.loads(text.lstrip("﻿"))  # BOM from a file pasted into AI_PROVIDERS_JSON
     except ValueError:
         warn("AI providers config is not valid JSON; ignored")
         return []
@@ -112,11 +124,12 @@ def load_specs(environ: Any = None, warn: Any = None) -> list[ProviderSpec]:
     specs: list[ProviderSpec] = []
     if env.get("AI_PROVIDERS_JSON"):
         specs += parse_specs(env["AI_PROVIDERS_JSON"], warn)
-    path = env.get("AI_PROVIDERS_FILE")
+    path = (env.get("AI_PROVIDERS_FILE") or "").strip()
     if path:
         try:
-            with open(path, encoding="utf-8") as f:
+            # utf-8-sig: Windows Notepad saves a BOM, which json.loads rejects; "~" from a quoted .env value
+            with open(os.path.expanduser(path), encoding="utf-8-sig") as f:
                 specs += parse_specs(f.read(), warn)
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             (warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr)))("AI_PROVIDERS_FILE unreadable; ignored")
     return specs

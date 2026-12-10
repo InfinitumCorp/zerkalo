@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Download pinned v2fly geoip.dat and geosite.dat into the gitignored data directory.
+"""Download pinned v2fly geoip.dat and geosite.dat into the gitignored data/geo directory
+(or into ZERKALO_GEO_DIR when that is set).
 
 Verifies each file against data/geo.lock.json and the official .sha256sum asset.
 Stops on checksum mismatch and does not install a bad file.

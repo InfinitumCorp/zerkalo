@@ -11,9 +11,10 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import math
 import random
 import statistics
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -30,6 +31,8 @@ from .world import build_world
 
 SOURCE_ID = -1
 SUPPORT, OPPOSE = 0.2, -0.2
+# Prompt asks for 280 characters; leave room for scripts that run long, but never let one post flood every feed.
+MAX_TEXT, MAX_REASONING = 600, 300
 
 AGENT_SYSTEM = (
     "You are role-playing one ordinary member of the public inside Zerkalo, a social simulation used "
@@ -143,11 +146,16 @@ class Simulation:
         self.world: WorldModel | None = None
         self.agents: list[Agent] = []
         self.graph: nx.DiGraph | None = None
+        # Tokens the world and persona calls cost; counted in this simulation's own run, not in forks
+        # (compare's variants share one setup, which would otherwise be counted once per variant).
+        self.setup_usage: dict[str, int] = {}
 
     async def setup(self) -> None:
+        before = chain_usage(self.llm)
         self.world = await build_world(self.sc, self.llm)
         self.agents = await build_population(self.sc, self.world, self.llm)
         self.graph = build_graph(self.agents, self.sc.random_seed)
+        self.setup_usage = {k: v - before.get(k, 0) for k, v in chain_usage(self.llm).items()}
 
     def fork(self, premise: Premise | None) -> "Simulation":
         """Same world, same public, same graph, different premise (for A/B tests)."""
@@ -159,6 +167,8 @@ class Simulation:
     async def run(self, progress: Callable[[dict], None] | None = None) -> RunResult:
         if self.world is None:
             await self.setup()
+        # This run's tokens (plus its own setup's): compare forks share one LLM, whose counters keep running.
+        before = chain_usage(self.llm)
         sc, g = self.sc, self.graph
         rng = random.Random(sc.random_seed * 7919 + 1)
         posts: list[Post] = []
@@ -188,7 +198,10 @@ class Simulation:
                 posts[-1].root = posts[-1].id
 
             active = [a for a in self.agents if rng.random() < sc.active_fraction * a.activity]
-            feeds = {a.id: self._feed(a, posts, r, source_followers, g, rng) for a in active}
+            # Every feed this round reads the same posts: window and rank them once, not per agent.
+            recent = [p for p in posts if p.round >= r - 3]
+            hot = sorted(recent, key=lambda p: p.engagement, reverse=True)
+            feeds = {a.id: self._feed(a, recent, source_followers, g, hot) for a in active}
             for a in active:
                 if any(p.premise for p in feeds[a.id]):
                     exposed.add(a.id)
@@ -197,11 +210,13 @@ class Simulation:
                 feed = feeds[a.id]
                 if a.is_llm:
                     try:
-                        return a, await self._llm_decide(a, feed, pr, strength)
+                        return a, self._sanitise(await self._llm_decide(a, feed, pr, strength), feed)
                     except ZerkaloLLMError:
                         nonlocal failures
                         failures += 1
-                return a, self._rule_decide(a, feed, rng)
+                # Per-agent, per-round stream: a fallback after a failed LLM call runs in network-completion
+                # order, so drawing from the shared rng would make the run irreproducible and shift later rounds.
+                return a, self._rule_decide(a, feed, random.Random(f"{sc.random_seed}:{r}:{a.id}"))
 
             decisions = await asyncio.gather(*(decide(a) for a in active))
             for a, act in decisions:
@@ -212,16 +227,26 @@ class Simulation:
             if progress:
                 progress(snap)
 
-        usage = getattr(self.llm, "usage", None)
-        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline,
-                         usage=asdict(usage) if usage else {}, failures=failures)
+        after = chain_usage(self.llm)
+        usage = {k: v - before.get(k, 0) + self.setup_usage.get(k, 0) for k, v in after.items()}
+        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures)
 
     # ---------------------------------------------------------------------------
-    def _feed(self, a: Agent, posts: list[Post], r: int, src: set[int], g: nx.DiGraph, rng: random.Random) -> list[Post]:
+    def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post]) -> list[Post]:
+        """``recent``: this round's window of posts; ``hot``: the same posts by engagement (stable sort)."""
         follows = set(g.successors(a.id))
-        recent = [p for p in posts if p.round >= r - 3 and p.author != a.id]
-        mine = [p for p in recent if p.author in follows or (p.author == SOURCE_ID and a.id in src)]
-        trending = sorted(recent, key=lambda p: p.engagement, reverse=True)[:2]
+        sees_source = a.id in src
+        mine = [p for p in recent if p.author != a.id and (p.author in follows or (p.author == SOURCE_ID and sees_source))]
+        # Dropping one's own posts from a stable sort keeps the order sorting the rest would give.
+        # The source's post trends only once someone has engaged with it. Otherwise, in a round with
+        # few posts (inject_round 1), the unengaged premise filled everyone's trending slot and the
+        # premise's `reach` stopped mattering: every reach gave the same exposure.
+        trending = []
+        for p in hot:
+            if p.author != a.id and (p.author != SOURCE_ID or p.engagement > 0 or sees_source):
+                trending.append(p)
+                if len(trending) == 2:
+                    break
         seen, feed = set(), []
         for p in sorted(mine, key=lambda p: (p.round, p.engagement), reverse=True)[:6] + trending:
             if p.id not in seen:
@@ -264,6 +289,16 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
                 "premise_strength": strength, "premise_stance": pr.stance if pr else 0.0}
         return await self.llm.structured(AGENT_SYSTEM, prompt, AgentAction, role="agent", hint=hint)
 
+    @staticmethod
+    def _sanitise(act: AgentAction, feed: list[Post]) -> AgentAction:
+        """A model can only act on posts it was shown, and its text feeds every later prompt:
+        an id outside the feed is dropped and over-long text is cut."""
+        ids = {p.id for p in feed}
+        target = act.target_post_id if act.target_post_id in ids else None
+        text = act.text.strip()[:MAX_TEXT] if isinstance(act.text, str) else None
+        return act.model_copy(update={"target_post_id": target, "text": text or None,
+                                      "reasoning": (act.reasoning or "").strip()[:MAX_REASONING]})
+
     def _rule_decide(self, a: Agent, feed: list[Post], rng: random.Random) -> AgentAction:
         """Bounded-confidence update for the procedural crowd."""
         s = a.stance
@@ -290,7 +325,8 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
 
     def _apply(self, a: Agent, act: AgentAction, posts: list[Post], r: int, by_id: dict[int, Agent]) -> None:
         old = a.stance
-        a.stance = clamp(act.new_stance)
+        # A non-finite stance from a model is noise, not a signal: keep the current view.
+        a.stance = clamp(act.new_stance) if math.isfinite(act.new_stance) else old
         target = posts[act.target_post_id] if act.target_post_id is not None and 0 <= act.target_post_id < len(posts) else None
         if act.action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))
@@ -307,7 +343,10 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
         elif act.action == "like" and target:
             target.likes += 1
         if act.action != "ignore" or abs(a.stance - old) > 0.05:
-            what = f"you {act.action}" + (f" post [{target.id}] by {target.author_name}" if target else "")
+            # Only actions that act on a post name it: a `post` or `ignore` carrying a stray
+            # target_post_id must not be remembered (and replayed to the model) as "you post post [3]".
+            on_target = target is not None and act.action in ("repost", "comment", "like")
+            what = f"you {act.action}" + (f" post [{target.id}] by {target.author_name}" if on_target else "")
             a.remember(f"round {r}: {what}; stance {old:+.2f} → {a.stance:+.2f}" + (f" ({act.reasoning})" if act.reasoning else ""))
 
     def _snapshot(self, r: int, posts: list[Post], exposed: set[int]) -> dict:
@@ -331,7 +370,29 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
         }
 
 
+def chain_usage(llm) -> dict[str, int]:
+    """Token counts summed over a provider chain (Google -> configured providers -> base):
+    a call that failed over was paid for by the provider that finally answered it."""
+    total: dict[str, int] = {}
+    seen: set[int] = set()
+    while llm is not None and id(llm) not in seen:
+        seen.add(id(llm))
+        u = getattr(llm, "usage", None)
+        for k, v in (asdict(u).items() if is_dataclass(u) and not isinstance(u, type) else ()):
+            if isinstance(v, int):
+                total[k] = total.get(k, 0) + v
+        llm = getattr(llm, "fallback", None)
+    return total
+
+
 def run_dir(base: str | Path, scenario: Scenario, label: str = "") -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    slug = "".join(c if c.isalnum() else "-" for c in scenario.name.lower()).strip("-")
-    return Path(base) / f"{stamp}-{slug}{'-' + label if label else ''}"
+    slug = "-".join("".join(c if c.isalnum() else " " for c in scenario.name.lower()).split())
+    # Long names would push run files past Windows path limits; blank ones leave a bare stamp.
+    slug = slug[:60].strip("-") or "run"
+    stem = f"{stamp}-{slug}{'-' + label if label else ''}"
+    # Two runs of one scenario in the same second must not overwrite each other.
+    path, k = Path(base) / stem, 2
+    while path.exists():
+        path, k = Path(base) / f"{stem}-{k}", k + 1
+    return path

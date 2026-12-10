@@ -63,3 +63,59 @@ def test_published_weights_penalise_a_likely_report():
     assert reported[0]["score"] < liked[0]["score"]
     assert FOR_YOU_WEIGHTS["report"] == -234.0
     assert FOR_YOU_WEIGHTS["share_via_copy_link"] == 20.0
+
+
+def test_bad_numbers_fail_clearly():
+    import math
+
+    import pytest
+
+    for bad in ("abc", math.nan, math.inf, True, [1]):
+        with pytest.raises(ValueError, match="favorite"):
+            score_candidates([{"author": "a", "predictions": {"favorite": bad}}])
+    with pytest.raises(ValueError, match="reply"):
+        score_candidates([{"author": "a", "predictions": {"reply": 0.1}}], {"reply": "lots"})
+    with pytest.raises(ValueError, match="predictions"):
+        score_candidates([{"author": "a", "predictions": [0.1]}])
+    with pytest.raises(ValueError, match="candidate"):
+        score_candidates(["draft"])
+    # Numeric strings and a falsy-zero weight still work as before.
+    ranked = score_candidates([{"author": "a", "predictions": {"favorite": "0.5"}}], {"favorite": 0})
+    assert ranked[0]["score"] == 0.0
+
+
+def test_candidate_edge_inputs():
+    from zerkalo.feed_rank import score_candidates
+
+    # Unknown authors are not one prolific author: no diversity penalty between them.
+    anon = [{"id": i, "predictions": {"favorite": 0.5}} for i in range(3)]
+    scores = [c["score"] for c in score_candidates(anon, author_diversity=True)]
+    assert scores[0] == scores[1] == scores[2]
+    # 1 / 0 mean the same as True / False for both the unexplored bonus and the OON weight.
+    w = {"post_unexplored": 1}
+    p = {"post_unexplored": 1}
+    one = score_candidates([{"in_network": 1, "predictions": p}], w, oon_weight=0.5)[0]["score"]
+    yes = score_candidates([{"in_network": True, "predictions": p}], w, oon_weight=0.5)[0]["score"]
+    zero = score_candidates([{"in_network": 0, "predictions": p}], w, oon_weight=0.5)[0]["score"]
+    no = score_candidates([{"in_network": False, "predictions": p}], w, oon_weight=0.5)[0]["score"]
+    assert one == yes and zero == no and yes > no
+    # An unhashable author is a clear input error, not a bare TypeError.
+    import pytest
+    with pytest.raises(ValueError, match="author"):
+        score_candidates([{"author": ["x"], "predictions": {}}])
+
+
+def test_bad_ranking_settings_fail_clearly():
+    import math
+
+    import pytest
+
+    drafts = [{"author": "a", "in_network": False, "predictions": {"favorite": 0.1}},
+              {"author": "b", "predictions": {"favorite": 0.5}}]
+    for name in ("oon_weight", "diversity_decay", "diversity_floor"):
+        for bad in (math.nan, "lots", None):
+            with pytest.raises(ValueError, match=name):
+                score_candidates(drafts, author_diversity=True, **{name: bad})
+    # A numeric string still works, as for weights and predictions.
+    ranked = score_candidates(drafts, oon_weight="0.5")
+    assert [r["author"] for r in ranked] == ["b", "a"]

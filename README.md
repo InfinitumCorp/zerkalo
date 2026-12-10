@@ -39,7 +39,8 @@ pip install -e ".[dev]"
 Python 3.10+. To use Claude, set `ANTHROPIC_API_KEY` or sign in with `ant auth login`. Or run keyless
 open-weight models (no API key, no spend): point `ZERKALO_OPEN_WEIGHTS_URL` at any OpenAI-compatible
 server you control — Ollama `http://localhost:11434/v1` by default, llama.cpp, vLLM, LM Studio — and
-name that server's models in the scenario's `models:` block (e.g. `agent: qwen3:8b`).
+name that server's models in the scenario's `models:` block (e.g. `agent: qwen3:8b`). If that
+server wants a bearer token, set `ZERKALO_OPEN_WEIGHTS_KEY`.
 
 ## Use
 
@@ -54,7 +55,7 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 zerkalo run examples/weekend-pedestrian/scenario.yaml
 
 # A/B test every premise in the scenario, plus a no-premise baseline
-zerkalo compare examples/weekend-pedestrian/scenario.yaml --report
+zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run
 
 # question an agent from a finished run
 zerkalo interview runs/<run-dir> --agent 3
@@ -71,13 +72,13 @@ name: Weekend pedestrian zone
 proposition: "Moscow residents support closing the boulevard ring to cars on summer weekends"
 goal: increase                 # or decrease
 seed_files: [seed/brief.md]
-segments:                      # optional; otherwise derived from the seed material
+segments:                      # optional; binding names/shares (stance/susceptibility if given), else derived from the seed material
   - { name: Drivers & commuters, share: 0.22, baseline_stance: -0.45, susceptibility: 0.3 }
 n_agents: 300                  # whole public
 n_llm_agents: 24               # agents that reason with Claude every round
 rounds: 10
 premise:
-  label: A
+  label: A                     # run folder name in `compare`: unique ignoring case, no / \ : * ? etc.
   source: "City news outlet"
   text: "The message under test."
   stance: 0.8                  # direction it pushes (-1 … +1)
@@ -103,6 +104,8 @@ scale the public with `n_agents` and the depth of reasoning with `n_llm_agents`.
 cost of large swarms. Calls go through the Anthropic SDK with structured outputs, retries and
 server-side refusal fallbacks. Any agent decision that fails falls back to the rule model and is
 counted in `summary.json → llm_failures`.
+To catch typos before they turn into a huge bill, a scenario is capped at 1,000 `rounds`,
+1,000,000 `n_agents` and 5,000 `n_llm_agents`.
 
 ## Reading the numbers
 
@@ -124,7 +127,7 @@ zerkalo settings --no-geo-routing  # persist off
 zerkalo run scenario.yaml --geo-routing
 ```
 
-The saved switch is `~/.config/zerkalo/settings.json` (override the path with
+The saved switch is `~/.config/zerkalo/settings.json` (`$XDG_CONFIG_HOME/zerkalo/settings.json` when that is set; override the path with
 `ZERKALO_SETTINGS_PATH`). For one process, `INFINITUM_GEO_ENABLED=1` or `0` overrides
 that file, and `--geo-routing` / `--no-geo-routing` overrides both. A scenario can set
 `geo_routing: true` or `false`; omit the key to keep the saved switch. Lists are not
@@ -136,6 +139,8 @@ python scripts/fetch_geo_dat.py
 
 That downloads the pinned v2fly release assets into `data/geo/` and checks them against
 `data/geo.lock.json` and the official `.sha256sum` files. See `THIRD_PARTY_NOTICES`.
+To keep the lists elsewhere, set `ZERKALO_GEO_DIR` (the fetch script then installs there too) to the folder holding `geoip.dat` and
+`geosite.dat`.
 
 ## Develop
 
@@ -155,8 +160,9 @@ automatically from the live model list (cached ~6 h): agents use the fast tier
 (Flash-Lite, Flash, Gemma), analysts the smart tier (Pro, Flash, Gemma), newest stable
 version first. On 429, 403, 404, 5xx, timeouts or a geo-block the model is cooled down and
 the next one is tried, then the existing backend (Claude or open-weight) answers.
-`GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL` pin a model; `ZERKALO_LLM` set to another
-backend wins over Google.
+`GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL` pin a model; `GEMINI_MODELS_JSON` (a JSON list of
+model ids) replaces the built-in list used when the live list can't be fetched; `ZERKALO_LLM` set to another
+backend (`open-weights` or `claude`) wins over Google; any other value is refused.
 
 - The Gemini API does not serve Russia; there is no proxying around that. A "User location
   is not supported" error just fails over for an hour.
@@ -169,12 +175,15 @@ backend wins over Google.
 Set `AI_PROVIDERS_JSON` (a JSON array) and/or `AI_PROVIDERS_FILE` (path to such a file). No
 code change. Each entry: `name`, `kind` (`openai` for any OpenAI-compatible host, `anthropic`
 for the Messages API, `gemini`), `baseUrl`, `apiKeyEnv` (the NAME of the env var holding the
-key), `smart` / `fast` (a list tried in order, or `"auto"` to discover via `GET /models`),
-`priority` (lower runs first; Google is 10, built-in Claude/open-weight backends come last),
+key), `smart` / `fast` (a list tried in order, or `"auto"` to discover via `GET /models`; give
+only one and it serves both roles),
+`priority` (a finite number; lower runs first; Google is 10, built-in Claude/open-weight backends come last),
 optional `headers` and `enabled`. Entries with a literal key (`apiKey`, auth headers, a key
 in `apiKeyEnv`) are rejected; a bad entry is skipped with one warning. Providers fail over
 with the same cool-downs as Google (24 h for a zero-quota 429, `Retry-After` or ~60 s
 otherwise), then the next provider answers. A provider whose `apiKeyEnv` is unset is skipped.
+A `gemini` entry uses only its key and `priority`: models come from Google's live list (or the
+`GEMINI_*` settings above), not from `smart` / `fast` / `baseUrl`.
 
 ```bash
 # 1. OpenAI-compatible host (Mistral; same shape for OpenRouter, Groq, Together, DeepSeek, xAI, vLLM)

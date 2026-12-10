@@ -8,6 +8,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .rundata import write_text_atomic
+
 log = logging.getLogger("zerkalo.settings")
 
 _ON = {"1", "true", "yes", "on"}
@@ -25,11 +27,12 @@ class Settings:
 
 
 def settings_path() -> Path:
-    override = os.environ.get("ZERKALO_SETTINGS_PATH")
+    # Stripped: a pasted trailing newline would otherwise name a different, empty settings file.
+    override = (os.environ.get("ZERKALO_SETTINGS_PATH") or "").strip()
     if override:
-        return Path(override)
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(xdg) if xdg else Path.home() / ".config"
+        return Path(override).expanduser()  # "~/x.json" from a quoted value is not a folder named "~"
+    xdg = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
     return base / "zerkalo" / "settings.json"
 
 
@@ -44,7 +47,10 @@ def load_settings(*, strict: bool = False) -> Settings:
     if not path.is_file():
         return Settings()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_text(encoding="utf-8-sig")  # hand-edited on Windows: PowerShell 5 writes a BOM
+        if not raw.strip():  # an empty file (created by hand, or truncated) holds no settings
+            return Settings()
+        data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError("settings file must be a JSON object")
         if "geo_routing" not in data:
@@ -63,7 +69,9 @@ def load_settings(*, strict: bool = False) -> Settings:
 def save_settings(settings: Settings) -> Path:
     path = settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"geo_routing": settings.geo_routing}, indent=2) + "\n", encoding="utf-8")
+    # Swapped in whole via a unique temp file: an interrupted save never leaves a half-written
+    # file, and two `zerkalo settings` processes cannot write into each other's temp file.
+    write_text_atomic(path, json.dumps({"geo_routing": settings.geo_routing}, indent=2) + "\n")
     return path
 
 

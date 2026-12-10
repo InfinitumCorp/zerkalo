@@ -202,3 +202,76 @@ def test_no_key_means_provider_absent(monkeypatch):
     assert not isinstance(make_llm(Models(), mock=False), GoogleLLM)
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     assert isinstance(make_llm(Models(), mock=False), GoogleLLM)
+
+
+def test_retry_after_is_bounded():
+    from zerkalo.google_ai import DEFAULT_COOLDOWN, NO_QUOTA_COOLDOWN, GoogleAPIError
+
+    for bad in (float("nan"), float("inf"), -5.0, 0.0, None):
+        assert GoogleAPIError(503, "", bad).cooldown == DEFAULT_COOLDOWN
+    assert GoogleAPIError(503, "", 1e12).cooldown == NO_QUOTA_COOLDOWN
+    assert GoogleAPIError(429, "", 7.0).cooldown == 7.0
+
+
+def test_non_object_200_body_fails_over_not_crash():
+    for body in ([1], "ok", None):
+        fb = Fallback()
+        g = llm(lambda u, h, b: body, fb)
+        assert run(g.text("s", [], role="agent")) == "fallback"
+        assert run(g.structured("s", "p", Note, role="agent")).headline == "fb"
+        assert fb.calls == 2
+
+
+def test_off_schema_or_empty_answer_tries_the_next_google_model_first():
+    seen = []
+
+    def post(url, headers, body):
+        seen.append(body["model"])
+        return reply(['{"wrong": 1}', "", '{"headline": "good"}'][min(len(seen), 3) - 1])
+
+    fb = Fallback()
+    g = llm(post, fb, LISTING4)
+    assert run(g.structured("s", "p", Note, role="agent")).headline == "good"
+    assert fb.calls == 0 and len(set(seen)) == 3 and g.usage.calls == 3
+    first, second = seen[0], seen[1]
+    assert first not in g.router.candidates("fast") and second not in g.router.candidates("fast")  # both cooled
+
+
+def test_model_pins_and_static_list_are_whitespace_stripped(monkeypatch):
+    def bad_get(u, h):
+        raise OSError("down")
+
+    monkeypatch.setenv("GEMINI_MODELS_JSON", r'["  m-one\n", "", "m-two"]')
+    monkeypatch.setenv("GEMINI_FAST_MODEL", "m-pinned\r\n")
+    router = GoogleRouter(key="k", get=bad_get)
+    assert router.candidates("fast") == ["m-pinned", "m-one", "m-two"]
+    monkeypatch.setenv("GEMINI_FAST_MODEL", "   ")
+    monkeypatch.setenv("GEMINI_MODELS_JSON", '["", " "]')  # nothing usable: built-in list
+    assert router.candidates("fast") and "" not in router.candidates("fast")
+
+
+def test_failed_listing_is_cached_for_a_minute_and_bad_key_benches_an_hour():
+    """Where Google is unreachable each call used to repeat the blocking model-list GET."""
+    now = [1000.0]
+    gets = []
+
+    def bad_get(u, h):
+        gets.append(u)
+        raise OSError("down")
+
+    router = GoogleRouter(key="k", get=bad_get, clock=lambda: now[0])
+    g = GoogleLLM(Models(), Fallback(), router, lambda url, h, b: reply())
+    for _ in range(5):
+        run(g.text("s", [], role="agent"))
+    assert len(gets) == 1
+    now[0] += 61
+    run(g.text("s", [], role="agent"))
+    assert len(gets) == 2
+
+    def denied(url, h, b):
+        raise GoogleAPIError(403, "API key not valid", None)
+
+    g = GoogleLLM(Models(), Fallback(), GoogleRouter(key="k", get=lambda u, h: {"models": LISTING}, clock=lambda: now[0]), denied)
+    first = g.router.candidates("fast")[0]
+    run(g.text("s", [], role="agent"))
+    assert g.router._cool[first] >= now[0] + 3600

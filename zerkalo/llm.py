@@ -31,6 +31,42 @@ T = TypeVar("T", bound=BaseModel)
 Role = Literal["agent", "analyst"]
 
 
+# A model answer is a few hundred KB at most. A misbehaving or hostile server (the URLs are
+# user-configurable) streaming without end must not be read whole into memory.
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+MAX_ERROR_BODY_BYTES = 64 * 1024
+
+
+def read_capped(res, limit: int = MAX_RESPONSE_BYTES) -> bytes:
+    """Read an HTTP response body, refusing one larger than ``limit`` bytes."""
+    data = res.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"response body larger than {limit} bytes; refusing it")
+    return data
+
+
+def urlopen(req, timeout: float):
+    """urllib.request.urlopen, except that a redirect to another origin (scheme, host or port)
+    carries no credentials: urllib copies every request header, the API key included, to
+    wherever a 301/302/303 points, and the model-server URLs here are user-configurable."""
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    class _Redirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            new = super().redirect_request(req, fp, code, msg, headers, newurl)
+            if new is not None:
+                old, nxt = urlsplit(req.full_url), urlsplit(new.full_url)
+                if (old.scheme.lower(), old.netloc.lower()) != (nxt.scheme.lower(), nxt.netloc.lower()):
+                    for h in list(new.headers):
+                        if h.lower() not in {"accept", "user-agent"}:
+                            del new.headers[h]
+                    new.unredirected_hdrs.clear()
+            return new
+
+    return urllib.request.build_opener(_Redirect).open(req, timeout=timeout)
+
+
 class ZerkaloLLMError(RuntimeError):
     pass
 
@@ -57,6 +93,16 @@ class Usage:
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
+def _auth_error(e: TypeError) -> Exception:
+    """The Anthropic SDK raises a bare TypeError when no credentials resolve; say what to do instead."""
+    if "authentication" not in str(e).lower():
+        return e
+    return ZerkaloLLMError(
+        "no Claude credentials found: set ANTHROPIC_API_KEY (or run `ant auth login`), "
+        "set GEMINI_API_KEY for the free Gemini tier, point ZERKALO_OPEN_WEIGHTS_URL at a local "
+        "model server, or add --mock for an offline rehearsal")
+
+
 class ClaudeLLM:
     """Claude via the Anthropic SDK. Credentials resolve from the environment
     (ANTHROPIC_API_KEY, or an `ant auth login` profile)."""
@@ -66,7 +112,12 @@ class ClaudeLLM:
 
         self._anthropic = anthropic
         self.models = models
-        self.client = client or anthropic.AsyncAnthropic(max_retries=4)
+        import os
+
+        # A key pasted with a trailing newline makes every request fail as a vague
+        # "connection error" (invalid header); strip it. Unset: the SDK resolves a profile.
+        key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        self.client = client or anthropic.AsyncAnthropic(max_retries=4, **({"api_key": key} if key else {}))
         self.sem = asyncio.Semaphore(models.concurrency)
         self.usage = Usage()
 
@@ -98,6 +149,12 @@ class ClaudeLLM:
                 raise ZerkaloLLMError(f"API error {e.status_code}: {e}") from e
             except a.APIConnectionError as e:
                 raise ZerkaloLLMError(f"connection error: {e}") from e
+            except a.APIError as e:  # e.g. a response body the SDK could not validate
+                raise ZerkaloLLMError(f"API error: {e}") from e
+            except ValueError as e:  # pydantic ValidationError / bad JSON: output did not fit the schema
+                raise ZerkaloLLMError(f"structured output did not match {schema.__name__}: {str(e)[:300]}") from e
+            except TypeError as e:
+                raise _auth_error(e) from e
         self.usage.add(resp.usage)
         if resp.stop_reason == "refusal":
             raise ZerkaloLLMError(f"model declined ({getattr(resp.stop_details, 'category', None)})")
@@ -123,10 +180,17 @@ class ClaudeLLM:
                 raise ZerkaloLLMError(f"API error {e.status_code}: {e}") from e
             except a.APIConnectionError as e:
                 raise ZerkaloLLMError(f"connection error: {e}") from e
+            except a.APIError as e:
+                raise ZerkaloLLMError(f"API error: {e}") from e
+            except TypeError as e:
+                raise _auth_error(e) from e
         self.usage.add(resp.usage)
         if resp.stop_reason == "refusal":
             raise ZerkaloLLMError("model declined")
-        return "".join(b.text for b in resp.content if b.type == "text")
+        out = "".join(b.text for b in resp.content if b.type == "text")
+        if not out.strip():  # e.g. the token budget spent before any text: an error, not a blank answer
+            raise ZerkaloLLMError(f"empty answer (stop_reason={resp.stop_reason})")
+        return out
 
 
 def _choice_text(out: dict) -> str:
@@ -159,8 +223,8 @@ class OpenWeightsLLM:
         import os
 
         self.models = models
-        self.url = (url or os.environ.get("ZERKALO_OPEN_WEIGHTS_URL") or OPEN_WEIGHTS_URL).rstrip("/")
-        self._key = os.environ.get("ZERKALO_OPEN_WEIGHTS_KEY", "")
+        self.url = (url or os.environ.get("ZERKALO_OPEN_WEIGHTS_URL", "").strip() or OPEN_WEIGHTS_URL).rstrip("/")
+        self._key = os.environ.get("ZERKALO_OPEN_WEIGHTS_KEY", "").strip()
         # POST json -> json. Injectable for tests; default uses urllib in a thread.
         self._post = post or self._post_json
         self.sem = asyncio.Semaphore(models.concurrency)
@@ -173,14 +237,18 @@ class OpenWeightsLLM:
         import json as _json
         import urllib.request
 
+        # urllib also speaks file:// and ftp://; only an HTTP(S) model server is meant here,
+        # and the optional bearer key must never go anywhere else.
+        if not self.url.lower().startswith(("http://", "https://")):
+            raise ValueError(f"ZERKALO_OPEN_WEIGHTS_URL must start with http:// or https:// (got {self.url[:80]!r})")
         req = urllib.request.Request(
             f"{self.url}{path}",
             data=_json.dumps(body).encode(),
             headers={"content-type": "application/json", **({"authorization": f"Bearer {self._key}"} if self._key else {})},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=600) as res:
-            return _json.loads(res.read())
+        with urlopen(req, timeout=600) as res:
+            return _json.loads(read_capped(res))
 
     async def _chat(self, model: str, messages: list[dict], response_format: dict | None = None) -> dict:
         body: dict[str, Any] = {"model": model, "max_tokens": 16000, "messages": messages}
@@ -188,9 +256,12 @@ class OpenWeightsLLM:
             body["response_format"] = response_format
         async with self.sem:
             try:
-                return await asyncio.to_thread(self._post, "/chat/completions", body)
+                out = await asyncio.to_thread(self._post, "/chat/completions", body)
             except Exception as e:  # noqa: BLE001 - surface any transport/server failure as ours
                 raise ZerkaloLLMError(f"open-weight model server error: {e}") from e
+        if not isinstance(out, dict):
+            raise ZerkaloLLMError(f"open-weight model server returned a non-object body: {str(out)[:200]}")
+        return out
 
     @staticmethod
     def _answer(text: Any) -> str:
@@ -227,10 +298,11 @@ def _usage(out: dict) -> Any:
     """A usage object shaped like the Anthropic SDK's, for Usage.add()."""
     from types import SimpleNamespace
 
-    return SimpleNamespace(
-        input_tokens=out.get("usage", {}).get("prompt_tokens", 0) or 0,
-        output_tokens=out.get("usage", {}).get("completion_tokens", 0) or 0,
-    )
+    usage = out.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    # Servers send null, strings or floats here; token counts are bookkeeping, never fatal.
+    count = lambda k: usage[k] if isinstance(usage.get(k), int) and not isinstance(usage[k], bool) and usage[k] > 0 else 0
+    return SimpleNamespace(input_tokens=count("prompt_tokens"), output_tokens=count("completion_tokens"))
 
 
 # ---------------------------------------------------------------------------- Mock
@@ -332,23 +404,29 @@ class MockLLM:
 
 
 def make_llm(models: Models, mock: bool, seed: int = 7) -> LLM:
-    """Claude when credentials exist; the keyless open-weight server when its URL
-    is set (or ZERKALO_LLM=open-weights forces it); the offline mock otherwise."""
+    """The offline mock with --mock; otherwise the keyless open-weight server when its
+    URL is set (or ZERKALO_LLM=open-weights forces it), else Claude. With no Claude
+    credentials the first call raises a ZerkaloLLMError explaining the options."""
     import os
 
     if mock:
         return MockLLM(seed=seed)
-    open_weights = os.environ.get("ZERKALO_OPEN_WEIGHTS_URL") or os.environ.get("ZERKALO_LLM") == "open-weights"
+    # Normalised and checked: "Open-Weights" or a pasted trailing newline used to fall
+    # through to Claude silently — the paid backend the user was trying to avoid.
+    explicit = (os.environ.get("ZERKALO_LLM") or "").strip().lower()
+    if explicit not in ("", "google", "open-weights", "claude"):
+        raise ZerkaloLLMError(f"ZERKALO_LLM must be google, open-weights or claude (got {explicit[:40]!r})")
+    open_weights = explicit == "open-weights" or (
+        explicit != "claude" and (os.environ.get("ZERKALO_OPEN_WEIGHTS_URL") or "").strip())
     base: LLM = OpenWeightsLLM(models) if open_weights else ClaudeLLM(models)
     # Google's free Gemini tier goes first whenever a key is set (ZERKALO_LLM pins
     # an explicit backend and wins); configured providers (AI_PROVIDERS_JSON /
     # AI_PROVIDERS_FILE) slot in by priority; the backend above is the last resort.
-    explicit = os.environ.get("ZERKALO_LLM")
     from .google_ai import GoogleLLM, google_enabled
     from .provider_config import load_specs
     from .providers import build_chain
 
-    if explicit not in (None, "", "google"):
+    if explicit not in ("", "google"):
         return base
     use_google = google_enabled()
     return build_chain(base, models, load_specs(), (lambda nxt: GoogleLLM(models, nxt)) if use_google else None)

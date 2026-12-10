@@ -6,17 +6,40 @@ Every variant runs in the same world, with the same agents, graph and random str
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .config import Scenario
 from .llm import LLM
+from .report import md_cell, one_line
+from .rundata import write_text_atomic
 from .simulation import RunResult, Simulation
+
+
+# Folder names that Windows refuses or silently rewrites (runs are shared across OSes).
+_BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10)),
+             "conin$", "conout$", "com¹", "com²", "com³", "lpt¹", "lpt²", "lpt³"}  # Windows device names
+
+
+MAX_LABEL = 64
+
+
+def _folder_key(label: str) -> str:
+    """How a case-insensitive filesystem (Windows, macOS) sees the folder name."""
+    return label.casefold()
 
 
 def variant_dir(out_dir: Path, label: str) -> Path:
     """A premise label is a folder name, not a path."""
     if label in {"", ".", ".."} or label != Path(label).name:
         raise ValueError(f"premise label is not a single folder name: {label!r}")
+    if len(label) > MAX_LABEL:
+        # Each variant is a folder under the run folder; a long label breaks Windows paths (and
+        # the 255-char name limit everywhere) only when that variant is saved, after paid runs.
+        raise ValueError(f"premise label is longer than {MAX_LABEL} characters: {label[:40]!r}…")
+    if _BAD_CHARS.search(label) or label != label.rstrip(". ") or label.split(".")[0].rstrip(" ").casefold() in _RESERVED:
+        raise ValueError(f"premise label is not a portable folder name: {label!r}")
     root = out_dir.resolve()
     dest = (root / label).resolve()
     if dest.parent != root:
@@ -24,10 +47,22 @@ def variant_dir(out_dir: Path, label: str) -> Path:
     return dest
 
 
-async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None) -> list[RunResult]:
+def check_labels(sc: Scenario, out_dir: Path, include_baseline: bool = True) -> None:
+    """Every variant needs its own folder. Raises ValueError before anything is written."""
     labels = [p.label for p in sc.all_premises()]
-    if len(labels) != len(set(labels)):
-        raise ValueError("premise labels must be unique; two variants would overwrite one run folder")
+    if len({_folder_key(x) for x in labels}) != len(labels):
+        raise ValueError("premise labels must be unique (ignoring case); two variants would overwrite one run folder")
+    if include_baseline and "baseline" in {_folder_key(x) for x in labels}:
+        raise ValueError("premise label 'baseline' is reserved for the no-premise run; rename that variant")
+    if "comparison.md" in {_folder_key(x) for x in labels}:
+        # That variant's folder would take the name of the table compare writes after every (paid) run.
+        raise ValueError("premise label 'comparison.md' is reserved for the comparison table; rename that variant")
+    for label in labels:
+        variant_dir(Path(out_dir), label)
+
+
+async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None) -> list[RunResult]:
+    check_labels(sc, out_dir, include_baseline)
     base = Simulation(sc, llm)
     await base.setup()
     premises = ([None] if include_baseline else []) + sc.all_premises()
@@ -40,7 +75,7 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
         res = await base.fork(p).run()
         res.save(dest)
         results.append(res)
-    (out_dir / "comparison.md").write_text(table(sc, results), encoding="utf-8")
+    write_text_atomic(out_dir / "comparison.md", table(sc, results))
     return results
 
 
@@ -56,7 +91,7 @@ def table(sc: Scenario, results: list[RunResult]) -> str:
         label = r.premise.label if r.premise else "baseline"
         text = (r.premise.text[:70] + "…") if r.premise and len(r.premise.text) > 70 else (r.premise.text if r.premise else "—")
         rows.append(f"| {i} | {label} | {s['final_support']:.0%} | {s['support_delta']:+.0%} | {s['final_oppose']:.0%} "
-                    f"| {s['exposure']:.0%} | {s['final_polarization']:.2f} | {text} |")
-    return (f"# Zerkalo™ comparison — {sc.name}\n\nGoal: **{sc.goal}** support for: {sc.proposition}\n\n"
+                    f"| {s['exposure']:.0%} | {s['final_polarization']:.2f} | {md_cell(text)} |")
+    return (f"# Zerkalo™ comparison — {one_line(sc.name)}\n\nGoal: **{sc.goal}** support for: {one_line(sc.proposition)}\n\n"
             "| Rank | Variant | Support | Δ | Oppose | Exposure | Polarization | Premise |\n|---|---|---|---|---|---|---|---|\n"
             + "\n".join(rows) + "\n")

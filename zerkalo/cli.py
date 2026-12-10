@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
 
 from . import __version__
-from .compare import compare, rank
-from .config import ScenarioError, load_scenario
+from .compare import check_labels, compare, rank
+from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent
 from .llm import ZerkaloLLMError, make_llm
 from .report import generate
+from .rundata import RunDataError
 from .settings import (
     GeoSettingsError,
+    Settings,
     geo_routing_enabled,
     load_settings,
     save_settings,
@@ -74,6 +77,13 @@ def _positive_int(text: str) -> int:
     return v
 
 
+def _rounds(text: str) -> int:
+    v = _positive_int(text)
+    if v > MAX_ROUNDS:
+        raise argparse.ArgumentTypeError(f"at most {MAX_ROUNDS} rounds")
+    return v
+
+
 def _progress(snap: dict) -> None:
     print(f"  round {snap['round']:>2}  support {_bar(snap['support'])} {snap['support']:>5.0%}  "
           f"oppose {snap['oppose']:>5.0%}  exposed {snap['exposed']:>5.0%}", flush=True)
@@ -88,11 +98,34 @@ def _add_geo_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _warn_late_premises(sc) -> None:
+    """A premise injected after the last round never reaches the public; say so instead of a silent no-op."""
+    for p in sc.all_premises():
+        if p.inject_round > sc.rounds:
+            print(f"warning: premise {p.label!r} is injected in round {p.inject_round} but the run has only "
+                  f"{sc.rounds} rounds; it will have no effect", file=sys.stderr)
+
+
+def _check_out(base: str) -> None:
+    """Fail before the (paid) simulation, not after it, when --out can't hold the results:
+    a file in the way or a read-only folder raises OSError, reported by main()."""
+    import tempfile
+
+    Path(base).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=base):
+        pass
+
+
 async def cmd_run(a) -> int:
     sc = load_scenario(a.scenario)
     if a.rounds:
         sc.rounds = a.rounds
+    _warn_late_premises(sc)
+    if not sc.premise and sc.variants:  # `run` simulates only `premise`; it would quietly run a no-premise baseline
+        print("warning: this scenario has variants but no premise; `zerkalo run` simulates the baseline "
+              "without any premise. Use `zerkalo compare` to test the variants.", file=sys.stderr)
     geo_routing_enabled(sc)
+    _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {sc.name}")
     sim = Simulation(sc, llm)
@@ -104,7 +137,13 @@ async def cmd_run(a) -> int:
     out = res.save(run_dir(a.out, sc))
     announce(out, sc)
     print("· reading the forecast …", flush=True)
-    fc = await generate(out, llm)
+    try:
+        fc = await generate(out, llm)
+    except ZerkaloLLMError as e:
+        # The simulation itself is saved; only the analyst's write-up failed. Say how to retry it.
+        print(f"LLM error while writing the forecast: {e}\nThe run is saved in {out}; "
+              f"retry the report with: zerkalo report {out}", file=sys.stderr)
+        return 1
     s = res.summary()
     print(f"\n{fc.headline}\nSupport {s['baseline_support']:.0%} → {s['final_support']:.0%} "
           f"({s['support_delta']:+.0%}) · confidence {fc.confidence}\nReport: {out / 'report.html'}")
@@ -115,34 +154,94 @@ async def cmd_run(a) -> int:
 
 async def cmd_compare(a) -> int:
     sc = load_scenario(a.scenario)
+    if a.rounds:
+        sc.rounds = a.rounds
     if not sc.all_premises():
         print("scenario has no premise or variants to compare", file=sys.stderr)
         return 2
+    try:
+        check_labels(sc, Path(a.out))
+    except ValueError as e:
+        print(f"scenario error: {e}", file=sys.stderr)
+        return 2
+    _warn_late_premises(sc)
     geo_routing_enabled(sc)
+    _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     out = run_dir(a.out, sc, "compare")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
     results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True))
     best = rank(sc, results)[0]
     print((out / "comparison.md").read_text(encoding="utf-8"))
+    failed: list[Path] = []
     if a.report:
         for r in results:
-            await generate(out / (r.premise.label if r.premise else "baseline"), llm)
+            run_path = out / (r.premise.label if r.premise else "baseline")
+            try:
+                await generate(run_path, llm)
+            except ZerkaloLLMError as e:  # keep writing the other variants' reports
+                print(f"LLM error while writing the report for {run_path.name}: {e}", file=sys.stderr)
+                failed.append(run_path)
     announce(out, sc)
     print(f"Best: {best.premise.label if best.premise else 'baseline'}  ·  {out}")
+    for r in results:  # like `run`: a variant whose agents fell back to the rule model is less comparable
+        if r.failures:
+            print(f"note: {r.premise.label if r.premise else 'baseline'}: {r.failures} agent decisions fell back "
+                  "to the rule model after LLM errors", file=sys.stderr)
+    if failed:
+        print("retry the missing report(s) with: " + "; ".join(f"zerkalo report {p}" for p in failed), file=sys.stderr)
+        return 1
     return 0
+
+
+def _compare_hint(path: Path) -> None:
+    """`report`/`interview` take one run folder; a compare folder holds one per variant."""
+    if (path / "comparison.md").is_file():
+        subs = sorted(d.name for d in path.iterdir() if (d / "summary.json").is_file())
+        print(f"hint: {path} is a compare folder; pass one of its variant runs: {', '.join(subs) or '(none)'}",
+              file=sys.stderr)
+    elif path.is_dir():
+        # The --out folder itself (e.g. `runs`): point at its newest run.
+        runs = sorted(d.name for d in path.iterdir() if (d / "summary.json").is_file())
+        if runs:
+            print(f"hint: {path} holds {len(runs)} run folder(s); pass one, e.g. {path / runs[-1]}", file=sys.stderr)
+
+
+def _saved_models(run_path: Path):
+    """The models a run was made with (its scenario.json), so a later report or interview
+    talks to the same models; the defaults when that record is missing or damaged."""
+    from pydantic import ValidationError
+
+    from .config import Models
+    try:
+        data = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))
+        return Models(**data["models"])
+    except (OSError, ValueError, KeyError, TypeError, ValidationError):
+        return Models()
+
+
+def _saved_scenario_name(run_path: Path) -> str | None:
+    try:
+        name = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return name if isinstance(name, str) else None
 
 
 async def cmd_report(a) -> int:
     path = Path(a.run)
     sc = load_scenario(a.scenario) if a.scenario else None
-    from .config import Models
+    saved = _saved_scenario_name(path)
+    if sc and saved is not None and saved != sc.name:
+        # --scenario only adds models/geo context, but a wrong file mislabels the report.
+        print(f"warning: --scenario is '{sc.name}' but this run was made from '{saved}'", file=sys.stderr)
     geo_routing_enabled(sc)
-    llm = make_llm(sc.models if sc else Models(), a.mock)
+    llm = make_llm(sc.models if sc else _saved_models(path), a.mock)
     try:
         fc = await generate(path, llm)
     except FileNotFoundError as e:
         print(f"not found: {e.filename or path}", file=sys.stderr)
+        _compare_hint(path)
         return 2
     annotate_saved_run(path, sc)
     announce(path, sc)
@@ -152,38 +251,58 @@ async def cmd_report(a) -> int:
 
 async def cmd_interview(a) -> int:
     path = Path(a.run)
-    from .config import Models
-    llm = make_llm(Models(), a.mock)
+    if a.ask is not None and not a.ask.strip():
+        # A script passing an empty variable would otherwise "succeed" with no answer at all.
+        print("--ask needs a question (omit --ask for an interactive interview)", file=sys.stderr)
+        return 2
+    llm = make_llm(_saved_models(path), a.mock)
     try:
         agent = load_agent(path, a.agent)
     except FileNotFoundError:
         print(f"not found: {path}", file=sys.stderr)
+        _compare_hint(path)
         return 2
     except KeyError as e:
         print(e.args[0], file=sys.stderr)
         return 2
     print(f"Interviewing {agent['name']} ({agent['segment']}, stance {agent['stance']:+.2f}). Empty line to quit.")
     history: list[dict] = []
-    questions = [a.ask] if a.ask else None
+    one_shot = a.ask is not None  # `--ask ""` must not fall into the interactive prompt
+    questions = [a.ask.strip()] if one_shot else None
     while True:
         try:
-            q = questions.pop(0) if questions else (None if a.ask else input("you › ").strip())
+            q = questions.pop(0) if questions else (None if one_shot else input("you › ").strip())
         except EOFError:  # piped stdin (scripts): stop the interview cleanly
             break
         if not q:
             break
         history.append({"role": "user", "content": q})
-        reply = await ask(path, a.agent, history, llm)
+        try:
+            reply = await ask(path, a.agent, history, llm, agent)
+        except ZerkaloLLMError as e:
+            history.pop()  # unanswered: don't leave a dangling user turn in the conversation
+            if one_shot:
+                raise
+            # One rate limit or network blip must not end an interactive interview.
+            print(f"LLM error: {e}\n(ask again, or an empty line to quit)", file=sys.stderr)
+            continue
         history.append({"role": "assistant", "content": reply})
         print(f"{agent['name'].split()[0].lower()} › {reply}\n")
-        if a.ask and not questions:
+        if one_shot:
             break
     return 0
 
 
 def cmd_settings(a) -> int:
-    current = load_settings(strict=True)
     path = settings_path()
+    try:
+        current = load_settings(strict=True)
+    except GeoSettingsError as e:
+        if a.geo_routing is None:
+            raise
+        # Choosing a value is how a person repairs an unreadable file (it holds only this switch).
+        print(f"warning: {e}; replacing it", file=sys.stderr)
+        current = Settings()
     if a.geo_routing is not None:
         current.geo_routing = a.geo_routing
         path = save_settings(current)
@@ -196,14 +315,21 @@ def cmd_settings(a) -> int:
 
 
 def cmd_init(a) -> int:
+    if not a.dir.strip():  # Path("") is the current folder: a blank argument from a script is a mistake
+        print("init needs a folder name", file=sys.stderr)
+        return 2
     d = Path(a.dir)
     (d / "seed").mkdir(parents=True, exist_ok=True)
     f = d / "scenario.yaml"
     if f.exists():
         print(f"{f} already exists", file=sys.stderr)
         return 1
-    f.write_text(SCENARIO_TEMPLATE.format(name=d.name), encoding="utf-8")
-    (d / "seed" / "brief.md").write_text("# Seed material\n\nPaste news, research and context here.\n", encoding="utf-8")
+    # `init .` has no d.name; quote the name so folders like "yes" or "2026" stay YAML strings.
+    name = d.resolve().name or "my-scenario"
+    f.write_text(SCENARIO_TEMPLATE.format(name=json.dumps(name, ensure_ascii=False)), encoding="utf-8")
+    brief = d / "seed" / "brief.md"
+    if not brief.exists():  # seed material the user already gathered must survive `init`
+        brief.write_text("# Seed material\n\nPaste news, research and context here.\n", encoding="utf-8")
     print(f"created {f}")
     return 0
 
@@ -219,13 +345,14 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="simulate one scenario and write a forecast")
     r.add_argument("scenario")
     r.add_argument("--out", default="runs")
-    r.add_argument("--rounds", type=_positive_int)
+    r.add_argument("--rounds", type=_rounds)
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
     _add_geo_flag(r)
 
     c = sub.add_parser("compare", help="A/B test premise variants on the same public")
     c.add_argument("scenario")
     c.add_argument("--out", default="runs")
+    c.add_argument("--rounds", type=_rounds)
     c.add_argument("--report", action="store_true", help="also write a full report per variant")
     c.add_argument("--mock", action="store_true")
     _add_geo_flag(c)
@@ -271,6 +398,16 @@ def main(argv: list[str] | None = None) -> int:
     except ScenarioError as e:
         print(f"scenario error: {e}", file=sys.stderr)
         return 2
+    except RunDataError as e:
+        print(f"run data error: {e}", file=sys.stderr)
+        return 2
+    except OSError as e:  # unwritable --out, a file where a folder should be, disk full …
+        where = f": {e.filename}" if e.filename else ""
+        print(f"file error{where}: {e.strerror or e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":
