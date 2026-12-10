@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from .config import Scenario
 from .personas import _allocate
+from .public import Public
 
 PERSONA_BATCH = 10
 # LLM agents get an activity level drawn uniformly from 0.6-1.0 (personas.build_population);
@@ -38,7 +39,11 @@ class Estimate:
         return self.setup + (values + 1) * seeds * self.agent_per_run
 
 
-def estimate(sc: Scenario) -> Estimate:
+def estimate(sc: Scenario, public: Public | None = None) -> Estimate:
+    """``public``: a reused one (--public). It costs no setup calls and its own people are counted."""
+    if public is not None:
+        activity = sum(a.activity for a in public.agents if a.is_llm)
+        return Estimate(setup=0, agent_per_run=round(sc.rounds * sc.active_fraction * activity))
     n_llm = min(sc.n_llm_agents, sc.n_agents)
     total = sum(s.share for s in sc.segments)
     if sc.segments:

@@ -553,10 +553,14 @@ def cmd_check(a) -> int:
     except ValueError as e:
         labels_problem = str(e)
     _warn_late_premises(sc)
-    e = estimate(sc)
-    n_llm = min(sc.n_llm_agents, sc.n_agents)
+    public = _public(a, sc)
+    e = estimate(sc, public)
+    if public:
+        n, n_llm = len(public.agents), sum(x.is_llm for x in public.agents)
+    else:
+        n, n_llm = sc.n_agents, min(sc.n_llm_agents, sc.n_agents)
     print(f"Scenario: {sc.name}")
-    print(f"  public     {sc.n_agents:,} agents ({n_llm:,} LLM-driven), {sc.rounds} rounds")
+    print(f"  public     {n:,} agents ({n_llm:,} LLM-driven){' reused' if public else ''}, {sc.rounds} rounds")
     print(f"  models     agent {sc.models.agent} ({sc.models.agent_effort}), "
           f"analyst {sc.models.analyst} ({sc.models.analyst_effort})")
     print(f"  seed text  {len(sc.seed_files)} file(s), {seed_chars:,} characters")
@@ -652,6 +656,7 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("scenario")
     k.add_argument("--rounds", type=_rounds)
     _add_seeds_flag(k)
+    _add_public_flag(k)
 
     rp = sub.add_parser("report", help="(re)write the forecast for a finished run")
     rp.add_argument("run")

@@ -91,3 +91,21 @@ def test_check_fails_on_labels_compare_would_refuse(tmp_path, capsys):
     assert main(["check", str(f)]) == 2
     captured = capsys.readouterr()
     assert "unique" in captured.err and "compare " not in captured.out
+
+
+def test_estimate_for_a_reused_public(tmp_path, capsys, monkeypatch):
+    from zerkalo.public import load_public
+
+    sc = scenario()
+    first = asyncio.run(Simulation(sc, MockLLM()).run()).save(tmp_path / "first")
+    public = load_public(first)
+    e = estimate(sc, public)
+    assert e.setup == 0
+    got = calls(lambda llm: compare(sc, llm, tmp_path / "c", public=public))
+    assert got == pytest.approx(e.compare(len(sc.all_premises())), rel=0.15)
+
+    monkeypatch.setattr("zerkalo.cli.make_llm", lambda *a, **k: pytest.fail("check must not build a model client"))
+    assert main(["check", str(EXAMPLE), "--public", str(first)]) == 0
+    out = capsys.readouterr().out
+    assert "200 agents (40 LLM-driven) reused" in out
+    assert main(["check", str(EXAMPLE), "--public", str(tmp_path / "nowhere")]) == 2
