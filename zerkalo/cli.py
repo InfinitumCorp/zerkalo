@@ -12,7 +12,7 @@ from pathlib import Path
 from . import __version__
 from .compare import check_labels, compare, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
-from .ensemble import MAX_SEEDS, run_seeds, total_failures
+from .ensemble import MAX_SEEDS, fallback_note, run_seeds, total_decisions, total_failures
 from .estimate import estimate
 from .export import export_run
 from .geo import announce, annotate_saved_run
@@ -175,8 +175,8 @@ async def cmd_run(a) -> int:
     if res.spread:
         print(format_spread(res.spread))
     print(f"Report: {out / 'report.html'}")
-    if failures := total_failures(res):
-        print(f"note: {failures} agent decisions fell back to the rule model after LLM errors", file=sys.stderr)
+    if note := fallback_note(total_failures(res), total_decisions(res), res.last_error):
+        print(note, file=sys.stderr)
     return 0
 
 
@@ -217,9 +217,9 @@ async def cmd_compare(a) -> int:
     announce(out, sc)
     print(f"Best: {best.premise.label if best.premise else 'baseline'}  ·  {out}")
     for r in results:  # like `run`: a variant whose agents fell back to the rule model is less comparable
-        if failures := total_failures(r):
-            print(f"note: {r.premise.label if r.premise else 'baseline'}: {failures} agent decisions fell back "
-                  "to the rule model after LLM errors", file=sys.stderr)
+        if note := fallback_note(total_failures(r), total_decisions(r), r.last_error):
+            kind, _, text = note.partition(": ")
+            print(f"{kind}: {r.premise.label if r.premise else 'baseline'}: {text}", file=sys.stderr)
     if failed:
         print("retry the missing report(s) with: " + "; ".join(f"zerkalo report {p}" for p in failed), file=sys.stderr)
         return 1
@@ -251,8 +251,9 @@ async def cmd_sweep(a) -> int:
     print((out / "sweep.md").read_text(encoding="utf-8"))
     announce(out, sc)
     print(f"Best {a.param}: {format_value(result['best_value'])}  ·  {out}")
-    if failures := sum(p["llm_failures"] for p in result["points"]):
-        print(f"note: {failures} agent decisions fell back to the rule model after LLM errors", file=sys.stderr)
+    points = result["points"]
+    if note := fallback_note(sum(p["llm_failures"] for p in points), sum(p["llm_decisions"] for p in points)):
+        print(note, file=sys.stderr)
     return 0
 
 

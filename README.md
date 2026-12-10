@@ -139,7 +139,9 @@ scale the public with `n_agents` and the depth of reasoning with `n_llm_agents`.
 cost of large swarms. `--seeds N` repeats the agent calls N times (the world and personas are built
 once; at most 100 seeds). Calls go through the Anthropic SDK with structured outputs, retries and
 server-side refusal fallbacks. Any agent decision that fails falls back to the rule model and is
-counted in `summary.json → llm_failures`.
+counted in `summary.json → llm_failures` (out of `llm_decisions`); when that is half of them or more,
+the run ends with a warning that says why. If 25 decisions have failed and none has ever succeeded
+(a mistyped `models.agent`, a bad key), the command stops instead of finishing a rule-only run.
 To catch typos before they turn into a huge bill, a scenario is capped at 1,000 `rounds`,
 1,000,000 `n_agents` and 5,000 `n_llm_agents`.
 

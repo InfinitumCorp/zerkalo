@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .compare import variant_dir
 from .config import Premise, Scenario
-from .ensemble import check_seeds, mean_support, paired, run_seeds, supports
+from .ensemble import check_seeds, mean_support, paired, run_seeds, supports, total_decisions, total_failures
 from .llm import LLM
 from .report import md_cell, one_line
 from .rundata import ensure_dir, write_text_atomic
@@ -153,7 +153,7 @@ def curve(sc: Scenario, premise: Premise, param: str, baseline: RunResult, point
             "support_min": min(supports(res)), "support_max": max(supports(res)),
             "vs_baseline": round(diff, 4), "wins": wins, "seeds": n,
             "oppose": summary["final_oppose"], "exposure": summary["exposure"],
-            "llm_failures": summary["llm_failures"] + sum(s["llm_failures"] for s in res.replicates),
+            "llm_decisions": total_decisions(res), "llm_failures": total_failures(res),
         })
     sign = 1 if sc.goal == "increase" else -1
     # Ties go to the value listed first: with a flat curve the sweep should not suggest spending more.

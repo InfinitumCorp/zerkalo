@@ -39,7 +39,9 @@ async def run_seeds(sim: Simulation, seeds: int = 1, progress: Callable[[dict], 
         seed = sim.sc.random_seed + k
         if on_seed:
             on_seed(seed)
-        res.replicates.append((await untouched.fork(sim.premise).run(run_seed=seed)).summary())
+        replay = await untouched.fork(sim.premise).run(run_seed=seed)
+        res.replicates.append(replay.summary())
+        res.last_error = replay.last_error or res.last_error
     return res
 
 
@@ -55,6 +57,24 @@ def mean_support(res: RunResult) -> float:
 def total_failures(res: RunResult) -> int:
     """Agent decisions that fell back to the rule model, over every seed."""
     return res.failures + sum(s["llm_failures"] for s in res.replicates)
+
+
+def total_decisions(res: RunResult) -> int:
+    """Agent decisions the LLM was asked for, over every seed."""
+    return res.decisions + sum(s["llm_decisions"] for s in res.replicates)
+
+
+def fallback_note(failed: int, asked: int, last_error: str = "") -> str:
+    """What to tell the user about agent decisions that fell back to the rule model. When they are
+    half of all decisions or more, the numbers say more about the rule model than about the LLM."""
+    if not failed:
+        return ""
+    of = f" of {asked}" if asked >= failed else ""
+    why = f" Last error: {last_error}" if last_error else ""
+    if asked and failed * 2 >= asked:
+        return (f"WARNING: {failed}{of} agent decisions fell back to the rule model after LLM errors, so these "
+                f"numbers mostly reflect the rule model, not your LLM.{why}")
+    return f"note: {failed}{of} agent decisions fell back to the rule model after LLM errors.{why}"
 
 
 def paired(res: RunResult, baseline: RunResult, goal: str) -> tuple[float, int, int]:

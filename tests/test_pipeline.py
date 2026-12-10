@@ -897,7 +897,7 @@ def test_cli_compare_notes_llm_fallbacks(tmp_path, capsys, monkeypatch):
         encoding="utf-8")
     assert main(["compare", str(tmp_path / "s.yaml"), "--mock", "--out", str(tmp_path / "o")]) == 0
     err = capsys.readouterr().err
-    assert "note: baseline:" in err and "note: a:" in err and "fell back to the rule model" in err
+    assert "WARNING: baseline:" in err and "WARNING: a:" in err and "fell back to the rule model" in err
 
 
 def test_saved_models_read_a_scenario_json_with_bom(tmp_path):

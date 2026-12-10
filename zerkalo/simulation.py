@@ -35,6 +35,9 @@ SOURCE_ID = -1
 SUPPORT, OPPOSE = 0.2, -0.2
 # Prompt asks for 280 characters; leave room for scripts that run long, but never let one post flood every feed.
 MAX_TEXT, MAX_REASONING = 600, 300
+# This many agent decisions failing without one ever succeeding means the model is unreachable or
+# misnamed: carrying on would produce a rule-model run that reads like a forecast.
+DEAD_MODEL_CALLS = 25
 
 AGENT_SYSTEM = (
     "You are role-playing one ordinary member of the public inside Zerkalo, a social simulation used "
@@ -67,6 +70,21 @@ class Post:
 
 
 @dataclass
+class AgentCalls:
+    """Outcome of the agent LLM calls, shared by a simulation and all its forks."""
+    answered: int = 0
+    failed: int = 0
+    last_error: str = ""
+
+    def check(self) -> None:
+        if not self.answered and self.failed >= DEAD_MODEL_CALLS:
+            raise ZerkaloLLMError(
+                f"stopping: all {self.failed} agent decisions so far failed, so the result would come from "
+                f"the rule model alone. Check models.agent and your credentials (or set n_llm_agents: 0 "
+                f"for a rule-only rehearsal). Last error: {self.last_error}")
+
+
+@dataclass
 class RunResult:
     scenario: Scenario
     premise: Premise | None
@@ -76,6 +94,8 @@ class RunResult:
     timeline: list[dict]
     usage: dict = field(default_factory=dict)
     failures: int = 0
+    decisions: int = 0  # agent decisions the LLM was asked for; ``failures`` of them fell back to the rule model
+    last_error: str = ""  # what the latest of those failures said (not saved: it is for the console)
     seed: int = 0
     replicates: list[dict] = field(default_factory=list)  # summaries of the same run on further seeds
     spread: dict | None = None  # how the premise travelled; None for a no-premise baseline
@@ -120,6 +140,7 @@ class RunResult:
                            "stance": round(p.stance, 2), "engagement": p.engagement} for p in top],
             "biggest_movers": [{"id": a.id, "name": a.name, "segment": a.segment,
                                 "from": round(a.initial_stance, 2), "to": round(a.stance, 2)} for a in movers],
+            "llm_decisions": self.decisions,
             "llm_failures": self.failures,
             "usage": self.usage,
             **({"spread": self.spread} if self.spread else {}),
@@ -177,6 +198,7 @@ class Simulation:
         # Tokens the world and persona calls cost; counted in this simulation's own run, not in forks
         # (compare's variants share one setup, which would otherwise be counted once per variant).
         self.setup_usage: dict[str, int] = {}
+        self.calls = AgentCalls()
 
     async def setup(self) -> None:
         before = chain_usage(self.llm)
@@ -189,6 +211,7 @@ class Simulation:
         """Same world, same public, same graph, different premise (for A/B tests)."""
         s = Simulation(self.sc, self.llm, premise)
         s.world, s.graph, s.agents = self.world, self.graph, copy.deepcopy(self.agents)
+        s.calls = self.calls  # a model that has answered for one variant is not dead for the next
         return s
 
     # ---------------------------------------------------------------------------
@@ -208,7 +231,8 @@ class Simulation:
         source_followers: set[int] = set()
         exposed: set[int] = set()
         done: set[tuple[int, str, int]] = set()  # likes and reposts already made: (agent, action, post)
-        failures = 0
+        failures = decisions_asked = 0
+        last_error = ""
         timeline = [self._snapshot(0, posts, exposed)]
         if progress:
             progress(timeline[-1])
@@ -242,16 +266,23 @@ class Simulation:
             async def decide(a: Agent):
                 feed = feeds[a.id]
                 if a.is_llm:
+                    nonlocal failures, decisions_asked, last_error
+                    decisions_asked += 1
                     try:
-                        return a, self._sanitise(await self._llm_decide(a, feed, pr, strength), feed)
-                    except ZerkaloLLMError:
-                        nonlocal failures
+                        act = await self._llm_decide(a, feed, pr, strength)
+                    except ZerkaloLLMError as e:
                         failures += 1
+                        self.calls.failed += 1
+                        last_error = self.calls.last_error = " ".join(str(e).split())[:300]
+                    else:
+                        self.calls.answered += 1
+                        return a, self._sanitise(act, feed)
                 # Per-agent, per-round stream: a fallback after a failed LLM call runs in network-completion
                 # order, so drawing from the shared rng would make the run irreproducible and shift later rounds.
                 return a, self._rule_decide(a, feed, random.Random(f"{seed}:{r}:{a.id}"))
 
             decisions = await asyncio.gather(*(decide(a) for a in active))
+            self.calls.check()
             for a, act in decisions:
                 self._apply(a, act, posts, r, done)
 
@@ -264,7 +295,7 @@ class Simulation:
         usage = {k: v - before.get(k, 0) + self.setup_usage.get(k, 0) for k, v in after.items()}
         spread = premise_spread(posts, self.agents, exposed, g, pr.stance) if pr else None
         return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures,
-                         seed=seed, spread=spread)
+                         decisions=decisions_asked, last_error=last_error, seed=seed, spread=spread)
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post]) -> list[Post]:
