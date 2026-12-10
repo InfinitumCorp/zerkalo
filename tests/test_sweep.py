@@ -31,6 +31,8 @@ def run(coro):
     ("stance", "-0.0,0", [0.0]),
     ("inject_round", "1:5:2", [1, 3, 5]),
     ("inject_round", "4", [4]),
+    ("reach", "0.1,0.10000000001", [0.1]),  # would be two runs writing one folder
+    ("reach", "0.30000000000000004,0.3", [0.3]),
 ])
 def test_parse_values(param, text, expected):
     assert parse_values(param, text) == expected

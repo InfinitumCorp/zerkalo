@@ -56,9 +56,7 @@ def _expand(param: str, token: str) -> list:
     steps = (stop - start) / step + 1e-9
     if not steps < MAX_VALUES:  # also true for an infinite quotient (a vanishingly small step)
         raise ValueError(f"{param} range {token!r} gives too many values (at most {MAX_VALUES})")
-    values = [start + i * step for i in range(int(steps) + 1)]
-    # Round away float noise (0.1 * 3 = 0.30000000000000004) so names and de-duplication stay clean.
-    return values if param == "inject_round" else [round(v, 10) for v in values]
+    return [start + i * step for i in range(int(steps) + 1)]
 
 
 def parse_values(param: str, text: str) -> list:
@@ -74,7 +72,9 @@ def parse_values(param: str, text: str) -> list:
                 lo, hi = BOUNDS[param]
                 if not lo <= v <= hi:
                     raise ValueError(f"{param} must be within {lo:g} to {hi:g}, got {format_value(v)}")
-                v += 0.0  # -0.0 and 0.0 are one value, with one folder name
+                # Rounding drops float noise (0.1 * 3 = 0.30000000000000004) and makes values that
+                # would share a folder name one value; + 0.0 turns -0.0 into 0.0.
+                v = round(v, 10) + 0.0
             elif v < 1:
                 raise ValueError(f"inject_round must be 1 or more, got {v}")
             if v not in out:
