@@ -15,7 +15,7 @@ import re
 import time
 from typing import Any
 
-from .google_ai import _EXCLUDE, BAD_KEY_COOLDOWN, GoogleAPIError, strip_thoughts
+from .google_ai import _EXCLUDE, BAD_KEY_COOLDOWN, REJECTED, GoogleAPIError, strip_thoughts
 from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, read_capped, urlopen
 
 CACHE_SECONDS = 6 * 3600
@@ -126,6 +126,7 @@ class ConfiguredLLM:
         self._get = get or (lambda url, h: _request("GET", url, h))
         self._clock = clock
         self._cool: dict[str, float] = {}
+        self._rejected: dict[str, float] = {}
         self._found: tuple[float, list[str]] | None = None
         self.sem = asyncio.Semaphore(models.concurrency)
         self.usage = Usage()
@@ -182,6 +183,9 @@ class ConfiguredLLM:
         for model in self.candidates(role):
             try:
                 async with self.sem:
+                    # Turned down while this call waited for a slot (see GoogleLLM._chat).
+                    if self._rejected.get(model, 0) > self._clock():
+                        continue
                     text, raw = await asyncio.to_thread(self._call, model, system, messages, schema)
                 self.usage.add(_usage(raw))  # a 200 is billed even when unusable (null message, only thoughts, bad JSON)
                 if text is not None:
@@ -191,6 +195,8 @@ class ConfiguredLLM:
                 self._cool[model] = self._clock() + DEFAULT_COOLDOWN
             except GoogleAPIError as e:
                 self._cool[model] = self._clock() + _cooldown(e)
+                if e.status in REJECTED:
+                    self._rejected[model] = self._cool[model]
             except Exception:  # noqa: BLE001 - timeout / transport / odd body: next model
                 self._cool[model] = self._clock() + DEFAULT_COOLDOWN
         return None
