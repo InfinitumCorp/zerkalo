@@ -307,6 +307,10 @@ def test_forecast_confidence_case_slip_is_accepted(conf):
     ({"city": 2024, "occupation": 7}, lambda p: (p.city, p.occupation) == ("2024", "7")),
     ({"age": None}, lambda p: p.age == 0),  # build_population replaces it with a plausible age
     ({"values": ["x", None, 3]}, lambda p: p.values == ["x", "3"]),
+    ({"age": "34 years"}, lambda p: p.age == 34),
+    ({"age": " 41 years old"}, lambda p: p.age == 41),
+    ({"age": "29yo"}, lambda p: p.age == 29),
+    ({"age": "52 yrs."}, lambda p: p.age == 52),
 ])
 def test_persona_draft_slips_do_not_fail_the_batch(patch, check):
     from zerkalo.schemas import PersonaBatch
@@ -319,7 +323,7 @@ def test_persona_draft_slips_do_not_fail_the_batch(patch, check):
     assert len(batch.personas) == 2 and check(batch.personas[1])
 
 
-@pytest.mark.parametrize("bad", [{"age": "thirty"}, {"values": 5}, {"city": True}, {"city": ["x"]},
+@pytest.mark.parametrize("bad", [{"age": "thirty"}, {"age": "unknown"}, {"age": "34 years 5 months"}, {"values": 5}, {"city": True}, {"city": ["x"]},
                                  {"values": [True]}, {"stance": None}])
 def test_persona_draft_still_refuses_garbage(bad):
     from zerkalo.schemas import PersonaBatch

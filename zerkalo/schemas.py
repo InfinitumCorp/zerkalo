@@ -69,6 +69,7 @@ def _textnum(v: Any) -> Any:
     return v
 
 
+_AGE = re.compile(r"\s*(\d{1,3}(?:\.\d+)?)\s*(?:y|yo|yrs?|years?(?:\s+old)?)?\.?\s*", re.IGNORECASE)
 _PERCENT = re.compile(r"\s*([-+]?\d+(?:\.\d+)?)\s*%\s*")
 
 
@@ -170,6 +171,8 @@ class PersonaDraft(_ModelOutput):
         age = data.get("age")
         if isinstance(age, float) and math.isfinite(age):
             data["age"] = round(age)
+        elif isinstance(age, str) and (m := _AGE.fullmatch(age)):
+            data["age"] = round(float(m.group(1)))  # "34 years", "34.5", "41 y.o"-style slips; words still refused
         elif age is None and "age" in data:
             data["age"] = 0  # unknown age: the caller replaces any age outside 16-110 with a plausible one
         _percents(data, ("stance", "certainty"))  # "60%" failed the batch too
