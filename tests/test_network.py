@@ -55,3 +55,8 @@ def test_tiny_publics_do_not_hang_or_crash():
     assert g.number_of_edges() == 0  # homophily 1.0 and nobody else in either segment
     g = build_graph(_agents(2, segments=("s",)), seed=0)
     assert set(g.edges) == {(0, 1), (1, 0)}
+
+
+def test_empty_public_is_an_empty_graph():
+    g = build_graph([], seed=1)
+    assert g.number_of_nodes() == 0 and g.number_of_edges() == 0
