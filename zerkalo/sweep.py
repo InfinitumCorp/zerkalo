@@ -16,6 +16,7 @@ from .compare import variant_dir
 from .config import Premise, Scenario
 from .ensemble import check_seeds, mean_support, paired, run_seeds, supports, total_decisions, total_failures
 from .llm import LLM
+from .public import Public
 from .report import md_cell, one_line
 from .rundata import ensure_dir, write_text_atomic
 from .simulation import RunResult, Simulation
@@ -117,12 +118,12 @@ def check_sweep(sc: Scenario, param: str, values: list, label: str | None = None
 
 
 async def sweep(sc: Scenario, llm: LLM, out_dir: Path, param: str, values: list, label: str | None = None,
-                seeds: int = 1, progress=None) -> dict:
+                seeds: int = 1, progress=None, public: Public | None = None) -> dict:
     """Run the baseline and one variant per value; write sweep.md and sweep.json; return the curve."""
     premise = check_sweep(sc, param, values, label, seeds)
     out_dir = ensure_dir(Path(out_dir))
     base = Simulation(sc, llm)
-    await base.setup()
+    await base.prepare(public)
 
     async def replay(p: Premise | None, name: str) -> RunResult:
         if progress:

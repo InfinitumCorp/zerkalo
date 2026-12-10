@@ -18,6 +18,7 @@ from .export import export_run
 from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent, load_proposition
 from .llm import ZerkaloLLMError, make_llm
+from .public import load_public
 from .report import generate
 from .roster import SORTS, format_roster, load_roster, select
 from .rundata import RunDataError, ensure_dir
@@ -135,6 +136,36 @@ def _check_out(base: str) -> None:
         pass
 
 
+def _add_public_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--public", metavar="RUN_DIR",
+                        help="reuse the world and people of a finished run (no setup calls; the scenario's "
+                             "n_agents, n_llm_agents and segments are not used)")
+
+
+def _public(a, sc):
+    """The public named by --public, loaded and checked before anything is spent or written; else None."""
+    if a.public is None:
+        return None
+    path = Path(a.public)
+    if not a.public.strip() or not path.is_dir():
+        raise RunDataError(f"--public needs a run folder, got: {a.public!r}")
+    try:
+        public = load_public(path)
+    except FileNotFoundError as e:
+        _compare_hint(path)
+        raise RunDataError(f"--public: not found: {e.filename or path}") from e
+    public.check(sc)
+    if " ".join(public.proposition.split()) != " ".join(sc.proposition.split()):
+        print(f"warning: the reused public took its stances on a different proposition: {public.proposition!r}",
+              file=sys.stderr)
+    return public
+
+
+def _populated(public) -> str:
+    n, llm = len(public.agents), sum(x.is_llm for x in public.agents)
+    return f"· reusing a public of {n} agents ({llm} LLM-driven)"
+
+
 async def cmd_run(a) -> int:
     sc = load_scenario(a.scenario)
     if a.rounds:
@@ -144,14 +175,17 @@ async def cmd_run(a) -> int:
         print("warning: this scenario has variants but no premise; `zerkalo run` simulates the baseline "
               "without any premise. Use `zerkalo compare` to test the variants.", file=sys.stderr)
     geo_routing_enabled(sc)
+    public = _public(a, sc)
     _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {sc.name}")
     sim = Simulation(sc, llm)
-    print("· mirroring the world …", flush=True)
-    await sim.setup()
-    print(f"· populated {len(sim.agents)} agents ({sum(x.is_llm for x in sim.agents)} LLM-driven), "
-          f"{sim.graph.number_of_edges()} follow ties\n· rehearsing:")
+    print(_populated(public) if public else "· mirroring the world …", flush=True)
+    await sim.prepare(public)
+    if not public:
+        print(f"· populated {len(sim.agents)} agents ({sum(x.is_llm for x in sim.agents)} LLM-driven), "
+              f"{sim.graph.number_of_edges()} follow ties")
+    print("· rehearsing:")
     res = await run_seeds(sim, a.seeds, progress=_progress,
                           on_seed=lambda seed: print(f"· replaying on seed {seed} …", flush=True))
     out = res.save(run_dir(a.out, sc))
@@ -194,12 +228,16 @@ async def cmd_compare(a) -> int:
         return 2
     _warn_late_premises(sc)
     geo_routing_enabled(sc)
+    public = _public(a, sc)
     _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     out = run_dir(a.out, sc, "compare")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
+    if public:
+        print(_populated(public))
     try:
-        results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True), seeds=a.seeds)
+        results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True), seeds=a.seeds,
+                                public=public)
     except BaseException:
         _after_stop(out, "comparison.md", "comparison")
         raise
@@ -237,13 +275,16 @@ async def cmd_sweep(a) -> int:
         print(f"sweep error: {e}", file=sys.stderr)
         return 2
     geo_routing_enabled(sc)
+    public = _public(a, sc)
     _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     out = run_dir(a.out, sc, "sweep")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Sweeping {a.param} of premise "
           f"{premise.label!r} over {len(values)} value(s) + baseline")
+    if public:
+        print(_populated(public))
     try:
-        result = await sweep(sc, llm, out, a.param, values, label=a.premise, seeds=a.seeds,
+        result = await sweep(sc, llm, out, a.param, values, label=a.premise, seeds=a.seeds, public=public,
                              progress=lambda l: print(f"· running {l} …", flush=True))
     except BaseException:
         _after_stop(out, "sweep.md", "sweep")
@@ -539,6 +580,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--rounds", type=_rounds)
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
     _add_seeds_flag(r)
+    _add_public_flag(r)
     _add_geo_flag(r)
 
     c = sub.add_parser("compare", help="A/B test premise variants on the same public")
@@ -548,6 +590,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--report", action="store_true", help="also write a full report per variant")
     c.add_argument("--mock", action="store_true")
     _add_seeds_flag(c)
+    _add_public_flag(c)
     _add_geo_flag(c)
 
     w = sub.add_parser("sweep", help="vary one setting of a premise and chart the outcome")
@@ -560,6 +603,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--rounds", type=_rounds)
     w.add_argument("--mock", action="store_true")
     _add_seeds_flag(w)
+    _add_public_flag(w)
     _add_geo_flag(w)
 
     k = sub.add_parser("check", help="validate a scenario and estimate its model calls (spends nothing)")

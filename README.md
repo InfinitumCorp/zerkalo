@@ -77,6 +77,10 @@ zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param stance --values 
 # --values takes a list and/or inclusive start:stop:step ranges (at most 50 values); --premise picks
 # which premise to vary (default: the first)
 
+# test another message later against exactly the same people: reuse a finished run's world and public
+# (run, compare and sweep; no world or persona calls; from a compare folder pass one of its variants)
+zerkalo run examples/weekend-pedestrian/scenario.yaml --public runs/<run-dir>
+
 # rewrite the forecast for a finished run (a compare folder: pass one of its variant runs)
 # --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
 zerkalo report runs/<run-dir>

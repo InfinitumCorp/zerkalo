@@ -26,6 +26,7 @@ from .geo import maybe_annotate
 from .llm import LLM, ZerkaloLLMError, premise_strength
 from .network import build_graph
 from .personas import Agent, build_population
+from .public import Public
 from .rundata import ensure_dir, write_text_atomic
 from .schemas import AgentAction, WorldModel, clamp
 from .spread import premise_spread
@@ -206,6 +207,14 @@ class Simulation:
         self.agents = await build_population(self.sc, self.world, self.llm)
         self.graph = build_graph(self.agents, self.sc.random_seed)
         self.setup_usage = {k: v - before.get(k, 0) for k, v in chain_usage(self.llm).items()}
+
+    async def prepare(self, public: "Public | None" = None) -> None:
+        """Build the world and the people, or take over those of an earlier run (no model calls)."""
+        if public is None:
+            await self.setup()
+            return
+        self.world, self.agents = public.world, copy.deepcopy(public.agents)
+        self.graph = build_graph(self.agents, public.graph_seed)
 
     def fork(self, premise: Premise | None) -> "Simulation":
         """Same world, same public, same graph, different premise (for A/B tests)."""

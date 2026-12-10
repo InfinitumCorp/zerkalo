@@ -20,6 +20,7 @@ from pathlib import Path
 from .config import Scenario
 from .ensemble import check_seeds, mean_support, paired, run_seeds, supports, total_failures
 from .llm import LLM
+from .public import Public
 from .report import md_cell, one_line
 from .rundata import write_text_atomic
 from .simulation import RunResult, Simulation
@@ -73,11 +74,11 @@ def check_labels(sc: Scenario, out_dir: Path, include_baseline: bool = True) -> 
 
 
 async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None,
-                  seeds: int = 1) -> list[RunResult]:
+                  seeds: int = 1, public: Public | None = None) -> list[RunResult]:
     check_seeds(seeds)
     check_labels(sc, out_dir, include_baseline)
     base = Simulation(sc, llm)
-    await base.setup()
+    await base.prepare(public)
     premises = ([None] if include_baseline else []) + sc.all_premises()
     labels = [p.label if p else "baseline" for p in premises]
     results = []
