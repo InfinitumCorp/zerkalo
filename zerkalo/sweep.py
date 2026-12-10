@@ -173,6 +173,7 @@ def curve(sc: Scenario, premise: Premise, param: str, baseline: RunResult, point
             "support_min": min(supports(res)), "support_max": max(supports(res)),
             "vs_baseline": round(diff, 4), "wins": wins, "seeds": n,
             "oppose": summary["final_oppose"], "exposure": summary["exposure"],
+            "sharers": res.spread["sharers"], "shares": res.spread["shares"], "depth": res.spread["depth"],
             "llm_decisions": total_decisions(res), "llm_failures": total_failures(res),
         })
     sign = 1 if sc.goal == "increase" else -1
@@ -197,14 +198,15 @@ def table(sc: Scenario, result: dict) -> str:
         cells.append(f"{p['vs_baseline'] * 100:+.1f}")
         if n > 1:
             cells.append(f"{p['wins']}/{p['seeds']}")
-        cells += [f"{p['oppose']:.0%}", f"{p['exposure']:.0%}"]
+        cells += [f"{p['oppose']:.0%}", f"{p['exposure']:.0%}", f"{p['sharers']:,}"]
         rows.append("| " + " | ".join(cells) + " |")
     columns = [param, "Support", *(["Range"] if n > 1 else []), "vs baseline (points)", *(["Wins"] if n > 1 else []),
-               "Oppose", "Exposure"]
+               "Oppose", "Exposure", "Sharers"]
     seeds_note = (f" Each point was replayed on {n} seeds: Support and vs baseline are means, Wins counts the seeds "
-                  "that beat the baseline in the goal's direction, Oppose and Exposure are from the first seed."
+                  "that beat the baseline in the goal's direction, Oppose, Exposure and Sharers are from the first seed."
                   if n > 1 else "")
     return (f"# Zerkalo™ sweep — {one_line(sc.name)}\n\nGoal: **{sc.goal}** support for: {one_line(sc.proposition)}\n\n"
             f"Premise **{md_cell(result['premise'])}** with `{param}` varied; its other settings are unchanged. "
-            f"Baseline (no premise) support: {result['baseline_support_mean']:.0%}. ★ marks the best value."
+            f"Baseline (no premise) support: {result['baseline_support_mean']:.0%}. ★ marks the best value. "
+            "Sharers is how many people passed the message on."
             f"{seeds_note}\n\n| {' | '.join(columns)} |\n{'|---' * len(columns)}|\n" + "\n".join(rows) + "\n")

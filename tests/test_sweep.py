@@ -163,3 +163,15 @@ def test_report_on_a_sweep_folder_points_at_its_runs(tmp_path, capsys):
     assert main(["report", str(folder), "--mock"]) == 2
     assert "is a sweep folder" in capsys.readouterr().err
     assert main(["report", str(folder / "reach-0.2"), "--mock"]) == 0
+
+
+def test_sweep_reports_how_many_passed_the_message_on(tmp_path):
+    sc = small()
+    sc.n_agents, sc.rounds = 300, 8
+    sc.all_premises()[0].stance = 0.3  # close enough to the public that people repost it
+    result = run(sweep(sc, MockLLM(), tmp_path, "reach", [0.0, 0.8]))
+    nobody, many = result["points"]
+    assert nobody["sharers"] == nobody["shares"] == nobody["depth"] == 0
+    assert many["sharers"] > 0 and many["shares"] >= many["sharers"] and many["depth"] >= 1
+    text = (tmp_path / "sweep.md").read_text(encoding="utf-8")
+    assert "| Exposure | Sharers |" in text

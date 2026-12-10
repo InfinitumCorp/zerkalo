@@ -72,6 +72,7 @@ zerkalo compare examples/weekend-pedestrian/scenario.yaml --seeds 5   # adds eac
 
 # how much reach is enough? replay the premise with one setting (reach, stance or inject_round)
 # at each value, against the same public and a no-premise baseline; writes sweep.md and sweep.json
+# (support, opposition, exposure and how many people passed the message on at each value)
 zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param reach --values 0.05,0.1,0.2,0.4
 zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param stance --values -1:1:0.5 --premise B --seeds 3
 # --values takes a list and/or inclusive start:stop:step ranges (at most 50 values); --premise picks
