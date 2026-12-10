@@ -26,6 +26,7 @@ from .geo import maybe_annotate
 from .llm import LLM, ZerkaloLLMError, premise_strength
 from .network import build_graph
 from .personas import Agent, build_population
+from .rundata import write_text_atomic
 from .schemas import AgentAction, WorldModel, clamp
 from .world import build_world
 
@@ -122,15 +123,15 @@ class RunResult:
     def save(self, out_dir: str | Path) -> Path:
         d = Path(out_dir)
         d.mkdir(parents=True, exist_ok=True)
-        dump = lambda name, obj: (d / name).write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Each file is swapped in whole: an interrupted save must not leave a truncated summary.json
+        # (or agents.json) that `report` and `interview` later refuse as damaged JSON.
+        dump = lambda name, obj: write_text_atomic(d / name, json.dumps(obj, ensure_ascii=False, indent=2))
         dump("scenario.json", json.loads(self.scenario.model_dump_json(exclude={"base_dir", "geo_routing"})))
         dump("world.json", self.world.model_dump())
         dump("agents.json", [a.to_dict() for a in self.agents])
         dump("timeline.json", self.timeline)
         dump("summary.json", self.summary())
-        with (d / "posts.jsonl").open("w", encoding="utf-8") as f:
-            for p in self.posts:
-                f.write(json.dumps(asdict(p), ensure_ascii=False) + "\n")
+        write_text_atomic(d / "posts.jsonl", "".join(json.dumps(asdict(p), ensure_ascii=False) + "\n" for p in self.posts))
         maybe_annotate(d, self.scenario, self.posts)
         return d
 

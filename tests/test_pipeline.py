@@ -886,3 +886,27 @@ def test_failed_compare_leaves_no_empty_run_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "compare", boom)
     assert main(["compare", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path)]) == 1
     assert list(tmp_path.iterdir()) == []  # the claimed folder is released when nothing was saved
+
+
+def test_resave_failure_keeps_the_previous_run_files_whole(tmp_path, monkeypatch):
+    # A save interrupted part-way must leave each run file either old or new, never truncated.
+    import zerkalo.rundata as rundata
+
+    res = run(Simulation(small(), MockLLM()).run())
+    out = res.save(tmp_path / "r1")
+    before = (out / "summary.json").read_text(encoding="utf-8")
+    real_replace = rundata.os.replace
+
+    def failing_replace(src, dst):
+        if Path(dst).name == "summary.json":
+            raise OSError("disk full")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(rundata.os, "replace", failing_replace)
+    res.premise = Premise(label="later", text="A different premise.", source="x")
+    with pytest.raises(OSError):
+        res.save(out)
+    monkeypatch.undo()
+    assert (out / "summary.json").read_text(encoding="utf-8") == before
+    json.loads(before)
+    assert not [p.name for p in out.iterdir() if p.name.endswith(".tmp")]
