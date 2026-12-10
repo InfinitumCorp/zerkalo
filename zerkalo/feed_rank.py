@@ -185,6 +185,9 @@ def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_net
     oon_weight = _num(oon_weight, "setting", "oon_weight")
     diversity_decay = _num(diversity_decay, "setting", "diversity_decay")
     diversity_floor = _num(diversity_floor, "setting", "diversity_floor")
+    # A single draft dict used to be iterated as its keys ("got str"); None/a number raised a bare TypeError.
+    if isinstance(candidates, (dict, str, bytes)) or not hasattr(candidates, "__iter__"):
+        raise ValueError(f"candidates must be a list of drafts, got {type(candidates).__name__}")
     prepared = []
     for candidate in candidates:
         if not isinstance(candidate, dict):
