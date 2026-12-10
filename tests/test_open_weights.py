@@ -303,6 +303,9 @@ def test_forecast_confidence_case_slip_is_accepted(conf):
     ({"city": None, "bio": None, "voice": None}, lambda p: (p.city, p.bio, p.voice) == ("", "", "")),
     ({"name": None, "occupation": None}, lambda p: (p.name, p.occupation) == ("", "")),
     ({"stance": "-40%", "certainty": " 75 %"}, lambda p: (p.stance, p.certainty) == (-0.4, 0.75)),
+    ({"city": 2024, "occupation": 7}, lambda p: (p.city, p.occupation) == ("2024", "7")),
+    ({"age": None}, lambda p: p.age == 0),  # build_population replaces it with a plausible age
+    ({"values": ["x", None, 3]}, lambda p: p.values == ["x", "3"]),
 ])
 def test_persona_draft_slips_do_not_fail_the_batch(patch, check):
     from zerkalo.schemas import PersonaBatch
@@ -315,7 +318,8 @@ def test_persona_draft_slips_do_not_fail_the_batch(patch, check):
     assert len(batch.personas) == 2 and check(batch.personas[1])
 
 
-@pytest.mark.parametrize("bad", [{"age": "thirty"}, {"values": 5}, {"city": 7}])
+@pytest.mark.parametrize("bad", [{"age": "thirty"}, {"values": 5}, {"city": True}, {"city": ["x"]},
+                                 {"values": [True]}, {"stance": None}])
 def test_persona_draft_still_refuses_garbage(bad):
     from zerkalo.schemas import PersonaBatch
 
@@ -368,6 +372,20 @@ def test_world_and_report_text_lists_given_as_string_or_null_are_accepted():
     with pytest.raises(Exception):
         ForecastReport(headline="h", predicted_outcome="p", confidence="low", key_drivers=5, resistant_groups=[],
                        tipping_points=[], risks=[], recommended_adjustments=[], narrative="n")
+
+
+def test_null_or_numeric_items_inside_text_lists_are_accepted():
+    from zerkalo.schemas import ForecastReport, WorldModel
+
+    w = WorldModel(summary="s", key_facts=["a", None, 3, 2.5], stakeholders=[], fault_lines=[None], segments=[_SEG])
+    assert w.key_facts == ["a", "3", "2.5"] and w.fault_lines == []
+    r = ForecastReport(headline="h", predicted_outcome="p", confidence="low", key_drivers=["price", None],
+                       resistant_groups=[18], tipping_points=[], risks=[], recommended_adjustments=[], narrative="n")
+    assert r.key_drivers == ["price"] and r.resistant_groups == ["18"]
+    with pytest.raises(Exception):
+        WorldModel(summary="s", key_facts=[{"a": 1}], stakeholders=[], fault_lines=[], segments=[_SEG])
+    with pytest.raises(Exception):
+        WorldModel(summary="s", key_facts=[False], stakeholders=[], fault_lines=[], segments=[_SEG])
 
 
 def test_stakeholder_with_null_role_or_position_is_accepted():

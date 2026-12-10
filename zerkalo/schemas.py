@@ -46,7 +46,9 @@ def clamp(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
 
 
 def _listify(data: Any, keys: tuple[str, ...]) -> Any:
-    """A list-of-text field given as null or as one string becomes [] / [string]; other types are left to fail."""
+    """A list-of-text field given as null or as one string becomes [] / [string]; inside a list a null
+    item is dropped and a bare number becomes its text (one such item failed the whole object).
+    Other types are left to fail."""
     if not isinstance(data, dict):
         return data
     data = dict(data)
@@ -55,7 +57,16 @@ def _listify(data: Any, keys: tuple[str, ...]) -> Any:
             data[k] = []
         elif isinstance(data.get(k), str):
             data[k] = [data[k]]
+        elif isinstance(data.get(k), list):
+            data[k] = [_textnum(x) for x in data[k] if x is not None]
     return data
+
+
+def _textnum(v: Any) -> Any:
+    """A bare finite number becomes its text; anything else (booleans included) is returned unchanged."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+        return str(v)
+    return v
 
 
 _PERCENT = re.compile(r"\s*([-+]?\d+(?:\.\d+)?)\s*%\s*")
@@ -74,9 +85,8 @@ def _percents(data: dict, keys: tuple[str, ...]) -> None:
 def _numtext(data: dict, keys: tuple[str, ...]) -> None:
     """In place: a text field given as a bare number becomes its text; booleans and other types are left to fail."""
     for key in keys:
-        v = data.get(key)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
-            data[key] = str(v)
+        if key in data:
+            data[key] = _textnum(data[key])
 
 
 class Stakeholder(_ModelOutput):
@@ -160,11 +170,14 @@ class PersonaDraft(_ModelOutput):
         age = data.get("age")
         if isinstance(age, float) and math.isfinite(age):
             data["age"] = round(age)
+        elif age is None and "age" in data:
+            data["age"] = 0  # unknown age: the caller replaces any age outside 16-110 with a plausible one
         _percents(data, ("stance", "certainty"))  # "60%" failed the batch too
         # An unknown (null) city/bio/etc. failed the batch too; the caller fills an empty name and voice.
         for k in ("name", "occupation", "city", "bio", "voice"):
             if k in data and data[k] is None:
                 data[k] = ""
+        _numtext(data, ("name", "occupation", "city", "bio", "voice"))  # a city or occupation given as a number
         return _listify(data, ("values", "media_diet"))
 
 
