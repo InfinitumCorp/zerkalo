@@ -182,8 +182,8 @@ for the Messages API, `gemini`), `baseUrl`, `apiKeyEnv` (the NAME of the env var
 key), `smart` / `fast` (a list tried in order, or `"auto"` to discover via `GET /models`; give
 only one and it serves both roles),
 `priority` (a finite number; lower runs first; Google is 10, built-in Claude/open-weight backends come last),
-optional `headers` and `enabled`. Entries with a literal key (`apiKey`, auth headers, a key
-in `apiKeyEnv`) are rejected; a bad entry (or a non-`gemini` one with neither `smart` nor `fast`) is skipped with one warning; a `name` given twice (case-insensitive, across both sources) keeps the first entry and warns. Providers fail over
+optional `headers` and `enabled` (`true`/`false`, unquoted). Field names are case-sensitive; an unknown one (e.g. `base_url`) is named in a warning. Entries with a literal key (`apiKey`, auth headers, a key
+in `apiKeyEnv`, `user:password@` in `baseUrl`) are rejected; a bad entry (or a non-`gemini` one with neither `smart` nor `fast`) is skipped with one warning; a `name` given twice (case-insensitive, across both sources) keeps the first entry and warns. Providers fail over
 with the same cool-downs as Google (24 h for a zero-quota 429, `Retry-After` or ~60 s
 otherwise), then the next provider answers. A provider whose `apiKeyEnv` is unset is skipped.
 A `gemini` entry uses only its key and `priority`: models come from Google's live list (or the

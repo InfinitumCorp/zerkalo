@@ -16,13 +16,14 @@ import re
 import sys
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 KINDS = ("openai", "anthropic", "gemini")
 GOOGLE_PRIORITY = 10
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _KEY_FIELDS = {"apikey", "api_key", "key", "token", "secret", "password", "authorization"}
 _SECRET_HEADERS = {"authorization", "x-api-key", "api-key", "x-goog-api-key", "proxy-authorization"}
-_KNOWN = {"name", "kind", "baseurl", "apikeyenv", "smart", "fast", "priority", "headers", "enabled"}
+_KNOWN = {"name", "kind", "baseUrl", "apiKeyEnv", "smart", "fast", "priority", "headers", "enabled"}  # read case-sensitively
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")  # RFC 9110 token
 _HEADER_VALUE = re.compile(r"[^\x00-\x08\x0a-\x1f\x7f]*")  # no CR/LF/NUL: they would split the request
 
@@ -62,6 +63,29 @@ def _models(v: Any, label: str) -> list[str] | str:
     raise ValueError(f'{label} must be "auto" or a list of model ids')
 
 
+def _check_base_url(base: str) -> None:
+    """Refuse a baseUrl that could only fail mid-run (urllib errors there were swallowed per model)."""
+    if any(c.isspace() for c in base):
+        raise ValueError("baseUrl must not contain spaces")
+    try:
+        parts = urlsplit(base)
+        parts.port  # noqa: B018 - raises ValueError when out of range or not a number
+    except ValueError:
+        raise ValueError("baseUrl has an invalid port") from None
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ValueError("baseUrl must be an http(s) address with a host name")
+    if parts.username is not None or parts.password is not None:
+        # A user:password in the URL is a literal secret, and would show in error messages.
+        raise ValueError("baseUrl must not contain user:password; use apiKeyEnv")
+
+
+def unknown_fields(raw: Any) -> list[str]:
+    """Field names parse_entry does not read (a typo such as base_url or BaseURL), in input order."""
+    if not isinstance(raw, dict):
+        return []
+    return [str(k) for k in raw if k not in _KNOWN]
+
+
 def parse_entry(raw: Any) -> ProviderSpec | None:
     """One validated spec, or None when the entry is disabled. Raises ValueError if bad."""
     if not isinstance(raw, dict):
@@ -70,7 +94,11 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
     for k in lowered:
         if k in _KEY_FIELDS:
             raise ValueError(f"literal secret field '{lowered[k]}' is not allowed; use apiKeyEnv")
-    if raw.get("enabled", True) is False:
+    enabled = True if raw.get("enabled") is None else raw.get("enabled")
+    if not isinstance(enabled, bool):
+        # "enabled": "false" (a string) is truthy, so the entry the user meant to switch off stayed on.
+        raise ValueError("enabled must be true or false (not in quotes)")
+    if enabled is False:
         return None
     name, kind = str(raw.get("name", "")).strip(), raw.get("kind")
     if not name or not re.fullmatch(r"[\w.\-]+", name):
@@ -97,6 +125,8 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
     base = str(raw.get("baseUrl") or "").strip().rstrip("/")
     if kind != "gemini" and not base.lower().startswith(("http://", "https://")):
         raise ValueError("baseUrl (http/https) is required")
+    if base:
+        _check_base_url(base)
     raw_prio = raw.get("priority", 50)
     try:
         if isinstance(raw_prio, bool):
@@ -126,13 +156,19 @@ def parse_specs(text: str, warn: Any = None) -> list[ProviderSpec]:
         try:
             spec = parse_entry(raw)
         except ValueError as e:
-            warn(f"AI provider entry {i} skipped: {e}")
+            extra = unknown_fields(raw)
+            hint = f" (unknown field(s): {', '.join(extra)})" if extra else ""
+            warn(f"AI provider entry {i} skipped: {e}{hint}")
             continue
         if spec and spec.kind != "gemini" and not spec.smart and not spec.fast:
             # No model to ask: the provider was kept in the chain yet never answered, with no word why.
             warn(f'AI provider entry {i} ({spec.name}) skipped: give smart or fast (a list of model ids, or "auto")')
             continue
         if spec:
+            extra = unknown_fields(raw)
+            if extra:
+                # A typo such as "base_url" or "smrt" was silently ignored; the provider then ran without it.
+                warn(f"AI provider entry {i} ({spec.name}): unknown field(s) ignored: {', '.join(extra)}")
             out.append(spec)
     return out
 

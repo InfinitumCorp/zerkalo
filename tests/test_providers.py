@@ -72,6 +72,41 @@ def test_pasted_whitespace_in_urls_model_ids_and_file_path_is_stripped(tmp_path)
     assert [s.name for s in load_specs({"AI_PROVIDERS_FILE": f"{f}\r\n"})] == ["local"]
 
 
+@pytest.mark.parametrize("url, why", [
+    ("https://api.example.com /v1", "spaces"), ("http://user:hunter2@api.example.com/v1", "user:password"),
+    ("http://api.example.com:99999/v1", "port"), ("http://api.example.com:abc/v1", "port"), ("http://:8080/v1", "host"),
+])
+def test_bad_base_url_refused_at_load_not_mid_run(url, why):
+    warns: list[str] = []
+    assert parse_specs(json.dumps([{**OPENAI, "baseUrl": url}]), warns.append) == []
+    assert len(warns) == 1 and why in warns[0] and "hunter2" not in warns[0]
+
+
+def test_ipv6_and_localhost_base_urls_accepted():
+    for url in ("http://[::1]:11434/v1", "http://localhost:11434/v1"):
+        assert parse_specs(json.dumps([{**OPENAI, "baseUrl": url}]))[0].base_url == url
+
+
+def test_enabled_must_be_a_real_boolean():
+    warns: list[str] = []
+    assert parse_specs(json.dumps([{**OPENAI, "enabled": "false"}]), warns.append) == []
+    assert "enabled must be true or false" in warns[0]
+    assert [s.name for s in parse_specs(json.dumps([{**OPENAI, "enabled": None}, {**ANTH, "enabled": True}]))] == ["mistral", "claude"]
+
+
+def test_unknown_fields_are_named_not_silently_ignored():
+    warns: list[str] = []
+    (got,) = parse_specs(json.dumps([{**OPENAI, "smrt": ["x"]}]), warns.append)
+    assert got.name == "mistral" and warns == ["AI provider entry 0 (mistral): unknown field(s) ignored: smrt"]
+    warns.clear()
+    typo = {k: v for k, v in OPENAI.items() if k != "baseUrl"} | {"base_url": OPENAI["baseUrl"]}
+    assert parse_specs(json.dumps([typo]), warns.append) == []
+    assert "baseUrl" in warns[0] and "unknown field(s): base_url" in warns[0]
+    warns.clear()
+    assert parse_specs(json.dumps([{**OPENAI, "BaseURL": "https://x.example/v1"}]), warns.append)[0].base_url == OPENAI["baseUrl"].rstrip("/")
+    assert warns == ["AI provider entry 0 (mistral): unknown field(s) ignored: BaseURL"]
+
+
 def test_load_specs_from_env_and_file(tmp_path):
     f = tmp_path / "p.json"
     f.write_text(json.dumps([ANTH]))
