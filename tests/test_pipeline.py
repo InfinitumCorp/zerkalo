@@ -1164,3 +1164,16 @@ def test_saved_agent_and_post_dicts_equal_dataclasses_asdict():
         d = a.to_dict()
         assert d == asdict(a) and list(d) == list(asdict(a))
         assert d["memory"] is not a.memory and d["values"] is not a.values  # copies, like asdict
+
+
+def test_forked_agents_are_independent_copies_equal_to_deepcopy():
+    import copy
+
+    base = Simulation(small(), MockLLM())
+    run(base.setup())
+    fork = base.fork(None)
+    assert fork.agents == copy.deepcopy(base.agents)
+    for a, b in zip(base.agents, fork.agents):
+        assert a is not b and a.memory is not b.memory and a.values is not b.values and a.media_diet is not b.media_diet
+    run(fork.run())
+    assert any(b.memory for b in fork.agents) and not any(a.memory for a in base.agents)

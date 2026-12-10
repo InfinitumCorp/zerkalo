@@ -9,7 +9,6 @@ and applied together, so agent order never matters.
 from __future__ import annotations
 
 import asyncio
-import copy
 import json
 import math
 import random
@@ -160,7 +159,10 @@ class Simulation:
     def fork(self, premise: Premise | None) -> "Simulation":
         """Same world, same public, same graph, different premise (for A/B tests)."""
         s = Simulation(self.sc, self.llm, premise)
-        s.world, s.graph, s.agents = self.world, self.graph, copy.deepcopy(self.agents)
+        # Each variant needs its own agents (stances and memory change as it runs). Agent.copy is
+        # copy.deepcopy for an agent (every field a plain value or a list of strings) at a fraction of
+        # its cost, which was ~1/8 of a large public's compare run.
+        s.world, s.graph, s.agents = self.world, self.graph, [a.copy() for a in self.agents]
         return s
 
     # ---------------------------------------------------------------------------

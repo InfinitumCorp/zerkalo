@@ -51,6 +51,10 @@ class Agent:
         # copy of every string: that was most of saving agents.json for a large public.
         return {f.name: (list(v) if isinstance(v := getattr(self, f.name), list) else v) for f in _AGENT_FIELDS}
 
+    def copy(self) -> "Agent":
+        """An independent copy (its own memory/values/media_diet lists), equal to copy.deepcopy(self)."""
+        return Agent(**self.to_dict())
+
 
 _AGENT_FIELDS = fields(Agent)
 
