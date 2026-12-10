@@ -328,6 +328,7 @@ def test_interview_blank_name_and_bad_stance_in_saved_agents(tmp_path, capsys):
     ("summary.json", lambda d: d.update(final_support=float("nan")), "final_support must be a number"),
     ("timeline.json", lambda d: d[0].update(support=float("inf")), "support must be a number"),
     ("timeline.json", lambda d: d.clear(), "has no rounds"),
+    ("summary.json", lambda d: d.update(tipping_round="2 | x\ny"), "tipping_round must be a number or null"),
 ])
 def test_report_rejects_wrongly_typed_run_files(tmp_path, capsys, fname, mutate, msg):
     out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")

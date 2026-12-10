@@ -105,6 +105,10 @@ def check_summary(summary: dict, where: str) -> None:
     require_keys(summary, SUMMARY_KEYS, where)
     _numbers(summary, _SUMMARY_NUMBERS, where)
     _strings(summary, ("scenario", "proposition", "goal"), where)
+    # The report prints tipping_round straight into a Markdown table row: text with a pipe or a
+    # newline in a hand-edited file would split the row. The simulation writes a round number or null.
+    if summary["tipping_round"] is not None and not _is_number(summary["tipping_round"]):
+        raise RunDataError(f"{where}: tipping_round must be a number or null")
     if summary["premise"] is not None and not isinstance(summary["premise"], dict):
         raise RunDataError(f"{where}: premise must be an object or null")
     if summary["premise"]:
