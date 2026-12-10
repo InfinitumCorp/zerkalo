@@ -205,13 +205,24 @@ class ConfiguredLLM:
         return text if text is not None else await self.fallback.text(system, messages, role=role, hint=hint)
 
 
-def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = None) -> Any:
+def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = None, warn: Any = None) -> Any:
     """Order providers by priority (Google = 10, ties go to Google) with ``base`` last."""
-    from .google_ai import GoogleLLM, GoogleRouter
-    from .provider_config import GOOGLE_PRIORITY
+    import sys
 
+    from .google_ai import GoogleLLM, GoogleRouter
+    from .provider_config import GOOGLE_PRIORITY, _latin1
+
+    warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
     items: list[tuple[float, int, Any]] = [(GOOGLE_PRIORITY, 0, "google")] if google else []
-    items += [(s.priority, i + 1, s) for i, s in enumerate(specs) if not s.api_key_env or s.key]
+    for i, s in enumerate(specs):
+        if s.api_key_env and not s.key:
+            continue
+        if not _latin1(s.key):
+            # An HTTP header cannot carry it (a smart quote or Cyrillic letter pasted into the key):
+            # every request failed inside the per-model handler and the provider silently never answered.
+            warn(f"provider {s.name!r}: the key in ${s.api_key_env} has characters an HTTP header cannot carry; skipped")
+            continue
+        items.append((s.priority, i + 1, s))
     chain = base
     for _, _, item in sorted(items, key=lambda t: (t[0], t[1]), reverse=True):
         if item == "google":

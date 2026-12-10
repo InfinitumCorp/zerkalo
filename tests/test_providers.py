@@ -428,3 +428,29 @@ def test_anthropic_kind_odd_content_fails_over_and_still_counts_the_billed_call(
     llm = ConfiguredLLM(spec(ANTH, monkeypatch), M, base, post=post, get=lambda u, h: {"data": []})
     assert asyncio.run(llm.text("s", [{"role": "user", "content": "q"}], role="analyst")) == "base"
     assert base.calls == 1 and llm.usage.input_tokens == 7  # the crash used to skip the usage count
+
+
+def test_provider_key_no_header_can_carry_is_skipped_with_a_warning(monkeypatch, capsys):
+    # A Cyrillic letter or smart quote pasted into the key: http.client failed every request
+    # inside the per-model handler, so the provider silently never answered.
+    monkeypatch.setenv("MISTRAL_API_KEY", "sk-абв”")
+    warned = []
+    base = Base()
+    assert build_chain(base, M, parse_specs(json.dumps([OPENAI])), warn=warned.append) is base
+    assert len(warned) == 1 and "MISTRAL_API_KEY" in warned[0] and "абв" not in warned[0]
+
+
+def test_google_key_no_header_can_carry_is_skipped_with_a_warning(monkeypatch, capsys):
+    from zerkalo.google_ai import GoogleLLM
+    from zerkalo.llm import make_llm
+
+    for var in ("ZERKALO_LLM", "ZERKALO_OPEN_WEIGHTS_URL", "AI_PROVIDERS_JSON", "AI_PROVIDERS_FILE", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("ZERKALO_OPEN_WEIGHTS_URL", "http://localhost:1/v1")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza—key")
+    llm = make_llm(M, mock=False)
+    assert not isinstance(llm, GoogleLLM)
+    err = capsys.readouterr().err
+    assert "Google skipped" in err and "AIza" not in err
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-key")
+    assert isinstance(make_llm(M, mock=False), GoogleLLM)

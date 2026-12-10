@@ -434,4 +434,14 @@ def make_llm(models: Models, mock: bool, seed: int = 7) -> LLM:
     if explicit not in ("", "google"):
         return base
     use_google = google_enabled()
+    if use_google:
+        from .google_ai import api_key
+        from .provider_config import _latin1
+
+        if not _latin1(api_key()):  # no HTTP header can carry it: every Google call failed over silently
+            import sys
+
+            print("zerkalo: GEMINI_API_KEY/GOOGLE_API_KEY has characters an HTTP header cannot carry; "
+                  "Google skipped", file=sys.stderr)
+            use_google = False
     return build_chain(base, models, load_specs(), (lambda nxt: GoogleLLM(models, nxt)) if use_google else None)
