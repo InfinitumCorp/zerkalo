@@ -28,3 +28,5 @@ include = ["zerkalo*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Test this checkout, not whichever zerkalo is pip-installed (another clone or worktree).
+pythonpath = ["."]

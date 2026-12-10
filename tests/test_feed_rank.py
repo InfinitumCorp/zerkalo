@@ -131,3 +131,19 @@ def test_candidates_must_be_a_list():
     assert score_candidates([]) == []
     gen = ({"author": a, "predictions": {"favorite": 0.5}} for a in "ab")
     assert len(score_candidates(gen)) == 2
+
+
+def test_unknown_prediction_or_weight_name_is_refused_not_scored_as_zero():
+    import pytest
+
+    # "like" is not an X action name; it used to be ignored, so the draft scored as no engagement.
+    with pytest.raises(ValueError, match=r"unknown prediction name\(s\): 'like'"):
+        score_candidates([{"author": "a", "predictions": {"like": 0.5}}])
+    with pytest.raises(ValueError, match=r"'favourite' \(did you mean 'favorite'\?\)"):
+        score_candidates([{"author": "a", "predictions": {"favorite": 0.1}}], {"favourite": 1.0})
+    with pytest.raises(ValueError, match="and 1 more"):
+        score_candidates([{"author": "a", "predictions": {f"x{i}": 0.1 for i in range(6)}}])
+    # Every published weight, the mutual boosts and the per-draft flags stay accepted.
+    w = {**FOR_YOU_WEIGHTS, "reply_boost": 1.0, "dwell_boost": 0.5, "unexplored_out_of_network": True}
+    pred = {"favorite": 0.5, "video_continuation_secs": 3.0, "profile_visit_secs": 2.0, "quoted_vqv_eligible": True}
+    assert score_candidates([{"author": "a", "predictions": pred}], w)[0]["score"] > 0

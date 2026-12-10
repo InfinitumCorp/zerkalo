@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import random
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field, fields
 
 from .config import Scenario
 from .llm import CITIES, FIRST, JOBS, LAST, LLM, ZerkaloLLMError
@@ -47,7 +47,16 @@ class Agent:
         del self.memory[:-keep]
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        # Same dict as dataclasses.asdict (fields in order, lists copied), without its recursive deep
+        # copy of every string: that was most of saving agents.json for a large public.
+        return {f.name: (list(v) if isinstance(v := getattr(self, f.name), list) else v) for f in _AGENT_FIELDS}
+
+    def copy(self) -> "Agent":
+        """An independent copy (its own memory/values/media_diet lists), equal to copy.deepcopy(self)."""
+        return Agent(**self.to_dict())
+
+
+_AGENT_FIELDS = fields(Agent)
 
 
 # LLM-written persona text is replayed into every round's agent prompt (and interviews):

@@ -9,12 +9,11 @@ and applied together, so agent order never matters.
 from __future__ import annotations
 
 import asyncio
-import copy
 import json
 import math
 import random
 import statistics
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -130,7 +129,7 @@ class RunResult:
         dump("agents.json", [a.to_dict() for a in self.agents])
         dump("timeline.json", self.timeline)
         dump("summary.json", self.summary())
-        write_text_atomic(d / "posts.jsonl", "".join(json.dumps(asdict(p), ensure_ascii=False) + "\n" for p in self.posts))
+        write_text_atomic(d / "posts.jsonl", "".join(json.dumps(_post_dict(p), ensure_ascii=False) + "\n" for p in self.posts))
         maybe_annotate(d, self.scenario, self.posts)
         return d
 
@@ -160,7 +159,10 @@ class Simulation:
     def fork(self, premise: Premise | None) -> "Simulation":
         """Same world, same public, same graph, different premise (for A/B tests)."""
         s = Simulation(self.sc, self.llm, premise)
-        s.world, s.graph, s.agents = self.world, self.graph, copy.deepcopy(self.agents)
+        # Each variant needs its own agents (stances and memory change as it runs). Agent.copy is
+        # copy.deepcopy for an agent (every field a plain value or a list of strings) at a fraction of
+        # its cost, which was ~1/8 of a large public's compare run.
+        s.world, s.graph, s.agents = self.world, self.graph, [a.copy() for a in self.agents]
         return s
 
     # ---------------------------------------------------------------------------
@@ -201,7 +203,8 @@ class Simulation:
             # Every feed this round reads the same posts: window and rank them once, not per agent.
             recent = [p for p in posts if p.round >= r - 3]
             hot = sorted(recent, key=lambda p: p.engagement, reverse=True)
-            feeds = {a.id: self._feed(a, recent, source_followers, g, hot) for a in active}
+            by_author = _by_author(recent)
+            feeds = {a.id: self._feed(a, recent, source_followers, g, hot, by_author) for a in active}
             for a in active:
                 if any(p.premise for p in feeds[a.id]):
                     exposed.add(a.id)
@@ -232,11 +235,19 @@ class Simulation:
         return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures)
 
     # ---------------------------------------------------------------------------
-    def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post]) -> list[Post]:
-        """``recent``: this round's window of posts; ``hot``: the same posts by engagement (stable sort)."""
-        follows = set(g.successors(a.id))
+    def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post],
+              by_author: dict[int, list[Post]] | None = None) -> list[Post]:
+        """``recent``: this round's window of posts; ``hot``: the same posts by engagement (stable sort);
+        ``by_author``: the same posts grouped by author (built from ``recent`` when not given)."""
+        if by_author is None:
+            by_author = _by_author(recent)
         sees_source = a.id in src
-        mine = [p for p in recent if p.author != a.id and (p.author in follows or (p.author == SOURCE_ID and sees_source))]
+        # Only the accounts this agent follows (plus the source, if it follows it): scanning every
+        # recent post for every active agent made a large public's rounds quadratic. Sorted by id,
+        # this is the order a scan of ``recent`` gave, so the stable sort below picks the same posts.
+        authors = set(g.successors(a.id)) | ({SOURCE_ID} if sees_source else set())
+        authors.discard(a.id)
+        mine = sorted((p for au in authors for p in by_author.get(au, ())), key=lambda p: p.id)
         # Dropping one's own posts from a stable sort keeps the order sorting the rest would give.
         # The source's post trends only once someone has engaged with it. Otherwise, in a round with
         # few posts (inject_round 1), the unengaged premise filled everyone's trending slot and the
@@ -314,20 +325,20 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
         aligned = [p for p in feed if abs(p.stance - s) < 0.35]
         roll = rng.random()
         if aligned and roll < 0.35:
-            return AgentAction(action="like", target_post_id=rng.choice(aligned).id, text=None, new_stance=s, reasoning="")
+            return _rule_action("like", rng.choice(aligned).id, None, s)
         if aligned and roll < 0.35 + 0.12 * (1 + a.influence):
-            return AgentAction(action="repost", target_post_id=max(aligned, key=lambda p: p.engagement).id,
-                               text=None, new_stance=s, reasoning="")
+            return _rule_action("repost", max(aligned, key=lambda p: p.engagement).id, None, s)
         if roll > 0.93:
             word = "support" if s > SUPPORT else "oppose" if s < OPPOSE else "am unsure about"
-            return AgentAction(action="post", target_post_id=None, text=f"I {word} this.", new_stance=s, reasoning="")
-        return AgentAction(action="ignore", target_post_id=None, text=None, new_stance=s, reasoning="")
+            return _rule_action("post", None, f"I {word} this.", s)
+        return _rule_action("ignore", None, None, s)
 
     def _apply(self, a: Agent, act: AgentAction, posts: list[Post], r: int, by_id: dict[int, Agent]) -> None:
         old = a.stance
         # A non-finite stance from a model is noise, not a signal: keep the current view.
         a.stance = clamp(act.new_stance) if math.isfinite(act.new_stance) else old
         target = posts[act.target_post_id] if act.target_post_id is not None and 0 <= act.target_post_id < len(posts) else None
+        done = act.action
         if act.action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))
             posts[-1].root = posts[-1].id
@@ -342,11 +353,15 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
                               root=target.root))
         elif act.action == "like" and target:
             target.likes += 1
-        if act.action != "ignore" or abs(a.stance - old) > 0.05:
+        else:
+            # Nothing happened (a post with no text, a like/repost/comment whose target was not in
+            # the feed): remembering "you like" would tell the model, and the interview, it did.
+            done = "ignore"
+        if done != "ignore" or abs(a.stance - old) > 0.05:
             # Only actions that act on a post name it: a `post` or `ignore` carrying a stray
             # target_post_id must not be remembered (and replayed to the model) as "you post post [3]".
-            on_target = target is not None and act.action in ("repost", "comment", "like")
-            what = f"you {act.action}" + (f" post [{target.id}] by {target.author_name}" if on_target else "")
+            on_target = target is not None and done in ("repost", "comment", "like")
+            what = f"you {done}" + (f" post [{target.id}] by {target.author_name}" if on_target else "")
             a.remember(f"round {r}: {what}; stance {old:+.2f} → {a.stance:+.2f}" + (f" ({act.reasoning})" if act.reasoning else ""))
 
     def _snapshot(self, r: int, posts: list[Post], exposed: set[int]) -> dict:
@@ -368,6 +383,28 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
             "exposed": round(len(exposed) / n, 4),
             "segments": {k: round(statistics.fmean(v), 4) for k, v in segs.items()},
         }
+
+
+def _rule_action(action: str, target: int | None, text: str | None, stance: float) -> AgentAction:
+    """A procedural agent's decision. Built without validation: every field is already a clean value
+    from this module (validating each one cost ~40% of a large public's mock run), never model output."""
+    return AgentAction.model_construct(action=action, target_post_id=target, text=text,
+                                       new_stance=float(stance), reasoning="")
+
+
+_POST_FIELDS = tuple(f.name for f in fields(Post))
+
+
+def _post_dict(p: Post) -> dict:
+    """dataclasses.asdict for a Post (every field is a plain value), without its per-field deep copy."""
+    return {k: getattr(p, k) for k in _POST_FIELDS}
+
+
+def _by_author(posts: list[Post]) -> dict[int, list[Post]]:
+    out: dict[int, list[Post]] = {}
+    for p in posts:
+        out.setdefault(p.author, []).append(p)
+    return out
 
 
 def chain_usage(llm) -> dict[str, int]:

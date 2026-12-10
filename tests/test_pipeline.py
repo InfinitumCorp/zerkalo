@@ -810,6 +810,27 @@ def test_memory_names_a_post_only_for_actions_on_it():
     assert "you like post [0] by Ivan" in a.memory[-1]
 
 
+def test_memory_does_not_claim_an_action_that_did_not_happen():
+    from zerkalo.schemas import AgentAction
+    from zerkalo.simulation import Post
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    a = sim.agents[0]
+    a.stance, a.memory = 0.1, []
+    posts = [Post(0, 1, 99, "Ivan", "post", "hello", 0.5)]
+    # No text, no target: no post is made and the likes stay at 0, so nothing is remembered.
+    for act in (AgentAction(action="post", target_post_id=None, text=None, new_stance=0.1, reasoning=""),
+                AgentAction(action="like", target_post_id=None, text=None, new_stance=0.1, reasoning=""),
+                AgentAction(action="repost", target_post_id=None, text=None, new_stance=0.1, reasoning=""),
+                AgentAction(action="comment", target_post_id=0, text=None, new_stance=0.1, reasoning="")):
+        sim._apply(a, act, posts, 2, {})
+    assert a.memory == [] and len(posts) == 1 and posts[0].likes == posts[0].comments == 0
+    # A real stance move is still remembered, but as what happened, not as a like.
+    sim._apply(a, AgentAction(action="like", target_post_id=None, text=None, new_stance=0.5, reasoning="r"), posts, 3, {})
+    assert a.memory == ["round 3: you ignore; stance +0.10 → +0.50 (r)"]
+
+
 def test_compare_rejects_label_comparison_md_before_running(tmp_path):
     sc = small()
     sc.n_agents, sc.rounds = 12, 1
@@ -1075,3 +1096,84 @@ def test_report_and_interview_name_a_missing_run_folder_or_a_file(tmp_path, caps
     for argv in (["report", str(f), "--mock"], ["interview", str(f), "--agent", "0", "--ask", "hi", "--mock"]):
         assert main(argv) == 2
         assert f"not a run folder (it is a file): {f}" in capsys.readouterr().err
+
+
+def test_feed_by_author_index_matches_a_scan_of_every_recent_post():
+    import random as _random
+
+    from zerkalo.simulation import SOURCE_ID, Post, _by_author
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    rng = _random.Random(3)
+    ids = [a.id for a in sim.agents] + [SOURCE_ID]
+    posts = [Post(i, rng.randint(1, 4), rng.choice(ids), "x", "post", "t", 0.0, likes=rng.randint(0, 3),
+                  premise=rng.random() < 0.1) for i in range(400)]
+    hot = sorted(posts, key=lambda p: p.engagement, reverse=True)
+    src = {a.id for a in sim.agents[::3]}
+
+    def scan(a):  # the pre-index feed: every recent post checked for every agent
+        follows = set(sim.graph.successors(a.id))
+        mine = [p for p in posts if p.author != a.id and (p.author in follows or (p.author == SOURCE_ID and a.id in src))]
+        trending = [p for p in hot if p.author != a.id and (p.author != SOURCE_ID or p.engagement > 0 or a.id in src)][:2]
+        seen, feed = set(), []
+        for p in sorted(mine, key=lambda p: (p.round, p.engagement), reverse=True)[:6] + trending:
+            if p.id not in seen:
+                seen.add(p.id)
+                feed.append(p)
+        return [p.id for p in feed]
+
+    index = _by_author(posts)
+    for a in sim.agents:
+        want = scan(a)
+        assert [p.id for p in sim._feed(a, posts, src, sim.graph, hot, index)] == want
+        assert [p.id for p in sim._feed(a, posts, src, sim.graph, hot)] == want
+
+
+def test_rule_decisions_built_without_validation_equal_validated_actions():
+    import random as _random
+
+    from zerkalo.schemas import AgentAction
+    from zerkalo.simulation import Post
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    rng = _random.Random(5)
+    seen = set()
+    for i, a in enumerate(sim.agents * 4):
+        feed = [Post(j, 1, 0, "x", "post", "t", rng.uniform(-1, 1), likes=rng.randint(0, 3))
+                for j in range(rng.randint(0, 5))]
+        act = sim._rule_decide(a, feed, _random.Random(i))
+        seen.add(act.action)
+        checked = AgentAction.model_validate(act.model_dump())
+        assert checked == act and type(act.new_stance) is float and -1 <= act.new_stance <= 1
+        assert act.model_dump_json() == checked.model_dump_json()
+    assert seen >= {"like", "repost", "post", "ignore"}
+
+
+def test_saved_agent_and_post_dicts_equal_dataclasses_asdict():
+    from dataclasses import asdict
+
+    from zerkalo.simulation import _post_dict
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    res = run(sim.run())
+    assert res.posts and all(_post_dict(p) == asdict(p) and list(_post_dict(p)) == list(asdict(p)) for p in res.posts)
+    for a in res.agents:
+        d = a.to_dict()
+        assert d == asdict(a) and list(d) == list(asdict(a))
+        assert d["memory"] is not a.memory and d["values"] is not a.values  # copies, like asdict
+
+
+def test_forked_agents_are_independent_copies_equal_to_deepcopy():
+    import copy
+
+    base = Simulation(small(), MockLLM())
+    run(base.setup())
+    fork = base.fork(None)
+    assert fork.agents == copy.deepcopy(base.agents)
+    for a, b in zip(base.agents, fork.agents):
+        assert a is not b and a.memory is not b.memory and a.values is not b.values and a.media_diet is not b.media_diet
+    run(fork.run())
+    assert any(b.memory for b in fork.agents) and not any(a.memory for a in base.agents)

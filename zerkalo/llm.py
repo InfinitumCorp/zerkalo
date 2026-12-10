@@ -243,6 +243,11 @@ class OpenWeightsLLM:
         # and the optional bearer key must never go anywhere else.
         if not self.url.lower().startswith(("http://", "https://")):
             raise ValueError(f"ZERKALO_OPEN_WEIGHTS_URL must start with http:// or https:// (got {self.url[:80]!r})")
+        from .provider_config import _latin1
+
+        if not _latin1(self._key):  # otherwise a bare "'latin-1' codec can't encode" naming no setting
+            raise ValueError("ZERKALO_OPEN_WEIGHTS_KEY has characters an HTTP header cannot carry "
+                             "(e.g. a smart quote pasted with the key); copy the key again")
         req = urllib.request.Request(
             f"{self.url}{path}",
             data=_json.dumps(body).encode(),

@@ -15,6 +15,7 @@ takedowns, and the moderation rules. Those are not a marketing score.
 
 from __future__ import annotations
 
+import difflib
 import math
 
 NEGATIVE_SCORES_OFFSET = 0.001
@@ -77,6 +78,25 @@ def _num(value, kind, name):
     if not math.isfinite(out):
         raise ValueError(f"{kind} {name!r} must be finite, got {value!r}")
     return out
+
+
+# Every name weighted_terms reads. Anything else in a weights or predictions mapping is a typo
+# ("like" for "favorite", "favourite"): it used to be ignored, scoring that action as zero.
+WEIGHT_NAMES = frozenset(FOR_YOU_WEIGHTS) | {"reply_boost", "dwell_boost", "unexplored_out_of_network"}
+PREDICTION_NAMES = frozenset(POSITIVE + NEGATIVE) | {
+    "dwell_time", "click_dwell_time", "video_continuation_secs", "profile_visit_secs", "quoted_vqv_eligible",
+}
+
+
+def _check_names(mapping, known, kind):
+    unknown = [k for k in mapping if k not in known]
+    if unknown:
+        hints = []
+        for k in unknown[:5]:
+            close = difflib.get_close_matches(str(k), known, n=1) if isinstance(k, str) else []
+            hints.append(f"{k!r}" + (f" (did you mean {close[0]!r}?)" if close else ""))
+        more = f" and {len(unknown) - 5} more" if len(unknown) > 5 else ""
+        raise ValueError(f"unknown {kind} name(s): {', '.join(hints)}{more}")
 
 
 def _w(weights, name):
@@ -176,11 +196,13 @@ def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_net
     Each candidate is a dict: predictions (action name -> probability or
     seconds), author, in_network, mutual, reply, vqv_eligible.
     Returns the same dicts with `weighted` and `score` set, highest first.
+    A prediction or weight name outside PREDICTION_NAMES / WEIGHT_NAMES raises ValueError.
     The existing rehearsal feed is not changed by this.
     """
     weights = FOR_YOU_WEIGHTS if weights is None else weights
     if not isinstance(weights, dict):
         raise ValueError("weights must be a mapping of action name to number")
+    _check_names(weights, WEIGHT_NAMES, "weight")
     # NaN here would make every later score NaN and scramble the order; text raised a bare TypeError.
     oon_weight = _num(oon_weight, "setting", "oon_weight")
     diversity_decay = _num(diversity_decay, "setting", "diversity_decay")
@@ -195,6 +217,7 @@ def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_net
         pred = candidate.get("predictions") or {}
         if not isinstance(pred, dict):
             raise ValueError("candidate predictions must be a mapping of action name to number")
+        _check_names(pred, PREDICTION_NAMES, "prediction")
         author = candidate.get("author")
         try:
             hash(author)
