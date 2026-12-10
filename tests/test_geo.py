@@ -432,3 +432,16 @@ def test_ip_with_trailing_punctuation_or_port_punycode_tld_and_mapped_ipv4():
     assert _matches(db, ["::1"])[0]["value"] == "::1"  # IPv6 colons are not stripped
     assert _matches(db, ["site.xn--p1ai"])[0]["categories"] == ["cn"]
     assert _matches(db, ["xn--"]) == []
+
+
+def test_geosite_regex_keeps_its_published_text_and_matches_any_case():
+    from zerkalo.geo import SiteIndex
+
+    s = SiteIndex()
+    s.add("letters", 1, r"^\D+\.com$")  # lowercased it became ^\d+ and matched digits only
+    s.add("dot", 1, r"example\.")  # stripping the dot left a dangling backslash and the entry was dropped
+    s.add("upper", 1, r"^Mixed\.Org$")
+    assert s.categories("abc.com") == ["letters"]
+    assert s.categories("123.com") == []
+    assert s.categories("www.example.net") == ["dot"]
+    assert s.categories("MIXED.org") == ["upper"]

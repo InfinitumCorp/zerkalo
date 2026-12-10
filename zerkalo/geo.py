@@ -129,6 +129,17 @@ class SiteIndex:
         self.regex: list[tuple[re.Pattern[str], str]] = []
 
     def add(self, category: str, typ: int, value: str) -> None:
+        if typ == 1:
+            # a pattern keeps its published text: lowercasing turns \D \S \W into \d \s \w,
+            # and stripping a trailing dot leaves "example\." as a dangling backslash
+            pattern = value.strip()
+            if not category or not pattern:
+                return
+            try:
+                self.regex.append((re.compile(pattern, re.IGNORECASE), category))
+            except re.error:
+                log.warning("skipping invalid geosite regex in %s", category)
+            return
         value = value.strip().lower().rstrip(".")
         if not category or not value:
             return
@@ -136,11 +147,6 @@ class SiteIndex:
             self.full.setdefault(value, set()).add(category)
         elif typ == 2:
             self.suffix.setdefault(value, set()).add(category)
-        elif typ == 1:
-            try:
-                self.regex.append((re.compile(value), category))
-            except re.error:
-                log.warning("skipping invalid geosite regex in %s", category)
         else:
             self.plain.append((value, category))
 
