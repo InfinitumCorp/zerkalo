@@ -357,6 +357,10 @@ def test_world_and_report_text_lists_given_as_string_or_null_are_accepted():
 
     w = WorldModel(summary="s", key_facts="one fact", stakeholders=[], fault_lines=None, segments=[_SEG])
     assert w.key_facts == ["one fact"] and w.fault_lines == []
+    w = WorldModel(summary=None, key_facts=[], stakeholders=None, fault_lines=[], segments=[_SEG])
+    assert w.summary == "" and w.stakeholders == []
+    with pytest.raises(Exception):
+        WorldModel(summary="s", key_facts=[], stakeholders=[], fault_lines=[], segments=None)
     r = ForecastReport(headline="h", predicted_outcome="p", confidence="Low", key_drivers="price",
                        resistant_groups=None, tipping_points=[], risks="r", recommended_adjustments=None, narrative="n")
     assert (r.key_drivers, r.resistant_groups, r.risks, r.recommended_adjustments) == (["price"], [], ["r"], [])

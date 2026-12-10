@@ -108,7 +108,14 @@ class WorldModel(_ModelOutput):
     @model_validator(mode="before")
     @classmethod
     def _lenient(cls, data: Any) -> Any:
-        """key_facts / fault_lines given as one string or null failed the whole world model."""
+        """key_facts / fault_lines given as one string or null, a null summary or a null stakeholders
+        list failed the whole world model (the run stopped before the first round)."""
+        if isinstance(data, dict):
+            data = dict(data)
+            if "summary" in data and data["summary"] is None:
+                data["summary"] = ""
+            if "stakeholders" in data and data["stakeholders"] is None:
+                data["stakeholders"] = []
         return _listify(data, ("key_facts", "fault_lines"))
 
 
