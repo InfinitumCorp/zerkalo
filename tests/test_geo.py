@@ -538,3 +538,11 @@ def test_fetch_main_reports_failures_with_exit_code_one(tmp_path, monkeypatch, c
     assert gf.main() == 0
     out = capsys.readouterr().out
     assert f"geoip.dat sha256 {good} ok" in out and "data directory:" in out
+
+
+def test_install_names_a_file_in_the_way_of_the_data_folder(tmp_path):
+    from zerkalo import geo_fetch
+    blocker = tmp_path / "geo"
+    blocker.write_text("not a folder", encoding="utf-8")
+    with pytest.raises(NotADirectoryError, match="a file is in the way"):
+        geo_fetch.install_datasets(tmp_path / "lock.json", blocker / "sub")

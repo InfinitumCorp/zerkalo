@@ -16,6 +16,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
+from zerkalo.rundata import ensure_dir
+
 MAX_BYTES = 64 * 1024 * 1024
 _SHA = re.compile(r"\b([0-9a-fA-F]{64})\b")
 _ALLOWED = {"geoip.dat", "geosite.dat"}
@@ -107,7 +109,7 @@ def load_lock(path: Path) -> list[dict]:
 
 def install_datasets(lock_path: Path, dest_dir: Path, opener=default_opener) -> list[tuple[str, str]]:
     dest_dir = Path(dest_dir)
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    ensure_dir(dest_dir)  # a file in the way is named, not Windows' "file already exists"
     installed: list[tuple[str, str]] = []
     for item in load_lock(lock_path):
         name = item["name"]

@@ -127,6 +127,12 @@ class Scenario(BaseModel):
             p = (root / f).resolve()
             if not p.is_relative_to(root):
                 raise ScenarioError(f"seed file escapes the scenario directory: {f}")
+            if not str(f).strip():
+                raise ScenarioError("seed_files has an empty entry; list file names only")
+            if p.is_dir():
+                # Windows reports reading a folder as "Permission denied", which sends people
+                # chasing file permissions instead of the path.
+                raise ScenarioError(f"seed file is a folder, not a file: {f}; list the files inside it instead")
             try:
                 total += p.stat().st_size
                 if total > MAX_SEED_BYTES:

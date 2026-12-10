@@ -209,6 +209,18 @@ def test_missing_seed_file_is_a_clean_scenario_error(tmp_path, capsys):
     assert "seed file not readable" in capsys.readouterr().err
 
 
+def test_seed_file_that_is_a_folder_or_blank_is_named_plainly(tmp_path):
+    from zerkalo.config import ScenarioError
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "scenario.yaml").write_text("name: x\nproposition: y\nseed_files:\n  - notes\n", encoding="utf-8")
+    sc = load_scenario(tmp_path / "scenario.yaml")
+    with pytest.raises(ScenarioError, match="is a folder, not a file: notes"):
+        sc.seed_text()
+    sc.seed_files = ["  "]
+    with pytest.raises(ScenarioError, match="empty entry"):
+        sc.seed_text()
+
+
 def test_cli_clean_errors_for_damaged_run_files(tmp_path, capsys):
     run = tmp_path / "run"
     run.mkdir()
