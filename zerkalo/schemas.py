@@ -58,6 +58,19 @@ def _listify(data: Any, keys: tuple[str, ...]) -> Any:
     return data
 
 
+_PERCENT = re.compile(r"\s*([-+]?\d+(?:\.\d+)?)\s*%\s*")
+
+
+def _percents(data: dict, keys: tuple[str, ...]) -> None:
+    """In place: a number written as a percent string ("60%", "-20 %") becomes a fraction; other text is left to fail."""
+    for key in keys:
+        v = data.get(key)
+        if isinstance(v, str):
+            m = _PERCENT.fullmatch(v)
+            if m:
+                data[key] = float(m.group(1)) / 100
+
+
 class Stakeholder(_ModelOutput):
     name: str
     role: str
@@ -87,12 +100,7 @@ class Segment(_ModelOutput):
         if not isinstance(data, dict):
             return data
         data = dict(data)
-        for key in ("share", "baseline_stance", "susceptibility"):
-            v = data.get(key)
-            if isinstance(v, str):
-                m = re.fullmatch(r"\s*([-+]?\d+(?:\.\d+)?)\s*%\s*", v)
-                if m:
-                    data[key] = float(m.group(1)) / 100
+        _percents(data, ("share", "baseline_stance", "susceptibility"))
         if "description" in data and data["description"] is None:
             data["description"] = ""
         return data
@@ -142,6 +150,7 @@ class PersonaDraft(_ModelOutput):
         age = data.get("age")
         if isinstance(age, float) and math.isfinite(age):
             data["age"] = round(age)
+        _percents(data, ("stance", "certainty"))  # "60%" failed the batch too
         # An unknown (null) city/bio/etc. failed the batch too; the caller fills an empty name and voice.
         for k in ("name", "occupation", "city", "bio", "voice"):
             if k in data and data[k] is None:
@@ -178,6 +187,7 @@ class AgentAction(_ModelOutput):
             data["target_post_id"] = None if t.lower() in ("", "null", "none") else t
         if "reasoning" in data and data["reasoning"] is None:
             data["reasoning"] = ""
+        _percents(data, ("new_stance",))
         return data
 
 
@@ -198,5 +208,7 @@ class ForecastReport(_ModelOutput):
         """A confidence of "Medium" / "High." from a JSON-mode model failed the whole analyst report over one word."""
         if isinstance(data, dict) and isinstance(data.get("confidence"), str):
             data = {**data, "confidence": data["confidence"].strip().strip(".!").lower()}
+        if isinstance(data, dict):  # a null headline/outcome/narrative failed the whole report too
+            data = {**data, **{k: "" for k in ("headline", "predicted_outcome", "narrative") if k in data and data[k] is None}}
         # A list section given as one string or null failed the report the same way.
         return _listify(data, ("key_drivers", "resistant_groups", "tipping_points", "risks", "recommended_adjustments"))

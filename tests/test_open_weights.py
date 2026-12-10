@@ -302,6 +302,7 @@ def test_forecast_confidence_case_slip_is_accepted(conf):
     ({"media_diet": None}, lambda p: p.media_diet == []),
     ({"city": None, "bio": None, "voice": None}, lambda p: (p.city, p.bio, p.voice) == ("", "", "")),
     ({"name": None, "occupation": None}, lambda p: (p.name, p.occupation) == ("", "")),
+    ({"stance": "-40%", "certainty": " 75 %"}, lambda p: (p.stance, p.certainty) == (-0.4, 0.75)),
 ])
 def test_persona_draft_slips_do_not_fail_the_batch(patch, check):
     from zerkalo.schemas import PersonaBatch
@@ -376,3 +377,27 @@ def test_stakeholder_with_null_role_or_position_is_accepted():
     assert (st.role, st.likely_position) == ("", "")
     with pytest.raises(Exception):
         Stakeholder(name=None, role="r", likely_position="p")
+
+
+def test_forecast_null_text_fields_are_accepted():
+    from zerkalo.schemas import ForecastReport
+
+    raw = {"headline": None, "predicted_outcome": None, "confidence": "low", "key_drivers": [], "resistant_groups": [],
+           "tipping_points": [], "risks": [], "recommended_adjustments": [], "narrative": None}
+    llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
+    fc = run(llm.structured("s", "p", ForecastReport, role="analyst"))
+    assert (fc.headline, fc.predicted_outcome, fc.narrative) == ("", "", "")
+
+
+@pytest.mark.parametrize("stance, want", [("30%", 0.3), ("-12.5 %", -0.125)])
+def test_agent_action_percent_stance_is_accepted(stance, want):
+    raw = {"action": "like", "target_post_id": 2, "text": None, "new_stance": stance, "reasoning": "r"}
+    llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
+    assert run(llm.structured("s", "p", AgentAction, role="agent")).new_stance == want
+
+
+def test_agent_action_word_stance_still_refused():
+    raw = {"action": "like", "target_post_id": 2, "text": None, "new_stance": "somewhat", "reasoning": "r"}
+    llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
+    with pytest.raises(ZerkaloLLMError):
+        run(llm.structured("s", "p", AgentAction, role="agent"))
