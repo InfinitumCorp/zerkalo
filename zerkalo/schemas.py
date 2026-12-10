@@ -135,6 +135,10 @@ class PersonaDraft(_ModelOutput):
         age = data.get("age")
         if isinstance(age, float) and math.isfinite(age):
             data["age"] = round(age)
+        # An unknown (null) city/bio/etc. failed the batch too; the caller fills an empty name and voice.
+        for k in ("name", "occupation", "city", "bio", "voice"):
+            if k in data and data[k] is None:
+                data[k] = ""
         return _listify(data, ("values", "media_diet"))
 
 

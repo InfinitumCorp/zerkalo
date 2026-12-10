@@ -300,6 +300,8 @@ def test_forecast_confidence_case_slip_is_accepted(conf):
     ({"age": 34.5}, lambda p: p.age == 34 or p.age == 35),
     ({"values": "family"}, lambda p: p.values == ["family"]),
     ({"media_diet": None}, lambda p: p.media_diet == []),
+    ({"city": None, "bio": None, "voice": None}, lambda p: (p.city, p.bio, p.voice) == ("", "", "")),
+    ({"name": None, "occupation": None}, lambda p: (p.name, p.occupation) == ("", "")),
 ])
 def test_persona_draft_slips_do_not_fail_the_batch(patch, check):
     from zerkalo.schemas import PersonaBatch
@@ -312,7 +314,7 @@ def test_persona_draft_slips_do_not_fail_the_batch(patch, check):
     assert len(batch.personas) == 2 and check(batch.personas[1])
 
 
-@pytest.mark.parametrize("bad", [{"age": "thirty"}, {"values": 5}])
+@pytest.mark.parametrize("bad", [{"age": "thirty"}, {"values": 5}, {"city": 7}])
 def test_persona_draft_still_refuses_garbage(bad):
     from zerkalo.schemas import PersonaBatch
 
