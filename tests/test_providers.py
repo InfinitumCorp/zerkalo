@@ -419,3 +419,12 @@ def test_api_key_env_name_is_stripped_and_matched_whole(monkeypatch):
     for env in ("MY KEY", "MY_KEY\nOTHER", "1KEY"):
         with pytest.raises(ValueError, match="apiKeyEnv"):
             parse_entry({"name": "p", "kind": "openai", "baseUrl": "https://x.test", "apiKeyEnv": env})
+
+
+@pytest.mark.parametrize("content", [None, ["x"], [{"type": "text", "text": None}]])
+def test_anthropic_kind_odd_content_fails_over_and_still_counts_the_billed_call(monkeypatch, content):
+    post = lambda u, h, b: {"content": content, "usage": {"input_tokens": 7, "output_tokens": 1}}
+    base = Base()
+    llm = ConfiguredLLM(spec(ANTH, monkeypatch), M, base, post=post, get=lambda u, h: {"data": []})
+    assert asyncio.run(llm.text("s", [{"role": "user", "content": "q"}], role="analyst")) == "base"
+    assert base.calls == 1 and llm.usage.input_tokens == 7  # the crash used to skip the usage count

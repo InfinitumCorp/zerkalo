@@ -78,7 +78,10 @@ def to_anthropic(system: str, messages: list[dict]) -> dict:
 
 
 def anthropic_text(out: dict) -> str:
-    return "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text")
+    # A null or odd content list is no answer, not a crash: the crash skipped counting the billed call.
+    blocks = out.get("content")
+    return "".join(b["text"] for b in (blocks if isinstance(blocks, list) else [])
+                   if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
 
 
 def anthropic_usage(out: dict) -> dict:
