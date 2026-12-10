@@ -51,13 +51,14 @@ zerkalo init scenarios/my-campaign
 # offline dry run: no API calls, deterministic synthetic numbers
 zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 
-# real run with Claude
+# real run with Claude (run and compare write under runs/; --out DIR puts them elsewhere)
 zerkalo run examples/weekend-pedestrian/scenario.yaml
 
 # A/B test every premise in the scenario, plus a no-premise baseline
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run
 
 # rewrite the forecast for a finished run (a compare folder: pass one of its variant runs)
+# --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
 zerkalo report runs/<run-dir>
 
 # question an agent from a finished run (--ask for one question instead of a chat)
