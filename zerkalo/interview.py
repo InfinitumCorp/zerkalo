@@ -57,8 +57,10 @@ async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM, agen
     # A long interactive session would resend every earlier exchange each turn; keep the
     # last MAX_EXCHANGES. History alternates user/assistant and ends on the new question,
     # so an odd-length tail still starts with a user turn.
-    recent = history[-(2 * MAX_EXCHANGES - 1):]
-    reply = await llm.text(system_for(agent, sc["proposition"]), recent, role="analyst",
+    # Scrubbed: a terminal that could not decode a pasted byte hands input() a lone surrogate
+    # (surrogateescape), which no UTF-8 request body can carry; every later turn would fail too.
+    recent = scrub(history[-(2 * MAX_EXCHANGES - 1):])
+    reply = await llm.text(scrub(system_for(agent, sc["proposition"])), recent, role="analyst",
                            hint={"name": agent["name"], "stance": agent["stance"]})
     # Free text skips the schemas' scrub; a lone surrogate would break the next turn's request.
     return scrub(reply)

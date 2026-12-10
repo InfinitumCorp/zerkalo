@@ -656,6 +656,32 @@ def test_interview_reply_lone_surrogate_is_replaced(tmp_path):
     assert reply == "half an emoji �"
     reply.encode("utf-8")
 
+def test_interview_question_lone_surrogate_is_replaced_before_sending(tmp_path):
+    # input() hands back a lone surrogate for an undecodable pasted byte (surrogateescape);
+    # no UTF-8 request body can carry it, so every later turn of the session failed too.
+    import json as _json
+
+    from zerkalo.interview import ask
+
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    sc = _json.loads((out / "scenario.json").read_text(encoding="utf-8"))
+    sc["proposition"] += chr(0xD800)  # a "\ud800" escape in a hand-edited scenario.json
+    (out / "scenario.json").write_text(_json.dumps(sc), encoding="utf-8")
+    sent = []
+
+    class Spy:
+        async def text(self, system, messages, *, role, hint=None):
+            sent.append((system, messages))
+            return "ok"
+
+    history = [{"role": "user", "content": "bad byte " + chr(0xDCFF)}]
+    run(ask(out, 0, history, Spy()))
+    system, messages = sent[0]
+    system.encode("utf-8")
+    assert messages[0]["content"] == "bad byte �"
+    assert history[0]["content"].endswith(chr(0xDCFF))  # the caller's list is not mutated
+
+
 def test_report_rerun_failure_leaves_previous_report_whole(tmp_path, monkeypatch):
     import zerkalo.report as report_mod
 
