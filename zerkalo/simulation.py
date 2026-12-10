@@ -14,7 +14,7 @@ import json
 import math
 import random
 import statistics
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -130,7 +130,7 @@ class RunResult:
         dump("agents.json", [a.to_dict() for a in self.agents])
         dump("timeline.json", self.timeline)
         dump("summary.json", self.summary())
-        write_text_atomic(d / "posts.jsonl", "".join(json.dumps(asdict(p), ensure_ascii=False) + "\n" for p in self.posts))
+        write_text_atomic(d / "posts.jsonl", "".join(json.dumps(_post_dict(p), ensure_ascii=False) + "\n" for p in self.posts))
         maybe_annotate(d, self.scenario, self.posts)
         return d
 
@@ -388,6 +388,14 @@ def _rule_action(action: str, target: int | None, text: str | None, stance: floa
     from this module (validating each one cost ~40% of a large public's mock run), never model output."""
     return AgentAction.model_construct(action=action, target_post_id=target, text=text,
                                        new_stance=float(stance), reasoning="")
+
+
+_POST_FIELDS = tuple(f.name for f in fields(Post))
+
+
+def _post_dict(p: Post) -> dict:
+    """dataclasses.asdict for a Post (every field is a plain value), without its per-field deep copy."""
+    return {k: getattr(p, k) for k in _POST_FIELDS}
 
 
 def _by_author(posts: list[Post]) -> dict[int, list[Post]]:

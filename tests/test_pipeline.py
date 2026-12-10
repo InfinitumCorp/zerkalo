@@ -1149,3 +1149,18 @@ def test_rule_decisions_built_without_validation_equal_validated_actions():
         assert checked == act and type(act.new_stance) is float and -1 <= act.new_stance <= 1
         assert act.model_dump_json() == checked.model_dump_json()
     assert seen >= {"like", "repost", "post", "ignore"}
+
+
+def test_saved_agent_and_post_dicts_equal_dataclasses_asdict():
+    from dataclasses import asdict
+
+    from zerkalo.simulation import _post_dict
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    res = run(sim.run())
+    assert res.posts and all(_post_dict(p) == asdict(p) and list(_post_dict(p)) == list(asdict(p)) for p in res.posts)
+    for a in res.agents:
+        d = a.to_dict()
+        assert d == asdict(a) and list(d) == list(asdict(a))
+        assert d["memory"] is not a.memory and d["values"] is not a.values  # copies, like asdict
