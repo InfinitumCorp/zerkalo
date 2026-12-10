@@ -321,3 +321,27 @@ def test_persona_draft_still_refuses_garbage(bad):
     llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps({"personas": [{**ok, **bad}]})}}]})
     with pytest.raises(ZerkaloLLMError):
         run(llm.structured("s", "p", PersonaBatch, role="analyst"))
+
+
+_SEG = {"name": "a", "share": 0.5, "description": "d", "baseline_stance": 0.1, "susceptibility": 0.5}
+
+
+@pytest.mark.parametrize("patch, check", [
+    ({"share": "35%"}, lambda s: abs(s.share - 0.35) < 1e-9),
+    ({"share": " 12.5 % "}, lambda s: abs(s.share - 0.125) < 1e-9),
+    ({"description": None}, lambda s: s.description == ""),
+])
+def test_segment_slips_do_not_fail_the_world(patch, check):
+    from zerkalo.schemas import Segment
+
+    assert check(Segment(**{**_SEG, **patch}))
+
+
+@pytest.mark.parametrize("bad", [{"share": "lots"}, {"share": "%"}, {"baseline_stance": None}])
+def test_segment_still_refuses_garbage(bad):
+    from pydantic import ValidationError
+
+    from zerkalo.schemas import Segment
+
+    with pytest.raises(ValidationError):
+        Segment(**{**_SEG, **bad})

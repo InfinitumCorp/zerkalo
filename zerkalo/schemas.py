@@ -58,6 +58,23 @@ class Segment(_ModelOutput):
     baseline_stance: float
     susceptibility: float
 
+    @model_validator(mode="before")
+    @classmethod
+    def _lenient(cls, data: Any) -> Any:
+        """A share written "35%" or a null description failed the whole world model. A percent
+        string becomes a fraction; normalise() rescales shares anyway. Garbage is still refused."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        sh = data.get("share")
+        if isinstance(sh, str):
+            m = re.fullmatch(r"\s*([-+]?\d+(?:\.\d+)?)\s*%\s*", sh)
+            if m:
+                data["share"] = float(m.group(1)) / 100
+        if "description" in data and data["description"] is None:
+            data["description"] = ""
+        return data
+
 
 class WorldModel(_ModelOutput):
     summary: str
