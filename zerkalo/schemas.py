@@ -45,6 +45,19 @@ def clamp(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
     return max(lo, min(hi, x))
 
 
+def _listify(data: Any, keys: tuple[str, ...]) -> Any:
+    """A list-of-text field given as null or as one string becomes [] / [string]; other types are left to fail."""
+    if not isinstance(data, dict):
+        return data
+    data = dict(data)
+    for k in keys:
+        if k in data and data[k] is None:
+            data[k] = []
+        elif isinstance(data.get(k), str):
+            data[k] = [data[k]]
+    return data
+
+
 class Stakeholder(_ModelOutput):
     name: str
     role: str
@@ -83,6 +96,12 @@ class WorldModel(_ModelOutput):
     fault_lines: list[str]
     segments: list[Segment]
 
+    @model_validator(mode="before")
+    @classmethod
+    def _lenient(cls, data: Any) -> Any:
+        """key_facts / fault_lines given as one string or null failed the whole world model."""
+        return _listify(data, ("key_facts", "fault_lines"))
+
 
 class PersonaDraft(_ModelOutput):
     name: str
@@ -107,13 +126,7 @@ class PersonaDraft(_ModelOutput):
         age = data.get("age")
         if isinstance(age, float) and math.isfinite(age):
             data["age"] = round(age)
-        for k in ("values", "media_diet"):
-            v = data.get(k, [])
-            if v is None:
-                data[k] = []
-            elif isinstance(v, str):
-                data[k] = [v]
-        return data
+        return _listify(data, ("values", "media_diet"))
 
 
 class PersonaBatch(_ModelOutput):
@@ -165,4 +178,5 @@ class ForecastReport(_ModelOutput):
         """A confidence of "Medium" / "High." from a JSON-mode model failed the whole analyst report over one word."""
         if isinstance(data, dict) and isinstance(data.get("confidence"), str):
             data = {**data, "confidence": data["confidence"].strip().strip(".!").lower()}
-        return data
+        # A list section given as one string or null failed the report the same way.
+        return _listify(data, ("key_drivers", "resistant_groups", "tipping_points", "risks", "recommended_adjustments"))

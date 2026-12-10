@@ -345,3 +345,16 @@ def test_segment_still_refuses_garbage(bad):
 
     with pytest.raises(ValidationError):
         Segment(**{**_SEG, **bad})
+
+
+def test_world_and_report_text_lists_given_as_string_or_null_are_accepted():
+    from zerkalo.schemas import ForecastReport, WorldModel
+
+    w = WorldModel(summary="s", key_facts="one fact", stakeholders=[], fault_lines=None, segments=[_SEG])
+    assert w.key_facts == ["one fact"] and w.fault_lines == []
+    r = ForecastReport(headline="h", predicted_outcome="p", confidence="Low", key_drivers="price",
+                       resistant_groups=None, tipping_points=[], risks="r", recommended_adjustments=None, narrative="n")
+    assert (r.key_drivers, r.resistant_groups, r.risks, r.recommended_adjustments) == (["price"], [], ["r"], [])
+    with pytest.raises(Exception):
+        ForecastReport(headline="h", predicted_outcome="p", confidence="low", key_drivers=5, resistant_groups=[],
+                       tipping_points=[], risks=[], recommended_adjustments=[], narrative="n")
