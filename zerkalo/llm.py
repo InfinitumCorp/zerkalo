@@ -291,7 +291,10 @@ class OpenWeightsLLM:
         model = self._cfg(role)
         out = await self._chat(model, [{"role": "system", "content": system}, *messages])
         self.usage.add(_usage(out))
-        return self._answer(_choice_text(out))
+        answer = self._answer(_choice_text(out))
+        if not answer:  # e.g. a reasoning model that spent its budget inside <think>: an error, as with Claude
+            raise ZerkaloLLMError("open-weight model returned an empty answer")
+        return answer
 
 
 def _usage(out: dict) -> Any:

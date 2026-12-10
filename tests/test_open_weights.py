@@ -75,9 +75,13 @@ def test_malformed_200_bodies_raise_zerkalo_error(body):
         run(llm.structured("s", "p", Note, role="agent"))
 
 
-def test_empty_content_string_is_honest_not_crash():
-    llm = make([], lambda b: {"choices": [{"message": {"content": ""}}]})
-    assert run(llm.text("s", [], role="agent")) == ""
+@pytest.mark.parametrize("content", ["", "  \n", "<think>all budget spent here</think>"])
+def test_empty_answer_is_an_error_not_a_blank_reply(content):
+    # A blank reply was printed as an empty interview answer and kept as an empty assistant turn;
+    # ClaudeLLM.text already raises on it, so the interview says "ask again".
+    llm = make([], lambda b: {"choices": [{"message": {"content": content}}]})
+    with pytest.raises(ZerkaloLLMError, match="empty"):
+        run(llm.text("s", [], role="agent"))
     with pytest.raises(ZerkaloLLMError):  # structured cannot validate ""
         run(llm.structured("s", "p", Note, role="agent"))
 
