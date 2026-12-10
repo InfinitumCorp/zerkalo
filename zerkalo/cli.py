@@ -201,6 +201,24 @@ async def cmd_compare(a) -> int:
     return 0
 
 
+def _run_dir_problem(path: Path) -> bool:
+    """Name a run folder that is missing or is a file (same message on every OS: POSIX reads
+    `file/summary.json` as "Not a directory", Windows as "not found: file/summary.json")."""
+    if not path.exists():
+        print(f"run folder not found: {path}", file=sys.stderr)
+        return True
+    if not path.is_dir():
+        print(f"not a run folder (it is a file): {path}", file=sys.stderr)
+        return True
+    return False
+
+
+def _not_found(path: Path, e: FileNotFoundError) -> None:
+    """Name the run file missing from an existing folder."""
+    print(f"not found: {e.filename or path}", file=sys.stderr)
+    _compare_hint(path)
+
+
 def _compare_hint(path: Path) -> None:
     """`report`/`interview` take one run folder; a compare folder holds one per variant."""
     if (path / "comparison.md").is_file():
@@ -237,6 +255,8 @@ def _saved_scenario_name(run_path: Path) -> str | None:
 
 async def cmd_report(a) -> int:
     path = Path(a.run)
+    if _run_dir_problem(path):
+        return 2
     sc = load_scenario(a.scenario) if a.scenario else None
     saved = _saved_scenario_name(path)
     if sc and saved is not None and saved != sc.name:
@@ -247,8 +267,7 @@ async def cmd_report(a) -> int:
     try:
         fc = await generate(path, llm)
     except FileNotFoundError as e:
-        print(f"not found: {e.filename or path}", file=sys.stderr)
-        _compare_hint(path)
+        _not_found(path, e)
         return 2
     annotate_saved_run(path, sc)
     announce(path, sc)
@@ -262,6 +281,8 @@ async def cmd_interview(a) -> int:
         # A script passing an empty variable would otherwise "succeed" with no answer at all.
         print("--ask needs a question (omit --ask for an interactive interview)", file=sys.stderr)
         return 2
+    if _run_dir_problem(path):
+        return 2
     llm = make_llm(_saved_models(path), a.mock)
     try:
         agent = load_agent(path, a.agent)
@@ -270,8 +291,7 @@ async def cmd_interview(a) -> int:
         proposition = load_proposition(path)
     except FileNotFoundError as e:
         # Name the missing file: a folder that exists but is not a run read as "not found: <folder>".
-        print(f"not found: {e.filename or path}", file=sys.stderr)
-        _compare_hint(path)
+        _not_found(path, e)
         return 2
     except KeyError as e:
         print(e.args[0], file=sys.stderr)

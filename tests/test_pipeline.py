@@ -1062,3 +1062,16 @@ def test_interview_checks_scenario_json_before_the_prompt_opens(tmp_path, monkey
     captured = capsys.readouterr()
     assert rc == 2 and not asked  # refused before asking the user to type anything
     assert "scenario.json" in captured.err and "Interviewing" not in captured.out
+
+
+def test_report_and_interview_name_a_missing_run_folder_or_a_file(tmp_path, capsys):
+    miss = tmp_path / "nope"
+    for argv in (["report", str(miss), "--mock"], ["interview", str(miss), "--agent", "0", "--ask", "hi", "--mock"]):
+        assert main(argv) == 2
+        err = capsys.readouterr().err
+        assert f"run folder not found: {miss}" in err and "summary.json" not in err and "agents.json" not in err
+    f = tmp_path / "file.txt"
+    f.write_text("x", encoding="utf-8")
+    for argv in (["report", str(f), "--mock"], ["interview", str(f), "--agent", "0", "--ask", "hi", "--mock"]):
+        assert main(argv) == 2
+        assert f"not a run folder (it is a file): {f}" in capsys.readouterr().err
