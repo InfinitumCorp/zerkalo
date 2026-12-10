@@ -80,6 +80,15 @@ def test_load_specs_from_env_and_file(tmp_path):
     assert load_specs({"AI_PROVIDERS_FILE": str(tmp_path / "missing.json")}, lambda m: None) == []
 
 
+def test_load_specs_duplicate_name_keeps_first_and_warns(tmp_path):
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps([dict(OPENAI, name="MISTRAL", priority=5), ANTH]))
+    msgs: list[str] = []
+    got = load_specs({"AI_PROVIDERS_JSON": json.dumps([OPENAI, OPENAI]), "AI_PROVIDERS_FILE": str(f)}, msgs.append)
+    assert [s.name for s in got] == ["mistral", "claude"] and got[0].priority == OPENAI["priority"]
+    assert len(msgs) == 2 and all("defined more than once" in m for m in msgs)
+
+
 def test_priority_order_google_first_base_last(monkeypatch):
     monkeypatch.setenv("MISTRAL_API_KEY", "k")
     early = {**OPENAI, "name": "early", "priority": 5}

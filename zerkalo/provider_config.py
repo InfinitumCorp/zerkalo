@@ -139,6 +139,7 @@ def parse_specs(text: str, warn: Any = None) -> list[ProviderSpec]:
 
 def load_specs(environ: Any = None, warn: Any = None) -> list[ProviderSpec]:
     env = os.environ if environ is None else environ
+    warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
     specs: list[ProviderSpec] = []
     if env.get("AI_PROVIDERS_JSON"):
         specs += parse_specs(env["AI_PROVIDERS_JSON"], warn)
@@ -149,5 +150,15 @@ def load_specs(environ: Any = None, warn: Any = None) -> list[ProviderSpec]:
             with open(os.path.expanduser(path), encoding="utf-8-sig") as f:
                 specs += parse_specs(f.read(), warn)
         except (OSError, UnicodeDecodeError):
-            (warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr)))("AI_PROVIDERS_FILE unreadable; ignored")
-    return specs
+            warn("AI_PROVIDERS_FILE unreadable; ignored")
+    # The same name twice (pasted into both AI_PROVIDERS_JSON and the file, or copied within one) put the
+    # provider in the chain twice: every failed call was retried on it, doubling cost and wait.
+    seen: set[str] = set()
+    out: list[ProviderSpec] = []
+    for s in specs:
+        if s.name.lower() in seen:
+            warn(f"AI provider {s.name!r} is defined more than once; the first definition is used")
+            continue
+        seen.add(s.name.lower())
+        out.append(s)
+    return out
