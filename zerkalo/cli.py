@@ -1,4 +1,4 @@
-"""Command line: zerkalo run | compare | sweep | check | report | agents | interview | init | settings"""
+"""Command line: zerkalo run | compare | sweep | check | report | agents | interview | export | init | settings"""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from .compare import check_labels, compare, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .ensemble import MAX_SEEDS, run_seeds, total_failures
 from .estimate import estimate
+from .export import export_run
 from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent, load_proposition
 from .llm import ZerkaloLLMError, make_llm
@@ -430,6 +431,23 @@ def cmd_agents(a) -> int:
     return 0
 
 
+def cmd_export(a) -> int:
+    path = Path(a.run)
+    if _run_dir_problem(path):
+        return 2
+    if a.out is not None and not a.out.strip():  # a blank argument from a script is a mistake
+        print("--out needs a folder name", file=sys.stderr)
+        return 2
+    try:
+        written = export_run(path, a.out)
+    except FileNotFoundError as e:
+        _not_found(path, e)
+        return 2
+    for f in written:
+        print(f)
+    return 0
+
+
 def cmd_check(a) -> int:
     """Validate a scenario the way a run would, then say what it will cost. No model calls."""
     sc = load_scenario(a.scenario)
@@ -567,6 +585,10 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--llm-only", action="store_true", help="only agents with an LLM-written persona")
     g.add_argument("--limit", type=_positive_int, default=15)
 
+    x = sub.add_parser("export", help="write a finished run as CSV files (timeline, agents, posts)")
+    x.add_argument("run")
+    x.add_argument("--out", help="folder for the CSV files (default: the run folder)")
+
     n = sub.add_parser("init", help="scaffold a scenario folder")
     n.add_argument("dir")
 
@@ -580,6 +602,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_check(a)
         if a.cmd == "agents":
             return cmd_agents(a)
+        if a.cmd == "export":
+            return cmd_export(a)
         if a.cmd == "settings":
             return cmd_settings(a)
         commands = {"run": cmd_run, "compare": cmd_compare, "sweep": cmd_sweep, "report": cmd_report,

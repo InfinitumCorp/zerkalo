@@ -83,6 +83,10 @@ zerkalo report runs/<run-dir>
 # who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)
 zerkalo agents runs/<run-dir>
 
+# the run as spreadsheets: timeline.csv, agents.csv, posts.csv (into the run folder, or --out DIR).
+# Text that a spreadsheet would run as a formula gets a leading apostrophe.
+zerkalo export runs/<run-dir>
+
 # question an agent from a finished run (--ask for one question instead of a chat)
 zerkalo interview runs/<run-dir> --agent 3
 ```
