@@ -43,6 +43,14 @@ class ProviderSpec:
         return os.environ.get(self.api_key_env, "").strip() if self.api_key_env else ""
 
 
+def _latin1(value: str) -> bool:
+    try:
+        value.encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _models(v: Any, label: str) -> list[str] | str:
     if v is None:
         return []
@@ -82,6 +90,10 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
     # Checked here, not left to urllib, which would only fail mid-run on the first request.
     if not all(_HEADER_NAME.fullmatch(h) and _HEADER_VALUE.fullmatch(v) for h, v in headers.items()):
         raise ValueError("headers must be plain names with single-line values")
+    # http.client sends header values as Latin-1: "X-Title: Зеркало" failed every request with a
+    # UnicodeEncodeError that the per-model handler swallowed, so the provider silently never answered.
+    if not all(_latin1(v) for v in headers.values()):
+        raise ValueError("header values must be Latin-1 text (percent-encode other characters)")
     base = str(raw.get("baseUrl") or "").strip().rstrip("/")
     if kind != "gemini" and not base.lower().startswith(("http://", "https://")):
         raise ValueError("baseUrl (http/https) is required")

@@ -283,6 +283,10 @@ def test_header_injection_and_bad_header_names_rejected():
     for bad in ({"X-Org": "a\r\nX-Evil: 1"}, {"X-Org": "a\nb"}, {"X-Org": "a\0"}, {"Bad Name": "v"}, {"X:y": "v"}, {"": "v"}):
         with pytest.raises(ValueError, match="single-line"):
             parse_entry({**base, "headers": bad})
+    # http.client encodes header values as Latin-1; anything else failed every request, silently.
+    assert parse_entry({**base, "headers": {"X-Title": "Café"}}).headers == {"X-Title": "Café"}
+    with pytest.raises(ValueError, match="Latin-1"):
+        parse_entry({**base, "headers": {"X-Title": "Зеркало"}})
 
 
 def test_api_keys_from_env_are_stripped(monkeypatch):
