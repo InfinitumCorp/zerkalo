@@ -1,19 +1,20 @@
 """Find the dose: how the outcome responds to one setting of a premise.
 
-The premise is replayed with ``reach``, ``stance`` or ``inject_round`` set to each value in
-turn, in the same world, with the same agents, graph and random stream as a no-premise
+The premise is replayed with ``reach``, ``stance``, ``inject_round`` or ``audience`` set to each
+value in turn, in the same world, with the same agents, graph and random stream as a no-premise
 baseline. The result is a response curve: final support per value and its difference from the
 baseline, with the spread when each point is replayed on several seeds.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
 
-from .compare import variant_dir
-from .config import Premise, Scenario
+from .compare import _BAD_CHARS, MAX_LABEL, variant_dir
+from .config import Premise, Scenario, segment_key
 from .ensemble import check_seeds, mean_support, paired, run_seeds, supports, total_decisions, total_failures
 from .llm import LLM
 from .public import Public
@@ -21,14 +22,16 @@ from .report import md_cell, one_line
 from .rundata import ensure_dir, write_text_atomic
 from .simulation import RunResult, Simulation
 
-PARAMS = ("reach", "stance", "inject_round")
+PARAMS = ("reach", "stance", "inject_round", "audience")
+# Audience values besides segment names: the whole public, and "the whole public, then every segment".
+EVERYONE, EACH = "all", "each"
 BOUNDS = {"reach": (0.0, 1.0), "stance": (-1.0, 1.0)}
 # Each value is a whole simulation (times --seeds); the cap catches a mistyped step.
 MAX_VALUES = 50
 
 
-def format_value(v: float) -> str:
-    return str(v) if isinstance(v, int) else f"{v:.10g}"
+def format_value(v) -> str:
+    return str(v) if isinstance(v, (int, str)) else f"{v:.10g}"
 
 
 def _number(param: str, text: str):
@@ -68,7 +71,8 @@ def parse_values(param: str, text: str) -> list:
     for token in (t.strip() for t in text.split(",")):
         if not token:
             continue
-        for v in _expand(param, token):
+        # Segment names stay text here; resolve_audiences matches them once the segments are known.
+        for v in [token] if param == "audience" else _expand(param, token):
             if param in BOUNDS:
                 lo, hi = BOUNDS[param]
                 if not lo <= v <= hi:
@@ -76,7 +80,7 @@ def parse_values(param: str, text: str) -> list:
                 # Rounding drops float noise (0.1 * 3 = 0.30000000000000004) and makes values that
                 # would share a folder name one value; + 0.0 turns -0.0 into 0.0.
                 v = round(v, 10) + 0.0
-            elif v < 1:
+            elif param == "inject_round" and v < 1:
                 raise ValueError(f"inject_round must be 1 or more, got {v}")
             if v not in out:
                 out.append(v)
@@ -84,6 +88,29 @@ def parse_values(param: str, text: str) -> list:
                 raise ValueError(f"too many sweep values (at most {MAX_VALUES})")
     if not out:
         raise ValueError("no sweep values given")
+    return out
+
+
+def resolve_audiences(values: list[str], segments: list[str]) -> list[str]:
+    """Audience values as the segments are really spelled: ``each`` expands to the whole public
+    (``all``) followed by every segment. A segment actually named "all" or "each" wins."""
+    if not segments:
+        raise ValueError("sweeping the audience needs `segments` in the scenario (or --public)")
+    known = {segment_key(s): s for s in segments}
+    out: list[str] = []
+    for v in values:
+        key = segment_key(v)
+        if key in known:
+            chosen = [known[key]]
+        elif key == EVERYONE:
+            chosen = [EVERYONE]
+        elif key == EACH:
+            chosen = [EVERYONE, *known.values()]
+        else:
+            raise ValueError(f"no segment named {v!r} (have: {', '.join(known.values())}; or {EVERYONE}, {EACH})")
+        out += [x for x in chosen if x not in out]
+    if len(out) > MAX_VALUES:
+        raise ValueError(f"too many sweep values (at most {MAX_VALUES})")
     return out
 
 
@@ -102,7 +129,21 @@ def pick_premise(sc: Scenario, label: str | None = None) -> Premise:
 
 def point(premise: Premise, param: str, value) -> Premise:
     """``premise`` with one setting replaced. Its label names the run folder."""
+    if param == "audience":
+        audience = [] if value == EVERYONE else [value]
+        return premise.model_copy(update={"audience": audience, "label": _audience_label(value)})
     return premise.model_copy(update={param: value, "label": f"{param}-{format_value(value)}"})
+
+
+def _audience_label(name: str) -> str:
+    """A segment name as a folder name. When it has to be altered (a slash, too long), a digest of
+    the real name keeps two segments from sharing a folder."""
+    label = f"audience-{name}"
+    safe = _BAD_CHARS.sub("-", label).rstrip(". ")
+    if safe == label and len(label) <= MAX_LABEL:
+        return label
+    digest = hashlib.sha256(name.encode()).hexdigest()[:8]
+    return f"{safe[:MAX_LABEL - 9].rstrip('. ')}-{digest}"
 
 
 def check_sweep(sc: Scenario, param: str, values: list, label: str | None = None, seeds: int = 1) -> Premise:
@@ -212,7 +253,7 @@ def table(sc: Scenario, result: dict) -> str:
     rows = []
     for p in result["points"]:
         star = " ★" if p["value"] == result["best_value"] else ""
-        cells = [format_value(p["value"]) + star, f"{p['support_mean']:.0%}"]
+        cells = [md_cell(format_value(p["value"])) + star, f"{p['support_mean']:.0%}"]
         if n > 1:
             cells.append(f"{p['support_min']:.0%}–{p['support_max']:.0%}")
         cells.append(f"{p['vs_baseline'] * 100:+.1f}")
@@ -225,6 +266,9 @@ def table(sc: Scenario, result: dict) -> str:
     seeds_note = (f" Each point was replayed on {n} seeds: Support and vs baseline are means, Wins counts the seeds "
                   "that beat the baseline in the goal's direction, Oppose, Exposure and Sharers are from the first seed."
                   if n > 1 else "")
+    if param == "audience":
+        seeds_note += (" `reach` is a share of the audience, so a small segment means fewer people reached "
+                       "directly; Support is always of the whole public.")
     return (f"# Zerkalo™ sweep — {one_line(sc.name)}\n\nGoal: **{sc.goal}** support for: {one_line(sc.proposition)}\n\n"
             f"Premise **{md_cell(result['premise'])}** with `{param}` varied; its other settings are unchanged. "
             f"Baseline (no premise) support: {result['baseline_support_mean']:.0%}. ★ marks the best value. "

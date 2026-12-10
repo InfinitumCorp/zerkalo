@@ -34,7 +34,7 @@ from .settings import (
 )
 from .simulation import Simulation, run_dir
 from .spread import format_spread
-from .sweep import PARAMS, check_sweep, format_value, parse_values, sweep
+from .sweep import PARAMS, check_sweep, format_value, parse_values, resolve_audiences, sweep
 from .sweep import plan as plan_sweep
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
@@ -297,12 +297,27 @@ async def cmd_compare(a) -> int:
     return 0
 
 
+def _segment_names(a, sc) -> list[str]:
+    """The segments of the public a sweep will run on: a reused or resumed one has its own."""
+    source = a.public
+    if a.resume is not None and (Path(a.resume) / "baseline" / "agents.json").is_file():
+        source = str(Path(a.resume) / "baseline")
+    if source is not None and Path(source).is_dir():
+        try:
+            return list(dict.fromkeys(x.segment for x in load_public(source).agents))
+        except FileNotFoundError:
+            pass  # --public / --resume say what is wrong with the folder
+    return [s.name for s in sc.segments]
+
+
 async def cmd_sweep(a) -> int:
     sc = load_scenario(a.scenario)
     if a.rounds:
         sc.rounds = a.rounds
     try:
         values = parse_values(a.param, a.values)
+        if a.param == "audience":
+            values = resolve_audiences(values, _segment_names(a, sc))
         premise = check_sweep(sc, a.param, values, a.premise, a.seeds)
     except ValueError as e:
         print(f"sweep error: {e}", file=sys.stderr)
@@ -643,7 +658,8 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("scenario")
     w.add_argument("--param", required=True, choices=PARAMS)
     w.add_argument("--values", required=True,
-                   help="comma-separated values and/or start:stop:step ranges, e.g. 0.05,0.1,0.2 or 0:0.4:0.1")
+                   help="comma-separated values and/or start:stop:step ranges, e.g. 0.05,0.1,0.2 or 0:0.4:0.1; "
+                        "for audience: segment names, all, or each (all, then every segment)")
     w.add_argument("--premise", help="label of the premise to vary (default: the scenario's first)")
     w.add_argument("--out", default="runs")
     w.add_argument("--rounds", type=_rounds)
