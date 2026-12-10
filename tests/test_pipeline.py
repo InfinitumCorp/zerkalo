@@ -976,3 +976,27 @@ def test_json_nested_thousands_deep_is_bad_data_not_a_crash(tmp_path, monkeypatc
     with pytest.raises(ValueError):
         json_from_text("{" + '"a":{' * 20_000)
     assert json_from_text('prose {"ok": 1} then {"a":' + '{"a":' * 20_000) == {"ok": 1}
+
+
+def test_a_folder_where_a_file_should_be_is_named_plainly(tmp_path, monkeypatch, capsys):
+    from zerkalo.cli import main
+    from zerkalo.rundata import write_text_atomic
+    from zerkalo.settings import GeoSettingsError, load_settings
+
+    folder = tmp_path / "settings.json"
+    folder.mkdir()
+    # Windows used to say "Access is denied" about a hidden temp file instead of the real path.
+    with pytest.raises(IsADirectoryError) as info:
+        write_text_atomic(folder, "x")
+    assert info.value.filename == str(folder) and "folder" in info.value.strerror
+    assert list(folder.iterdir()) == [] and [p.name for p in tmp_path.iterdir()] == ["settings.json"]
+
+    monkeypatch.setenv("ZERKALO_SETTINGS_PATH", str(folder))
+    monkeypatch.delenv("INFINITUM_GEO_ENABLED", raising=False)
+    assert load_settings().geo_routing is False
+    with pytest.raises(GeoSettingsError, match="is a folder"):
+        load_settings(strict=True)
+    assert main(["settings"]) == 2 and "is a folder" in capsys.readouterr().err
+    assert main(["settings", "--geo-routing"]) == 1
+    err = capsys.readouterr().err
+    assert str(folder) in err and ".tmp" not in err

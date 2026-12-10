@@ -45,6 +45,10 @@ def set_cli_geo_override(value: bool | None) -> None:
 def load_settings(*, strict: bool = False) -> Settings:
     path = settings_path()
     if not path.is_file():
+        if path.is_dir():  # `zerkalo settings` used to report "off" and point at a folder
+            if strict:
+                raise GeoSettingsError(f"cannot read settings {path}: it is a folder, not a file")
+            log.warning("cyber geo-routing settings path %s is a folder; staying off", path)
         return Settings()
     try:
         raw = path.read_text(encoding="utf-8-sig")  # hand-edited on Windows: PowerShell 5 writes a BOM

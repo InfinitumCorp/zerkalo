@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import math
 import functools
@@ -36,6 +37,10 @@ def write_text_atomic(path: Path, text: str) -> None:
     import tempfile
 
     path = Path(path)
+    if path.is_dir():
+        # os.replace onto a folder fails with "Access is denied" naming the hidden temp file
+        # (Windows) — name the real problem and the real path instead.
+        raise IsADirectoryError(errno.EISDIR, "a folder is in the way of this file", str(path))
     # A unique temp name: two `report` runs on one folder must not write into each other's file.
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     tmp = Path(name)
