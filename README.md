@@ -77,6 +77,9 @@ zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param stance --values 
 # --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
 zerkalo report runs/<run-dir>
 
+# who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)
+zerkalo agents runs/<run-dir>
+
 # question an agent from a finished run (--ask for one question instead of a chat)
 zerkalo interview runs/<run-dir> --agent 3
 ```

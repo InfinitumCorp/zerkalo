@@ -1,4 +1,4 @@
-"""Command line: zerkalo run | compare | sweep | check | report | interview | init | settings"""
+"""Command line: zerkalo run | compare | sweep | check | report | agents | interview | init | settings"""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent, load_proposition
 from .llm import ZerkaloLLMError, make_llm
 from .report import generate
+from .roster import SORTS, format_roster, load_roster, select
 from .rundata import RunDataError, ensure_dir
 from .settings import (
     GeoSettingsError,
@@ -404,6 +405,28 @@ def cmd_settings(a) -> int:
     return 0
 
 
+def cmd_agents(a) -> int:
+    path = Path(a.run)
+    if _run_dir_problem(path):
+        return 2
+    try:
+        everyone = load_roster(path)
+    except FileNotFoundError as e:
+        _not_found(path, e)
+        return 2
+    try:
+        chosen = select(everyone, a.sort, a.segment, a.llm_only, a.limit)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    if not chosen:
+        print("no agents match")
+        return 0
+    print(format_roster(chosen))
+    print(f"\n{len(chosen)} of {len(everyone)} agents. Interview one: zerkalo interview {path} --agent {chosen[0]['id']}")
+    return 0
+
+
 def cmd_check(a) -> int:
     """Validate a scenario the way a run would, then say what it will cost. No model calls."""
     sc = load_scenario(a.scenario)
@@ -533,6 +556,14 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--ask", help="ask a single question and exit")
     i.add_argument("--mock", action="store_true")
 
+    g = sub.add_parser("agents", help="list the people in a finished run, to pick one to interview")
+    g.add_argument("run")
+    g.add_argument("--sort", choices=SORTS, default="moved",
+                   help="moved: biggest change of stance (default); influence; support; oppose")
+    g.add_argument("--segment", help="only this audience segment (name or part of it)")
+    g.add_argument("--llm-only", action="store_true", help="only agents with an LLM-written persona")
+    g.add_argument("--limit", type=_positive_int, default=15)
+
     n = sub.add_parser("init", help="scaffold a scenario folder")
     n.add_argument("dir")
 
@@ -544,6 +575,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_init(a)
         if a.cmd == "check":
             return cmd_check(a)
+        if a.cmd == "agents":
+            return cmd_agents(a)
         if a.cmd == "settings":
             return cmd_settings(a)
         commands = {"run": cmd_run, "compare": cmd_compare, "sweep": cmd_sweep, "report": cmd_report,
