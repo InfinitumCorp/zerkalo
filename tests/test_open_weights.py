@@ -452,3 +452,15 @@ def test_missing_stance_and_boolean_text_still_refused(raw):
 
     with pytest.raises(Exception):
         (Stakeholder if "name" in raw else AgentAction).model_validate(raw)
+
+
+def test_open_weights_key_a_header_cannot_carry_is_named(monkeypatch):
+    import pytest
+
+    from zerkalo.config import Models
+    from zerkalo.llm import OpenWeightsLLM
+
+    monkeypatch.setenv("ZERKALO_OPEN_WEIGHTS_KEY", "abc”")
+    llm = OpenWeightsLLM(Models(), url="http://127.0.0.1:9/v1")
+    with pytest.raises(ValueError, match="ZERKALO_OPEN_WEIGHTS_KEY has characters an HTTP header cannot carry"):
+        llm._post_json("/chat/completions", {})
