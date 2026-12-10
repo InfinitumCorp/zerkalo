@@ -23,6 +23,14 @@ def _not_blank(v: str) -> str:
     return v
 
 
+def _not_bool(v):
+    # YAML reads yes/no/true/false/on/off as booleans and pydantic would quietly take them as
+    # 1/0 (n_agents: true → a one-person public); a number field wants a number.
+    if isinstance(v, bool):
+        raise ValueError("must be a number, not true/false (yes/no/on/off are booleans in YAML)")
+    return v
+
+
 class Premise(BaseModel):
     """The message under test, released into the synthetic public."""
 
@@ -37,6 +45,7 @@ class Premise(BaseModel):
     inject_round: int = Field(2, ge=1)
 
     _text = field_validator("text")(_not_blank)
+    _nums = field_validator("stance", "reach", "inject_round", mode="before")(_not_bool)
 
     @field_validator("stance")
     @classmethod
@@ -58,6 +67,8 @@ class SegmentSpec(BaseModel):
     baseline_stance: float = 0.0
     susceptibility: float = 0.5
 
+    _nums = field_validator("share", "baseline_stance", "susceptibility", mode="before")(_not_bool)
+
 
 class Models(BaseModel):
     agent: str = "claude-opus-5-5"
@@ -66,6 +77,8 @@ class Models(BaseModel):
     analyst_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
     # 0 would build an asyncio.Semaphore(0) that nothing can ever acquire: the run hangs.
     concurrency: int = Field(8, ge=1)
+
+    _nums = field_validator("concurrency", mode="before")(_not_bool)
 
     @field_validator("agent", "analyst")
     @classmethod
@@ -116,6 +129,10 @@ class Scenario(BaseModel):
     )
 
     base_dir: Path = Path(".")
+
+    _nums = field_validator(
+        "n_agents", "n_llm_agents", "rounds", "active_fraction", "random_seed", mode="before"
+    )(_not_bool)
 
     _proposition = field_validator("proposition")(_not_blank)
 
