@@ -1128,3 +1128,24 @@ def test_feed_by_author_index_matches_a_scan_of_every_recent_post():
         want = scan(a)
         assert [p.id for p in sim._feed(a, posts, src, sim.graph, hot, index)] == want
         assert [p.id for p in sim._feed(a, posts, src, sim.graph, hot)] == want
+
+
+def test_rule_decisions_built_without_validation_equal_validated_actions():
+    import random as _random
+
+    from zerkalo.schemas import AgentAction
+    from zerkalo.simulation import Post
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    rng = _random.Random(5)
+    seen = set()
+    for i, a in enumerate(sim.agents * 4):
+        feed = [Post(j, 1, 0, "x", "post", "t", rng.uniform(-1, 1), likes=rng.randint(0, 3))
+                for j in range(rng.randint(0, 5))]
+        act = sim._rule_decide(a, feed, _random.Random(i))
+        seen.add(act.action)
+        checked = AgentAction.model_validate(act.model_dump())
+        assert checked == act and type(act.new_stance) is float and -1 <= act.new_stance <= 1
+        assert act.model_dump_json() == checked.model_dump_json()
+    assert seen >= {"like", "repost", "post", "ignore"}

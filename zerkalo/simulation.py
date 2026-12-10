@@ -323,14 +323,13 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
         aligned = [p for p in feed if abs(p.stance - s) < 0.35]
         roll = rng.random()
         if aligned and roll < 0.35:
-            return AgentAction(action="like", target_post_id=rng.choice(aligned).id, text=None, new_stance=s, reasoning="")
+            return _rule_action("like", rng.choice(aligned).id, None, s)
         if aligned and roll < 0.35 + 0.12 * (1 + a.influence):
-            return AgentAction(action="repost", target_post_id=max(aligned, key=lambda p: p.engagement).id,
-                               text=None, new_stance=s, reasoning="")
+            return _rule_action("repost", max(aligned, key=lambda p: p.engagement).id, None, s)
         if roll > 0.93:
             word = "support" if s > SUPPORT else "oppose" if s < OPPOSE else "am unsure about"
-            return AgentAction(action="post", target_post_id=None, text=f"I {word} this.", new_stance=s, reasoning="")
-        return AgentAction(action="ignore", target_post_id=None, text=None, new_stance=s, reasoning="")
+            return _rule_action("post", None, f"I {word} this.", s)
+        return _rule_action("ignore", None, None, s)
 
     def _apply(self, a: Agent, act: AgentAction, posts: list[Post], r: int, by_id: dict[int, Agent]) -> None:
         old = a.stance
@@ -382,6 +381,13 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
             "exposed": round(len(exposed) / n, 4),
             "segments": {k: round(statistics.fmean(v), 4) for k, v in segs.items()},
         }
+
+
+def _rule_action(action: str, target: int | None, text: str | None, stance: float) -> AgentAction:
+    """A procedural agent's decision. Built without validation: every field is already a clean value
+    from this module (validating each one cost ~40% of a large public's mock run), never model output."""
+    return AgentAction.model_construct(action=action, target_post_id=target, text=text,
+                                       new_stance=float(stance), reasoning="")
 
 
 def _by_author(posts: list[Post]) -> dict[int, list[Post]]:
