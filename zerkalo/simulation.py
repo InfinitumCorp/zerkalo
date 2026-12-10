@@ -75,6 +75,8 @@ class RunResult:
     timeline: list[dict]
     usage: dict = field(default_factory=dict)
     failures: int = 0
+    seed: int = 0
+    replicates: list[dict] = field(default_factory=list)  # summaries of the same run on further seeds
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -102,6 +104,7 @@ class RunResult:
             "agents": len(self.agents),
             "llm_agents": sum(a.is_llm for a in self.agents),
             "rounds": len(tl) - 1,
+            "run_seed": self.seed,
             "baseline_support": base["support"],
             "final_support": final["support"],
             "final_oppose": final["oppose"],
@@ -117,6 +120,24 @@ class RunResult:
                                 "from": round(a.initial_stance, 2), "to": round(a.stance, 2)} for a in movers],
             "llm_failures": self.failures,
             "usage": self.usage,
+            **({"ensemble": self.ensemble()} if self.replicates else {}),
+        }
+
+    def ensemble(self) -> dict:
+        """Spread of the final outcome over this run and its replays on further seeds."""
+        runs = [{"seed": self.seed, "final_support": self.timeline[-1]["support"],
+                 "final_oppose": self.timeline[-1]["oppose"], "llm_failures": self.failures}]
+        runs += [{"seed": s["run_seed"], **{k: s[k] for k in ("final_support", "final_oppose", "llm_failures")}}
+                 for s in self.replicates]
+        sup = [r["final_support"] for r in runs]
+        return {
+            "seeds": len(runs),
+            "final_support_mean": round(statistics.fmean(sup), 4),
+            "final_support_min": min(sup),
+            "final_support_max": max(sup),
+            "final_support_stdev": round(statistics.stdev(sup), 4) if len(sup) > 1 else 0.0,
+            "final_oppose_mean": round(statistics.fmean(r["final_oppose"] for r in runs), 4),
+            "runs": runs,
         }
 
     # ---- persistence ----------------------------------------------------------
@@ -129,7 +150,11 @@ class RunResult:
         dump("world.json", self.world.model_dump())
         dump("agents.json", [a.to_dict() for a in self.agents])
         dump("timeline.json", self.timeline)
-        dump("summary.json", self.summary())
+        summary = self.summary()
+        dump("summary.json", summary)
+        if self.replicates:
+            first = {k: v for k, v in summary.items() if k != "ensemble"}
+            dump("replicates.json", [first, *self.replicates])
         write_text_atomic(d / "posts.jsonl", "".join(json.dumps(asdict(p), ensure_ascii=False) + "\n" for p in self.posts))
         maybe_annotate(d, self.scenario, self.posts)
         return d
@@ -164,13 +189,17 @@ class Simulation:
         return s
 
     # ---------------------------------------------------------------------------
-    async def run(self, progress: Callable[[dict], None] | None = None) -> RunResult:
+    async def run(self, progress: Callable[[dict], None] | None = None, run_seed: int | None = None) -> RunResult:
+        """run_seed: seed for this run's randomness (who is online, whom the source reaches, the
+        crowd's choices); the scenario's random_seed by default. World, public and graph are not
+        affected by it."""
         if self.world is None:
             await self.setup()
         # This run's tokens (plus its own setup's): compare forks share one LLM, whose counters keep running.
         before = chain_usage(self.llm)
         sc, g = self.sc, self.graph
-        rng = random.Random(sc.random_seed * 7919 + 1)
+        seed = sc.random_seed if run_seed is None else run_seed
+        rng = random.Random(seed * 7919 + 1)
         posts: list[Post] = []
         by_id = {a.id: a for a in self.agents}
         source_followers: set[int] = set()
@@ -187,7 +216,7 @@ class Simulation:
             top = [a.id for a in ranked[: n // 2]]
             rest = [a.id for a in ranked[n // 2:]]
             # separate stream, so variants keep the same activity/decision randomness (common random numbers)
-            frng = random.Random(sc.random_seed * 31 + 5)
+            frng = random.Random(seed * 31 + 5)
             source_followers = set(top) | set(frng.sample(rest, min(len(rest), n - len(top))))
         strength = premise_strength(pr.text) if pr else 0.0
 
@@ -216,7 +245,7 @@ class Simulation:
                         failures += 1
                 # Per-agent, per-round stream: a fallback after a failed LLM call runs in network-completion
                 # order, so drawing from the shared rng would make the run irreproducible and shift later rounds.
-                return a, self._rule_decide(a, feed, random.Random(f"{sc.random_seed}:{r}:{a.id}"))
+                return a, self._rule_decide(a, feed, random.Random(f"{seed}:{r}:{a.id}"))
 
             decisions = await asyncio.gather(*(decide(a) for a in active))
             for a, act in decisions:
@@ -229,7 +258,7 @@ class Simulation:
 
         after = chain_usage(self.llm)
         usage = {k: v - before.get(k, 0) + self.setup_usage.get(k, 0) for k, v in after.items()}
-        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures)
+        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures, seed=seed)
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post]) -> list[Post]:

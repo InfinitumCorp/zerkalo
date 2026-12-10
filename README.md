@@ -57,6 +57,11 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml
 # A/B test every premise in the scenario, plus a no-premise baseline
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run
 
+# is the difference real or luck? replay on several random seeds (same world and public)
+zerkalo run examples/weekend-pedestrian/scenario.yaml --seeds 5       # mean, range and spread of support
+zerkalo compare examples/weekend-pedestrian/scenario.yaml --seeds 5   # adds each variant's gap to the baseline
+                                                                      # on the same seed, and how often it wins
+
 # rewrite the forecast for a finished run (a compare folder: pass one of its variant runs)
 # --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
 zerkalo report runs/<run-dir>
@@ -68,6 +73,8 @@ zerkalo interview runs/<run-dir> --agent 3
 Each run writes a folder containing `report.html`, `report.md`, `forecast.json` (the analyst's
 forecast), `summary.json`, `timeline.json`, `agents.json` (personas, final stance, memory),
 `posts.jsonl` (every post, repost and comment), `world.json` and `scenario.json` (the scenario as run).
+With `--seeds N` the folder describes the first seed; `summary.json → ensemble` holds the spread over
+all seeds and `replicates.json` each seed's full summary.
 
 ## Scenario file
 
@@ -105,7 +112,8 @@ Each round, roughly `n_llm_agents × active_fraction` agents call the model, plu
 calls per run for the world, personas and report. The procedural crowd costs nothing, so you can
 scale the public with `n_agents` and the depth of reasoning with `n_llm_agents`. Lowering
 `agent_effort`, or pointing `models.agent` at a smaller model such as `claude-haiku-5-5`, cuts the
-cost of large swarms. Calls go through the Anthropic SDK with structured outputs, retries and
+cost of large swarms. `--seeds N` repeats the agent calls N times (the world and personas are built
+once; at most 100 seeds). Calls go through the Anthropic SDK with structured outputs, retries and
 server-side refusal fallbacks. Any agent decision that fails falls back to the rule model and is
 counted in `summary.json → llm_failures`.
 To catch typos before they turn into a huge bill, a scenario is capped at 1,000 `rounds`,

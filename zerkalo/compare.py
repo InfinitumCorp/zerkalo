@@ -2,6 +2,8 @@
 
 Every variant runs in the same world, with the same agents, graph and random stream
 (common random numbers), so differences in outcome come from the premise alone.
+With seeds > 1 every variant is replayed on the same further seeds, ranked by mean support and
+shown with its min-max range and its paired difference against the baseline.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import unicodedata
 from pathlib import Path
 
 from .config import Scenario
+from .ensemble import check_seeds, mean_support, paired, run_seeds, supports
 from .llm import LLM
 from .report import md_cell, one_line
 from .rundata import write_text_atomic
@@ -63,7 +66,9 @@ def check_labels(sc: Scenario, out_dir: Path, include_baseline: bool = True) -> 
         variant_dir(Path(out_dir), label)
 
 
-async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None) -> list[RunResult]:
+async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool = True, progress=None,
+                  seeds: int = 1) -> list[RunResult]:
+    check_seeds(seeds)
     check_labels(sc, out_dir, include_baseline)
     base = Simulation(sc, llm)
     await base.setup()
@@ -74,7 +79,7 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
         dest = variant_dir(out_dir, label)
         if progress:
             progress(label)
-        res = await base.fork(p).run()
+        res = await run_seeds(base.fork(p), seeds)
         res.save(dest)
         results.append(res)
     write_text_atomic(out_dir / "comparison.md", table(sc, results))
@@ -82,18 +87,45 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
 
 
 def rank(sc: Scenario, results: list[RunResult]) -> list[RunResult]:
+    """Best first by final support (the mean over seeds, when replayed) in the goal's direction."""
     sign = 1 if sc.goal == "increase" else -1
-    return sorted(results, key=lambda r: sign * r.summary()["final_support"], reverse=True)
+    return sorted(results, key=lambda r: sign * mean_support(r), reverse=True)
 
 
 def table(sc: Scenario, results: list[RunResult]) -> str:
+    seeds = max((len(supports(r)) for r in results), default=1)
+    baseline = next((r for r in results if r.premise is None), None)
+    columns = ["Rank", "Variant", "Support"]
+    if seeds > 1:
+        columns[-1] = "Support (mean)"
+        columns.append("Range")
+        if baseline:
+            columns += ["vs baseline", "Wins"]
+    columns += ["Δ", "Oppose", "Exposure", "Polarization", "Premise"]
     rows = []
     for i, r in enumerate(rank(sc, results), 1):
         s = r.summary()
         label = r.premise.label if r.premise else "baseline"
         text = (r.premise.text[:70] + "…") if r.premise and len(r.premise.text) > 70 else (r.premise.text if r.premise else "—")
-        rows.append(f"| {i} | {label} | {s['final_support']:.0%} | {s['support_delta']:+.0%} | {s['final_oppose']:.0%} "
-                    f"| {s['exposure']:.0%} | {s['final_polarization']:.2f} | {md_cell(text)} |")
+        cells = [str(i), label, f"{mean_support(r):.0%}"]
+        if seeds > 1:
+            cells.append(f"{min(supports(r)):.0%}–{max(supports(r)):.0%}")
+            if baseline:
+                if r is baseline:
+                    cells += ["—", "—"]
+                else:
+                    diff, wins, n = paired(r, baseline, sc.goal)
+                    cells += [f"{diff:+.1%}", f"{wins}/{n}"]
+        cells += [f"{mean_support(r) - s['baseline_support']:+.0%}", f"{s['final_oppose']:.0%}",
+                  f"{s['exposure']:.0%}", f"{s['final_polarization']:.2f}", md_cell(text)]
+        rows.append("| " + " | ".join(cells) + " |")
+    note = ""
+    if seeds > 1:
+        note = (f"Each variant was replayed on {seeds} seeds. Support and Δ are means; Oppose, Exposure and "
+                "Polarization are from the first seed.\n")
+        if baseline:
+            note += ("vs baseline is the mean difference from the baseline run on the same seed; Wins counts the "
+                     "seeds where the variant beat the baseline in the goal's direction.\n")
+        note += "\n"
     return (f"# Zerkalo™ comparison — {one_line(sc.name)}\n\nGoal: **{sc.goal}** support for: {one_line(sc.proposition)}\n\n"
-            "| Rank | Variant | Support | Δ | Oppose | Exposure | Polarization | Premise |\n|---|---|---|---|---|---|---|---|\n"
-            + "\n".join(rows) + "\n")
+            f"{note}| {' | '.join(columns)} |\n{'|---' * len(columns)}|\n" + "\n".join(rows) + "\n")

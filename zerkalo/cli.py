@@ -12,6 +12,7 @@ from pathlib import Path
 from . import __version__
 from .compare import check_labels, compare, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
+from .ensemble import MAX_SEEDS, run_seeds, total_failures
 from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent, load_proposition
 from .llm import ZerkaloLLMError, make_llm
@@ -84,6 +85,19 @@ def _rounds(text: str) -> int:
     return v
 
 
+def _seeds(text: str) -> int:
+    v = _positive_int(text)
+    if v > MAX_SEEDS:
+        raise argparse.ArgumentTypeError(f"at most {MAX_SEEDS} seeds")
+    return v
+
+
+def _add_seeds_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--seeds", type=_seeds, default=1,
+                        help="replay on N random seeds (same world and public) and report the spread; "
+                             "agent LLM calls grow N-fold")
+
+
 def _progress(snap: dict) -> None:
     print(f"  round {snap['round']:>2}  support {_bar(snap['support'])} {snap['support']:>5.0%}  "
           f"oppose {snap['oppose']:>5.0%}  exposed {snap['exposed']:>5.0%}", flush=True)
@@ -133,7 +147,8 @@ async def cmd_run(a) -> int:
     await sim.setup()
     print(f"· populated {len(sim.agents)} agents ({sum(x.is_llm for x in sim.agents)} LLM-driven), "
           f"{sim.graph.number_of_edges()} follow ties\n· rehearsing:")
-    res = await sim.run(progress=_progress)
+    res = await run_seeds(sim, a.seeds, progress=_progress,
+                          on_seed=lambda seed: print(f"· replaying on seed {seed} …", flush=True))
     out = res.save(run_dir(a.out, sc))
     announce(out, sc)
     print("· reading the forecast …", flush=True)
@@ -146,9 +161,15 @@ async def cmd_run(a) -> int:
         return 1
     s = res.summary()
     print(f"\n{fc.headline}\nSupport {s['baseline_support']:.0%} → {s['final_support']:.0%} "
-          f"({s['support_delta']:+.0%}) · confidence {fc.confidence}\nReport: {out / 'report.html'}")
-    if res.failures:
-        print(f"note: {res.failures} agent decisions fell back to the rule model after LLM errors", file=sys.stderr)
+          f"({s['support_delta']:+.0%}) · confidence {fc.confidence}")
+    if res.replicates:
+        en = s["ensemble"]
+        print(f"Across {en['seeds']} seeds: support {en['final_support_mean']:.0%} on average, "
+              f"range {en['final_support_min']:.0%}–{en['final_support_max']:.0%}, "
+              f"standard deviation {en['final_support_stdev'] * 100:.1f} points")
+    print(f"Report: {out / 'report.html'}")
+    if failures := total_failures(res):
+        print(f"note: {failures} agent decisions fell back to the rule model after LLM errors", file=sys.stderr)
     return 0
 
 
@@ -171,7 +192,7 @@ async def cmd_compare(a) -> int:
     out = run_dir(a.out, sc, "compare")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
     try:
-        results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True))
+        results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True), seeds=a.seeds)
     except BaseException:
         try:  # run_dir claimed the folder up front; leave no empty one behind when nothing was saved
             out.rmdir()
@@ -192,8 +213,8 @@ async def cmd_compare(a) -> int:
     announce(out, sc)
     print(f"Best: {best.premise.label if best.premise else 'baseline'}  ·  {out}")
     for r in results:  # like `run`: a variant whose agents fell back to the rule model is less comparable
-        if r.failures:
-            print(f"note: {r.premise.label if r.premise else 'baseline'}: {r.failures} agent decisions fell back "
+        if failures := total_failures(r):
+            print(f"note: {r.premise.label if r.premise else 'baseline'}: {failures} agent decisions fell back "
                   "to the rule model after LLM errors", file=sys.stderr)
     if failed:
         print("retry the missing report(s) with: " + "; ".join(f"zerkalo report {p}" for p in failed), file=sys.stderr)
@@ -378,6 +399,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", default="runs")
     r.add_argument("--rounds", type=_rounds)
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
+    _add_seeds_flag(r)
     _add_geo_flag(r)
 
     c = sub.add_parser("compare", help="A/B test premise variants on the same public")
@@ -386,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--rounds", type=_rounds)
     c.add_argument("--report", action="store_true", help="also write a full report per variant")
     c.add_argument("--mock", action="store_true")
+    _add_seeds_flag(c)
     _add_geo_flag(c)
 
     rp = sub.add_parser("report", help="(re)write the forecast for a finished run")
