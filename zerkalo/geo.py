@@ -366,7 +366,7 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
                 continue
             try:
                 item = json.loads(line)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(item, dict):
                 texts.append(str(item.get("text") or ""))
@@ -376,7 +376,7 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
             raw = _read(path)
             try:  # scan the decoded strings: in raw JSON a newline is a backslash and "n", which glues an "n" onto the next domain
                 texts.extend(_strings(json.loads(raw)))
-            except ValueError:
+            except (ValueError, RecursionError):  # RecursionError: JSON nested thousands deep
                 texts.append(raw)
     _write(out_dir, texts)
 
@@ -407,7 +407,7 @@ def announce(out: Path, scenario=None) -> None:
     for path in paths:
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):  # ValueError: bad JSON or not UTF-8
+        except (OSError, ValueError, RecursionError):  # bad JSON, not UTF-8, or nested thousands deep
             continue
         if not isinstance(data, dict):
             continue

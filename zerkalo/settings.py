@@ -59,7 +59,7 @@ def load_settings(*, strict: bool = False) -> Settings:
         if not isinstance(value, bool):
             raise ValueError("geo_routing must be true or false")
         return Settings(geo_routing=value)
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:  # RecursionError: JSON nested thousands deep
         if strict:
             raise GeoSettingsError(f"cannot read settings {path}: {exc}") from exc
         log.warning("cyber geo-routing settings unreadable (%s); staying off", exc)

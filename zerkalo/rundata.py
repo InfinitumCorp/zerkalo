@@ -62,6 +62,8 @@ def read_json(path: Path, kind: type):
         raise RunDataError(f"{path} cannot be read: {exc.strerror or exc}") from exc
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RunDataError(f"{path} is not valid JSON: {exc}") from exc
+    except RecursionError as exc:  # json raises this (not a ValueError) for arrays/objects nested thousands deep
+        raise RunDataError(f"{path} is not valid JSON: nested too deeply") from exc
     if not isinstance(data, kind):
         raise RunDataError(f"{path} must contain a JSON {'object' if kind is dict else 'list'}")
     return data

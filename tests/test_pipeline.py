@@ -952,3 +952,26 @@ def test_resave_failure_keeps_the_previous_run_files_whole(tmp_path, monkeypatch
     assert (out / "summary.json").read_text(encoding="utf-8") == before
     json.loads(before)
     assert not [p.name for p in out.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_json_nested_thousands_deep_is_bad_data_not_a_crash(tmp_path, monkeypatch):
+    # json raises RecursionError (not a ValueError) for this, which every handler missed.
+    from zerkalo.provider_config import parse_specs
+    from zerkalo.providers import json_from_text
+    from zerkalo.rundata import RunDataError, read_json
+    from zerkalo.settings import GeoSettingsError, load_settings
+
+    deep = "[" * 20_000
+    f = tmp_path / "summary.json"
+    f.write_text(deep, encoding="utf-8")
+    with pytest.raises(RunDataError, match="nested too deeply"):
+        read_json(f, dict)
+    monkeypatch.setenv("ZERKALO_SETTINGS_PATH", str(f))
+    assert load_settings().geo_routing is False
+    with pytest.raises(GeoSettingsError):
+        load_settings(strict=True)
+    warnings = []
+    assert parse_specs(deep, warnings.append) == [] and warnings
+    with pytest.raises(ValueError):
+        json_from_text("{" + '"a":{' * 20_000)
+    assert json_from_text('prose {"ok": 1} then {"a":' + '{"a":' * 20_000) == {"ok": 1}

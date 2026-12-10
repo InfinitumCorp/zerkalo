@@ -98,7 +98,7 @@ def json_from_text(text: str) -> Any:
         t = m.group(1)
     try:
         return json.loads(t)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: a reply nested thousands deep
         pass
     # The text is prose with an object in it. Find the first '{' whose balanced span
     # actually parses — a naive first-{…last-} slice breaks when the prose itself
@@ -108,10 +108,12 @@ def json_from_text(text: str) -> Any:
         if ch != "{":
             continue
         try:
-            obj, _ = dec.raw_decode(t[i:])
+            obj, _ = dec.raw_decode(t, i)  # an index, not t[i:]: no copy of the rest per '{'
             return obj
         except ValueError:
             continue
+        except RecursionError:  # nested thousands deep: every later '{' is inside it, so retrying is
+            break                # only quadratic work that ends the same way
     raise ValueError("no JSON object found")
 
 

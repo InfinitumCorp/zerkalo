@@ -115,7 +115,7 @@ def parse_specs(text: str, warn: Any = None) -> list[ProviderSpec]:
     warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
     try:
         data = json.loads(text.lstrip("﻿"))  # BOM from a file pasted into AI_PROVIDERS_JSON
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: JSON nested thousands deep
         warn("AI providers config is not valid JSON; ignored")
         return []
     if not isinstance(data, list):

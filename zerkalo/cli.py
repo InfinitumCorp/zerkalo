@@ -223,14 +223,14 @@ def _saved_models(run_path: Path):
     try:
         data = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))
         return Models(**data["models"])
-    except (OSError, ValueError, KeyError, TypeError, ValidationError):
+    except (OSError, ValueError, KeyError, TypeError, ValidationError, RecursionError):
         return Models()
 
 
 def _saved_scenario_name(run_path: Path) -> str | None:
     try:
         name = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))["name"]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     return name if isinstance(name, str) else None
 
