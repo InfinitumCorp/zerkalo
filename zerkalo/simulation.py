@@ -28,6 +28,7 @@ from .network import build_graph
 from .personas import Agent, build_population
 from .rundata import ensure_dir, write_text_atomic
 from .schemas import AgentAction, WorldModel, clamp
+from .spread import premise_spread
 from .world import build_world
 
 SOURCE_ID = -1
@@ -77,6 +78,7 @@ class RunResult:
     failures: int = 0
     seed: int = 0
     replicates: list[dict] = field(default_factory=list)  # summaries of the same run on further seeds
+    spread: dict | None = None  # how the premise travelled; None for a no-premise baseline
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -120,6 +122,7 @@ class RunResult:
                                 "from": round(a.initial_stance, 2), "to": round(a.stance, 2)} for a in movers],
             "llm_failures": self.failures,
             "usage": self.usage,
+            **({"spread": self.spread} if self.spread else {}),
             **({"ensemble": self.ensemble()} if self.replicates else {}),
         }
 
@@ -259,7 +262,9 @@ class Simulation:
 
         after = chain_usage(self.llm)
         usage = {k: v - before.get(k, 0) + self.setup_usage.get(k, 0) for k, v in after.items()}
-        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures, seed=seed)
+        spread = premise_spread(posts, self.agents, exposed, g, pr.stance) if pr else None
+        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures,
+                         seed=seed, spread=spread)
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post]) -> list[Post]:

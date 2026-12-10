@@ -30,6 +30,7 @@ from .settings import (
     settings_path,
 )
 from .simulation import Simulation, run_dir
+from .spread import format_spread
 from .sweep import PARAMS, check_sweep, format_value, parse_values, sweep
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
@@ -170,6 +171,8 @@ async def cmd_run(a) -> int:
         print(f"Across {en['seeds']} seeds: support {en['final_support_mean']:.0%} on average, "
               f"range {en['final_support_min']:.0%}–{en['final_support_max']:.0%}, "
               f"standard deviation {en['final_support_stdev'] * 100:.1f} points")
+    if res.spread:
+        print(format_spread(res.spread))
     print(f"Report: {out / 'report.html'}")
     if failures := total_failures(res):
         print(f"note: {failures} agent decisions fell back to the rule model after LLM errors", file=sys.stderr)

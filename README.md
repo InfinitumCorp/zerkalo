@@ -87,6 +87,9 @@ zerkalo interview runs/<run-dir> --agent 3
 Each run writes a folder containing `report.html`, `report.md`, `forecast.json` (the analyst's
 forecast), `summary.json`, `timeline.json`, `agents.json` (personas, final stance, memory),
 `posts.jsonl` (every post, repost and comment), `world.json` and `scenario.json` (the scenario as run).
+`summary.json → spread` says how the premise travelled: shares, comments and the longest repost chain, the
+top amplifiers and loudest critics (with agent ids for `zerkalo interview`), and per segment the share of
+people who saw it and who passed it on. A no-premise baseline has no `spread`.
 With `--seeds N` the folder describes the first seed; `summary.json → ensemble` holds the spread over
 all seeds and `replicates.json` each seed's full summary.
 
