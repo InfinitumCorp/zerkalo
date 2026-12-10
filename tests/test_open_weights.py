@@ -330,6 +330,8 @@ _SEG = {"name": "a", "share": 0.5, "description": "d", "baseline_stance": 0.1, "
     ({"share": "35%"}, lambda s: abs(s.share - 0.35) < 1e-9),
     ({"share": " 12.5 % "}, lambda s: abs(s.share - 0.125) < 1e-9),
     ({"description": None}, lambda s: s.description == ""),
+    ({"susceptibility": "60%"}, lambda s: abs(s.susceptibility - 0.6) < 1e-9),
+    ({"baseline_stance": "-20%"}, lambda s: abs(s.baseline_stance + 0.2) < 1e-9),
 ])
 def test_segment_slips_do_not_fail_the_world(patch, check):
     from zerkalo.schemas import Segment
@@ -337,7 +339,8 @@ def test_segment_slips_do_not_fail_the_world(patch, check):
     assert check(Segment(**{**_SEG, **patch}))
 
 
-@pytest.mark.parametrize("bad", [{"share": "lots"}, {"share": "%"}, {"baseline_stance": None}])
+@pytest.mark.parametrize("bad", [{"share": "lots"}, {"share": "%"}, {"baseline_stance": None},
+                                 {"susceptibility": "high"}])
 def test_segment_still_refuses_garbage(bad):
     from pydantic import ValidationError
 
