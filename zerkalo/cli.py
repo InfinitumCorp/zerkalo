@@ -1,4 +1,4 @@
-"""Command line: zerkalo run | compare | report | interview | init | settings"""
+"""Command line: zerkalo run | compare | sweep | report | interview | init | settings"""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from .settings import (
     settings_path,
 )
 from .simulation import Simulation, run_dir
+from .sweep import PARAMS, check_sweep, format_value, parse_values, sweep
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
 
@@ -194,10 +195,7 @@ async def cmd_compare(a) -> int:
     try:
         results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True), seeds=a.seeds)
     except BaseException:
-        try:  # run_dir claimed the folder up front; leave no empty one behind when nothing was saved
-            out.rmdir()
-        except OSError:
-            pass
+        _discard_if_empty(out)
         raise
     best = rank(sc, results)[0]
     print((out / "comparison.md").read_text(encoding="utf-8"))
@@ -222,6 +220,44 @@ async def cmd_compare(a) -> int:
     return 0
 
 
+async def cmd_sweep(a) -> int:
+    sc = load_scenario(a.scenario)
+    if a.rounds:
+        sc.rounds = a.rounds
+    try:
+        values = parse_values(a.param, a.values)
+        premise = check_sweep(sc, a.param, values, a.premise, a.seeds)
+    except ValueError as e:
+        print(f"sweep error: {e}", file=sys.stderr)
+        return 2
+    geo_routing_enabled(sc)
+    _check_out(a.out)
+    llm = make_llm(sc.models, a.mock, sc.random_seed)
+    out = run_dir(a.out, sc, "sweep")
+    print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Sweeping {a.param} of premise "
+          f"{premise.label!r} over {len(values)} value(s) + baseline")
+    try:
+        result = await sweep(sc, llm, out, a.param, values, label=a.premise, seeds=a.seeds,
+                             progress=lambda l: print(f"· running {l} …", flush=True))
+    except BaseException:
+        _discard_if_empty(out)
+        raise
+    print((out / "sweep.md").read_text(encoding="utf-8"))
+    announce(out, sc)
+    print(f"Best {a.param}: {format_value(result['best_value'])}  ·  {out}")
+    if failures := sum(p["llm_failures"] for p in result["points"]):
+        print(f"note: {failures} agent decisions fell back to the rule model after LLM errors", file=sys.stderr)
+    return 0
+
+
+def _discard_if_empty(out: Path) -> None:
+    """run_dir claimed the folder up front; leave no empty one behind when nothing was saved."""
+    try:
+        out.rmdir()
+    except OSError:
+        pass
+
+
 def _run_dir_problem(path: Path) -> bool:
     """Name a run folder that is missing or is a file (same message on every OS: POSIX reads
     `file/summary.json` as "Not a directory", Windows as "not found: file/summary.json")."""
@@ -241,10 +277,11 @@ def _not_found(path: Path, e: FileNotFoundError) -> None:
 
 
 def _compare_hint(path: Path) -> None:
-    """`report`/`interview` take one run folder; a compare folder holds one per variant."""
-    if (path / "comparison.md").is_file():
+    """`report`/`interview` take one run folder; a compare or sweep folder holds one per variant."""
+    kind = "compare" if (path / "comparison.md").is_file() else "sweep" if (path / "sweep.md").is_file() else None
+    if kind:
         subs = sorted(d.name for d in path.iterdir() if (d / "summary.json").is_file())
-        print(f"hint: {path} is a compare folder; pass one of its variant runs: {', '.join(subs) or '(none)'}",
+        print(f"hint: {path} is a {kind} folder; pass one of its variant runs: {', '.join(subs) or '(none)'}",
               file=sys.stderr)
     elif path.is_dir():
         # The --out folder itself (e.g. `runs`): point at its newest run.
@@ -386,6 +423,18 @@ def cmd_init(a) -> int:
     return 0
 
 
+def _attach_negative_values(argv: list[str]) -> list[str]:
+    """`--values -0.5,0.5` as `--values=-0.5,0.5`: argparse reads a list starting with a minus
+    sign as an unknown option and reports that --values got no argument."""
+    out: list[str] = []
+    for arg in argv:
+        if out and out[-1] == "--values" and arg[:1] == "-" and arg[1:2] in set("0123456789."):
+            out[-1] = f"--values={arg}"
+        else:
+            out.append(arg)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # Windows consoles (e.g. cp1251) can't print the bars/Cyrillic otherwise
         if hasattr(stream, "reconfigure"):
@@ -411,6 +460,18 @@ def main(argv: list[str] | None = None) -> int:
     _add_seeds_flag(c)
     _add_geo_flag(c)
 
+    w = sub.add_parser("sweep", help="vary one setting of a premise and chart the outcome")
+    w.add_argument("scenario")
+    w.add_argument("--param", required=True, choices=PARAMS)
+    w.add_argument("--values", required=True,
+                   help="comma-separated values and/or start:stop:step ranges, e.g. 0.05,0.1,0.2 or 0:0.4:0.1")
+    w.add_argument("--premise", help="label of the premise to vary (default: the scenario's first)")
+    w.add_argument("--out", default="runs")
+    w.add_argument("--rounds", type=_rounds)
+    w.add_argument("--mock", action="store_true")
+    _add_seeds_flag(w)
+    _add_geo_flag(w)
+
     rp = sub.add_parser("report", help="(re)write the forecast for a finished run")
     rp.add_argument("run")
     rp.add_argument("--scenario")
@@ -434,7 +495,7 @@ def main(argv: list[str] | None = None) -> int:
     n = sub.add_parser("init", help="scaffold a scenario folder")
     n.add_argument("dir")
 
-    a = p.parse_args(argv)
+    a = p.parse_args(_attach_negative_values(sys.argv[1:] if argv is None else argv))
     if a.cmd != "settings":
         set_cli_geo_override(getattr(a, "geo_routing", None))
     try:
@@ -442,7 +503,9 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_init(a)
         if a.cmd == "settings":
             return cmd_settings(a)
-        return asyncio.run({"run": cmd_run, "compare": cmd_compare, "report": cmd_report, "interview": cmd_interview}[a.cmd](a))
+        commands = {"run": cmd_run, "compare": cmd_compare, "sweep": cmd_sweep, "report": cmd_report,
+                    "interview": cmd_interview}
+        return asyncio.run(commands[a.cmd](a))
     except ZerkaloLLMError as e:
         print(f"LLM error: {e}", file=sys.stderr)
         return 1

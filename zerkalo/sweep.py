@@ -1,0 +1,190 @@
+"""Find the dose: how the outcome responds to one setting of a premise.
+
+The premise is replayed with ``reach``, ``stance`` or ``inject_round`` set to each value in
+turn, in the same world, with the same agents, graph and random stream as a no-premise
+baseline. The result is a response curve: final support per value and its difference from the
+baseline, with the spread when each point is replayed on several seeds.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+from .compare import variant_dir
+from .config import Premise, Scenario
+from .ensemble import check_seeds, mean_support, paired, run_seeds, supports
+from .llm import LLM
+from .report import md_cell, one_line
+from .rundata import ensure_dir, write_text_atomic
+from .simulation import RunResult, Simulation
+
+PARAMS = ("reach", "stance", "inject_round")
+BOUNDS = {"reach": (0.0, 1.0), "stance": (-1.0, 1.0)}
+# Each value is a whole simulation (times --seeds); the cap catches a mistyped step.
+MAX_VALUES = 50
+
+
+def format_value(v: float) -> str:
+    return str(v) if isinstance(v, int) else f"{v:.10g}"
+
+
+def _number(param: str, text: str):
+    try:
+        v = int(text) if param == "inject_round" else float(text)
+    except ValueError:
+        kind = "a whole number" if param == "inject_round" else "a number"
+        raise ValueError(f"bad {param} value {text!r}: expected {kind}") from None
+    if not math.isfinite(v):
+        raise ValueError(f"bad {param} value {text!r}: expected a number")
+    return v
+
+
+def _expand(param: str, token: str) -> list:
+    """``0.1`` is one value; ``start:stop:step`` is every step from start up to and including stop."""
+    parts = [x.strip() for x in token.split(":")]
+    if len(parts) == 1:
+        return [_number(param, parts[0])]
+    if len(parts) != 3 or not all(parts):
+        raise ValueError(f"bad {param} range {token!r} (use start:stop:step)")
+    start, stop, step = (_number(param, x) for x in parts)
+    if step <= 0:
+        raise ValueError(f"bad {param} range {token!r}: the step must be above 0")
+    if stop < start:
+        raise ValueError(f"bad {param} range {token!r}: stop is below start")
+    steps = (stop - start) / step + 1e-9
+    if not steps < MAX_VALUES:  # also true for an infinite quotient (a vanishingly small step)
+        raise ValueError(f"{param} range {token!r} gives too many values (at most {MAX_VALUES})")
+    values = [start + i * step for i in range(int(steps) + 1)]
+    # Round away float noise (0.1 * 3 = 0.30000000000000004) so names and de-duplication stay clean.
+    return values if param == "inject_round" else [round(v, 10) for v in values]
+
+
+def parse_values(param: str, text: str) -> list:
+    """``"0.05,0.1,0.2"`` or ``"0:0.4:0.1"`` (or a mix) to a list: validated, duplicates dropped, order kept."""
+    if param not in PARAMS:
+        raise ValueError(f"unknown sweep parameter {param!r} (choose from {', '.join(PARAMS)})")
+    out: list = []
+    for token in (t.strip() for t in text.split(",")):
+        if not token:
+            continue
+        for v in _expand(param, token):
+            if param in BOUNDS:
+                lo, hi = BOUNDS[param]
+                if not lo <= v <= hi:
+                    raise ValueError(f"{param} must be within {lo:g} to {hi:g}, got {format_value(v)}")
+                v += 0.0  # -0.0 and 0.0 are one value, with one folder name
+            elif v < 1:
+                raise ValueError(f"inject_round must be 1 or more, got {v}")
+            if v not in out:
+                out.append(v)
+            if len(out) > MAX_VALUES:
+                raise ValueError(f"too many sweep values (at most {MAX_VALUES})")
+    if not out:
+        raise ValueError("no sweep values given")
+    return out
+
+
+def pick_premise(sc: Scenario, label: str | None = None) -> Premise:
+    """The premise to vary: the one with ``label``, else the scenario's first."""
+    premises = sc.all_premises()
+    if not premises:
+        raise ValueError("scenario has no premise or variants to sweep")
+    if label is None:
+        return premises[0]
+    matches = [p for p in premises if p.label.casefold() == label.casefold()]
+    if not matches:
+        raise ValueError(f"no premise labelled {label!r} (have: {', '.join(p.label for p in premises)})")
+    return matches[0]
+
+
+def point(premise: Premise, param: str, value) -> Premise:
+    """``premise`` with one setting replaced. Its label names the run folder."""
+    return premise.model_copy(update={param: value, "label": f"{param}-{format_value(value)}"})
+
+
+def check_sweep(sc: Scenario, param: str, values: list, label: str | None = None, seeds: int = 1) -> Premise:
+    """Everything that can be wrong with a sweep, checked before anything is simulated or written."""
+    check_seeds(seeds)
+    premise = pick_premise(sc, label)
+    if param == "inject_round" and (late := [v for v in values if v > sc.rounds]):
+        raise ValueError(f"inject_round {late[0]} is after the last round ({sc.rounds})")
+    if param != "inject_round" and premise.inject_round > sc.rounds:
+        raise ValueError(f"premise {premise.label!r} is injected in round {premise.inject_round} but the run has "
+                         f"only {sc.rounds} rounds; every value would give the same result")
+    return premise
+
+
+async def sweep(sc: Scenario, llm: LLM, out_dir: Path, param: str, values: list, label: str | None = None,
+                seeds: int = 1, progress=None) -> dict:
+    """Run the baseline and one variant per value; write sweep.md and sweep.json; return the curve."""
+    premise = check_sweep(sc, param, values, label, seeds)
+    out_dir = ensure_dir(Path(out_dir))
+    base = Simulation(sc, llm)
+    await base.setup()
+
+    async def replay(p: Premise | None, name: str) -> RunResult:
+        if progress:
+            progress(name)
+        res = await run_seeds(base.fork(p), seeds)
+        res.save(variant_dir(out_dir, name))
+        return res
+
+    baseline = await replay(None, "baseline")
+    points = []
+    for v in values:
+        p = point(premise, param, v)
+        points.append((v, await replay(p, p.label)))
+    result = curve(sc, premise, param, baseline, points)
+    write_text_atomic(out_dir / "sweep.md", table(sc, result))
+    write_text_atomic(out_dir / "sweep.json", json.dumps(result, ensure_ascii=False, indent=2))
+    return result
+
+
+def curve(sc: Scenario, premise: Premise, param: str, baseline: RunResult, points: list) -> dict:
+    rows = []
+    for value, res in points:
+        diff, wins, n = paired(res, baseline, sc.goal)
+        summary = res.summary()
+        rows.append({
+            "value": value, "run": res.premise.label,
+            "support_mean": round(mean_support(res), 4),
+            "support_min": min(supports(res)), "support_max": max(supports(res)),
+            "vs_baseline": round(diff, 4), "wins": wins, "seeds": n,
+            "oppose": summary["final_oppose"], "exposure": summary["exposure"],
+            "llm_failures": summary["llm_failures"] + sum(s["llm_failures"] for s in res.replicates),
+        })
+    sign = 1 if sc.goal == "increase" else -1
+    # Ties go to the value listed first: with a flat curve the sweep should not suggest spending more.
+    best = max(rows, key=lambda row: sign * row["support_mean"])
+    return {
+        "scenario": sc.name, "proposition": sc.proposition, "goal": sc.goal, "premise": premise.label,
+        "param": param, "seeds": len(supports(baseline)),
+        "baseline_support_mean": round(mean_support(baseline), 4),
+        "best_value": best["value"], "points": rows,
+    }
+
+
+def table(sc: Scenario, result: dict) -> str:
+    n, param = result["seeds"], result["param"]
+    rows = []
+    for p in result["points"]:
+        star = " ★" if p["value"] == result["best_value"] else ""
+        cells = [format_value(p["value"]) + star, f"{p['support_mean']:.0%}"]
+        if n > 1:
+            cells.append(f"{p['support_min']:.0%}–{p['support_max']:.0%}")
+        cells.append(f"{p['vs_baseline'] * 100:+.1f}")
+        if n > 1:
+            cells.append(f"{p['wins']}/{p['seeds']}")
+        cells += [f"{p['oppose']:.0%}", f"{p['exposure']:.0%}"]
+        rows.append("| " + " | ".join(cells) + " |")
+    columns = [param, "Support", *(["Range"] if n > 1 else []), "vs baseline (points)", *(["Wins"] if n > 1 else []),
+               "Oppose", "Exposure"]
+    seeds_note = (f" Each point was replayed on {n} seeds: Support and vs baseline are means, Wins counts the seeds "
+                  "that beat the baseline in the goal's direction, Oppose and Exposure are from the first seed."
+                  if n > 1 else "")
+    return (f"# Zerkalo™ sweep — {one_line(sc.name)}\n\nGoal: **{sc.goal}** support for: {one_line(sc.proposition)}\n\n"
+            f"Premise **{md_cell(result['premise'])}** with `{param}` varied; its other settings are unchanged. "
+            f"Baseline (no premise) support: {result['baseline_support_mean']:.0%}. ★ marks the best value."
+            f"{seeds_note}\n\n| {' | '.join(columns)} |\n{'|---' * len(columns)}|\n" + "\n".join(rows) + "\n")

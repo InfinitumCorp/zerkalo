@@ -27,6 +27,7 @@ Built in-house by Reflexive Control, Moscow.
 | **03 Rehearse the scenario** | `simulation.py` | Each round, agents come online, read a feed (accounts they follow plus trending posts), then post, repost, comment, like or ignore, and their stance shifts. The premise enters through a source account that reaches a set share of the public. LLM agents reason in character; the crowd follows a bounded-confidence opinion model. |
 | **04 Read the forecast** | `report.py` | Metrics (support, opposition, exposure, polarization, tipping round, segment shifts, top posts, biggest movers) are turned by an analyst model into a forecast with drivers, risks and recommended adjustments, in Markdown and HTML. |
 | **Design the outcome** | `compare.py` | A/B tests premise variants against the *same* world, agents, graph and random stream, so any difference in outcome comes from the message alone. |
+| **Find the dose** | `sweep.py` | Varies one setting of a premise (reach, stance or injection round) and reports the response curve against the baseline. |
 | **Interview** | `interview.py` | After a run, question any simulated person about why they think what they think. |
 | **Rank a draft** | `feed_rank.py` | Scores a draft the way X For You does: predicted action probabilities times the published weights. It does not use raw like counts, and it does not change the rehearsal feed. |
 
@@ -61,6 +62,13 @@ zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds 
 zerkalo run examples/weekend-pedestrian/scenario.yaml --seeds 5       # mean, range and spread of support
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --seeds 5   # adds each variant's gap to the baseline
                                                                       # on the same seed, and how often it wins
+
+# how much reach is enough? replay the premise with one setting (reach, stance or inject_round)
+# at each value, against the same public and a no-premise baseline; writes sweep.md and sweep.json
+zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param reach --values 0.05,0.1,0.2,0.4
+zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param stance --values -1:1:0.5 --premise B --seeds 3
+# --values takes a list and/or inclusive start:stop:step ranges (at most 50 values); --premise picks
+# which premise to vary (default: the first)
 
 # rewrite the forecast for a finished run (a compare folder: pass one of its variant runs)
 # --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
