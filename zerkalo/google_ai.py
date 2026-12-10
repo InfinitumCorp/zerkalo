@@ -203,7 +203,9 @@ class GoogleRouter:
             return self._cache[1]
         try:
             data = self._get(MODELS_URL, {"x-goog-api-key": self.key})
-            models = list(data.get("models", []))
+            raw = data.get("models") if isinstance(data, dict) else None
+            # Only model objects: a stray string or null in the list crashed ranking outside any handler.
+            models = [m for m in raw if isinstance(m, dict)] if isinstance(raw, list) else []
         except Exception:  # noqa: BLE001 - list failure is non-fatal; use static fallback
             models = []
         # A failed or empty listing is cached for a minute too: otherwise every call where Google is
@@ -301,6 +303,8 @@ class GoogleLLM:
             return None
         msg = choices[0].get("message")
         text = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(text, list):  # content-parts form: [{"type": "text", "text": "..."}], not its repr
+            text = "".join(p["text"] for p in text if isinstance(p, dict) and isinstance(p.get("text"), str))
         return None if text is None else strip_thoughts(str(text))
 
     async def structured(self, system, prompt, schema, *, role, hint=None):
