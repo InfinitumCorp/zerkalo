@@ -153,7 +153,9 @@ def fam_match(model_id: str, fam: str) -> bool:
 def rank_models(listing: list[dict], tier: str) -> list[str]:
     ids = []
     for m in listing:
-        if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+        methods = m.get("supportedGenerationMethods")
+        # A number or null here raised TypeError outside any handler; only a real list counts.
+        if not isinstance(methods, list) or "generateContent" not in methods:
             continue
         mid = str(m.get("name", "")).removeprefix("models/")
         if mid and not _EXCLUDE.search(mid):

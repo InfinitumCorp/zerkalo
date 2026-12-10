@@ -291,6 +291,10 @@ def test_odd_model_listing_and_content_parts():
     r = GoogleRouter(key="k", get=lambda u, h: {"models": ["gemini-x", None, {"name": "models/gemini-2.5-flash",
                                                                                "supportedGenerationMethods": ["generateContent"]}]})
     assert r.candidates("fast") == ["gemini-2.5-flash"]  # strays in the list used to crash ranking
+    r = GoogleRouter(key="k", get=lambda u, h: {"models": [{"name": "models/gemini-odd", "supportedGenerationMethods": 5},
+                                                           {"name": "models/gemini-2.5-flash",
+                                                            "supportedGenerationMethods": ["generateContent"]}]})
+    assert r.candidates("fast") == ["gemini-2.5-flash"]  # a non-list methods field raised TypeError
     r = GoogleRouter(key="k", get=lambda u, h: ["not", "an", "object"])
     assert r.candidates("fast")  # falls back to the static list
     parts = {"choices": [{"message": {"content": [{"type": "text", "text": "hi "}, {"type": "text", "text": "there"}]}}]}
