@@ -328,6 +328,7 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
         # A non-finite stance from a model is noise, not a signal: keep the current view.
         a.stance = clamp(act.new_stance) if math.isfinite(act.new_stance) else old
         target = posts[act.target_post_id] if act.target_post_id is not None and 0 <= act.target_post_id < len(posts) else None
+        done = act.action
         if act.action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))
             posts[-1].root = posts[-1].id
@@ -342,11 +343,15 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
                               root=target.root))
         elif act.action == "like" and target:
             target.likes += 1
-        if act.action != "ignore" or abs(a.stance - old) > 0.05:
+        else:
+            # Nothing happened (a post with no text, a like/repost/comment whose target was not in
+            # the feed): remembering "you like" would tell the model, and the interview, it did.
+            done = "ignore"
+        if done != "ignore" or abs(a.stance - old) > 0.05:
             # Only actions that act on a post name it: a `post` or `ignore` carrying a stray
             # target_post_id must not be remembered (and replayed to the model) as "you post post [3]".
-            on_target = target is not None and act.action in ("repost", "comment", "like")
-            what = f"you {act.action}" + (f" post [{target.id}] by {target.author_name}" if on_target else "")
+            on_target = target is not None and done in ("repost", "comment", "like")
+            what = f"you {done}" + (f" post [{target.id}] by {target.author_name}" if on_target else "")
             a.remember(f"round {r}: {what}; stance {old:+.2f} → {a.stance:+.2f}" + (f" ({act.reasoning})" if act.reasoning else ""))
 
     def _snapshot(self, r: int, posts: list[Post], exposed: set[int]) -> dict:

@@ -810,6 +810,27 @@ def test_memory_names_a_post_only_for_actions_on_it():
     assert "you like post [0] by Ivan" in a.memory[-1]
 
 
+def test_memory_does_not_claim_an_action_that_did_not_happen():
+    from zerkalo.schemas import AgentAction
+    from zerkalo.simulation import Post
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    a = sim.agents[0]
+    a.stance, a.memory = 0.1, []
+    posts = [Post(0, 1, 99, "Ivan", "post", "hello", 0.5)]
+    # No text, no target: no post is made and the likes stay at 0, so nothing is remembered.
+    for act in (AgentAction(action="post", target_post_id=None, text=None, new_stance=0.1, reasoning=""),
+                AgentAction(action="like", target_post_id=None, text=None, new_stance=0.1, reasoning=""),
+                AgentAction(action="repost", target_post_id=None, text=None, new_stance=0.1, reasoning=""),
+                AgentAction(action="comment", target_post_id=0, text=None, new_stance=0.1, reasoning="")):
+        sim._apply(a, act, posts, 2, {})
+    assert a.memory == [] and len(posts) == 1 and posts[0].likes == posts[0].comments == 0
+    # A real stance move is still remembered, but as what happened, not as a like.
+    sim._apply(a, AgentAction(action="like", target_post_id=None, text=None, new_stance=0.5, reasoning="r"), posts, 3, {})
+    assert a.memory == ["round 3: you ignore; stance +0.10 → +0.50 (r)"]
+
+
 def test_compare_rejects_label_comparison_md_before_running(tmp_path):
     sc = small()
     sc.n_agents, sc.rounds = 12, 1
