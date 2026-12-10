@@ -57,13 +57,16 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml
 # A/B test every premise in the scenario, plus a no-premise baseline
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run
 
-# question an agent from a finished run
+# rewrite the forecast for a finished run (a compare folder: pass one of its variant runs)
+zerkalo report runs/<run-dir>
+
+# question an agent from a finished run (--ask for one question instead of a chat)
 zerkalo interview runs/<run-dir> --agent 3
 ```
 
-Each run writes a folder containing `report.html`, `report.md`, `summary.json`, `timeline.json`,
-`agents.json` (personas, final stance, memory), `posts.jsonl` (every post, repost and comment) and
-`world.json`.
+Each run writes a folder containing `report.html`, `report.md`, `forecast.json` (the analyst's
+forecast), `summary.json`, `timeline.json`, `agents.json` (personas, final stance, memory),
+`posts.jsonl` (every post, repost and comment), `world.json` and `scenario.json` (the scenario as run).
 
 ## Scenario file
 
