@@ -122,3 +122,11 @@ class ForecastReport(_ModelOutput):
     risks: list[str]
     recommended_adjustments: list[str]
     narrative: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _lenient(cls, data: Any) -> Any:
+        """A confidence of "Medium" / "High." from a JSON-mode model failed the whole analyst report over one word."""
+        if isinstance(data, dict) and isinstance(data.get("confidence"), str):
+            data = {**data, "confidence": data["confidence"].strip().strip(".!").lower()}
+        return data

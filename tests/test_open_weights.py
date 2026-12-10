@@ -284,3 +284,13 @@ def test_agent_action_still_refuses_real_garbage(bad):
     llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
     with pytest.raises(ZerkaloLLMError):
         run(llm.structured("s", "p", AgentAction, role="agent"))
+
+
+@pytest.mark.parametrize("conf", ["Medium", " HIGH. ", "low"])
+def test_forecast_confidence_case_slip_is_accepted(conf):
+    from zerkalo.schemas import ForecastReport
+
+    raw = {"headline": "h", "predicted_outcome": "p", "confidence": conf, "key_drivers": [], "resistant_groups": [],
+           "tipping_points": [], "risks": [], "recommended_adjustments": [], "narrative": "n"}
+    llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
+    assert run(llm.structured("s", "p", ForecastReport, role="analyst")).confidence == conf.strip(" .").lower()
