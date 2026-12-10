@@ -360,7 +360,8 @@ def test_markdown_tables_survive_pipes_and_newlines(tmp_path):
     sc.proposition = "Close the street | on weekends\nfor good"
     sc.premise = Premise(label="P", text="Line one\n\nline | two")
     run(compare(sc, MockLLM(), tmp_path / "cmp"))
-    rows = [l for l in (tmp_path / "cmp" / "comparison.md").read_text(encoding="utf-8").splitlines() if l.startswith("| ")]
+    ranking = (tmp_path / "cmp" / "comparison.md").read_text(encoding="utf-8").split("## By segment")[0]
+    rows = [l for l in ranking.splitlines() if l.startswith("| ")]
     assert len(rows) >= 3 and all(r.replace(r"\|", "").count("|") == 9 for r in rows)
     out = tmp_path / "cmp" / "P"
     assert main(["report", str(out), "--mock"]) == 0

@@ -106,7 +106,7 @@ def test_compare_with_seeds_ranks_by_mean_and_shows_spread(tmp_path):
     assert "| Support (mean) | Range | vs baseline | Wins |" in md
     assert "replayed on 3 seeds" in md
     header = next(line for line in md.splitlines() if line.startswith("| Rank"))
-    for line in md.splitlines():
+    for line in md.split("## By segment")[0].splitlines():
         if line.startswith("|"):
             assert line.count("|") == header.count("|")
     assert (tmp_path / "baseline" / "replicates.json").is_file()

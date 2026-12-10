@@ -61,6 +61,9 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml
 # A/B test every premise in the scenario, plus a no-premise baseline
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run
 
+# compare writes comparison.md (ranking, then which variant moves each segment furthest) and the same
+# numbers, plus each variant's spread, as comparison.json
+
 # is the difference real or luck? replay on several random seeds (same world and public)
 zerkalo run examples/weekend-pedestrian/scenario.yaml --seeds 5       # mean, range and spread of support
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --seeds 5   # adds each variant's gap to the baseline

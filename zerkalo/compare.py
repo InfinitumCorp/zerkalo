@@ -4,16 +4,20 @@ Every variant runs in the same world, with the same agents, graph and random str
 (common random numbers), so differences in outcome come from the premise alone.
 With seeds > 1 every variant is replayed on the same further seeds, ranked by mean support and
 shown with its min-max range and its paired difference against the baseline.
+Writes comparison.md (the ranking, then how far each variant moved each segment) and the same
+numbers as comparison.json.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import statistics
 import unicodedata
 from pathlib import Path
 
 from .config import Scenario
-from .ensemble import check_seeds, mean_support, paired, run_seeds, supports
+from .ensemble import check_seeds, mean_support, paired, run_seeds, supports, total_failures
 from .llm import LLM
 from .report import md_cell, one_line
 from .rundata import write_text_atomic
@@ -59,9 +63,10 @@ def check_labels(sc: Scenario, out_dir: Path, include_baseline: bool = True) -> 
         raise ValueError("premise labels must be unique (ignoring case); two variants would overwrite one run folder")
     if include_baseline and "baseline" in {_folder_key(x) for x in labels}:
         raise ValueError("premise label 'baseline' is reserved for the no-premise run; rename that variant")
-    if "comparison.md" in {_folder_key(x) for x in labels}:
-        # That variant's folder would take the name of the table compare writes after every (paid) run.
-        raise ValueError("premise label 'comparison.md' is reserved for the comparison table; rename that variant")
+    for name in ("comparison.md", "comparison.json"):
+        # That variant's folder would take the name of a file compare writes after every (paid) run.
+        if name in {_folder_key(x) for x in labels}:
+            raise ValueError(f"premise label '{name}' is reserved for the comparison table; rename that variant")
     for label in labels:
         variant_dir(Path(out_dir), label)
 
@@ -83,6 +88,7 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
         res.save(dest)
         results.append(res)
     write_text_atomic(out_dir / "comparison.md", table(sc, results))
+    write_text_atomic(out_dir / "comparison.json", json.dumps(as_data(sc, results), ensure_ascii=False, indent=2))
     return results
 
 
@@ -90,6 +96,71 @@ def rank(sc: Scenario, results: list[RunResult]) -> list[RunResult]:
     """Best first by final support (the mean over seeds, when replayed) in the goal's direction."""
     sign = 1 if sc.goal == "increase" else -1
     return sorted(results, key=lambda r: sign * mean_support(r), reverse=True)
+
+
+def _label(r: RunResult) -> str:
+    return r.premise.label if r.premise else "baseline"
+
+
+def segment_shifts(r: RunResult) -> dict[str, float]:
+    """How far each segment's mean stance moved (final minus initial), averaged over the seeds."""
+    shifts: dict[str, list[float]] = {}
+    for summary in (r.summary(), *r.replicates):
+        for name, seg in summary["segments"].items():
+            shifts.setdefault(name, []).append(seg["final"] - seg["initial"])
+    return {name: round(statistics.fmean(v), 4) for name, v in shifts.items()}
+
+
+def as_data(sc: Scenario, results: list[RunResult]) -> dict:
+    """The comparison as data (comparison.json): variants best first."""
+    baseline = next((r for r in results if r.premise is None), None)
+    variants = []
+    for i, r in enumerate(rank(sc, results), 1):
+        s = r.summary()
+        row = {
+            "rank": i, "label": _label(r), "premise": s["premise"],
+            "support_mean": round(mean_support(r), 4),
+            "support_min": min(supports(r)), "support_max": max(supports(r)),
+            "support_delta": round(mean_support(r) - s["baseline_support"], 4),
+            "oppose": s["final_oppose"], "exposure": s["exposure"], "polarization": s["final_polarization"],
+            "llm_failures": total_failures(r),
+            "segment_shifts": segment_shifts(r),
+        }
+        if baseline and r is not baseline:
+            diff, wins, _ = paired(r, baseline, sc.goal)
+            row |= {"vs_baseline": round(diff, 4), "wins": wins}
+        if r.spread:
+            row["spread"] = r.spread
+        variants.append(row)
+    return {
+        "scenario": sc.name, "proposition": sc.proposition, "goal": sc.goal,
+        "seeds": max((len(supports(r)) for r in results), default=1),
+        "best": variants[0]["label"] if variants else None,
+        "variants": variants,
+    }
+
+
+def segment_table(sc: Scenario, results: list[RunResult]) -> str:
+    """Which message moves whom: mean stance shift per segment (rows) and variant (columns)."""
+    ranked = rank(sc, results)
+    shifts = [segment_shifts(r) for r in ranked]
+    names = list(dict.fromkeys(name for s in shifts for name in s))
+    if len(ranked) < 2 or not names:
+        return ""
+    sign = 1 if sc.goal == "increase" else -1
+    rows = []
+    for name in names:
+        values = [s.get(name) for s in shifts]
+        shown = ["—" if v is None else f"{v:+.2f}" for v in values]
+        # Star the variant that moved this segment furthest toward the goal, unless the printed numbers tie.
+        top = max((i for i, v in enumerate(values) if v is not None), key=lambda i: sign * values[i])
+        if shown.count(shown[top]) == 1:
+            shown[top] += " ★"
+        rows.append("| " + " | ".join([md_cell(name), *shown]) + " |")
+    columns = ["Segment", *(md_cell(_label(r)) for r in ranked)]
+    return ("\n## By segment\n\nChange in mean stance (-1 against to +1 for) from the first round to the last. "
+            "★ marks the variant that moved the segment furthest toward the goal.\n\n"
+            f"| {' | '.join(columns)} |\n{'|---' * len(columns)}|\n" + "\n".join(rows) + "\n")
 
 
 def table(sc: Scenario, results: list[RunResult]) -> str:
@@ -105,7 +176,7 @@ def table(sc: Scenario, results: list[RunResult]) -> str:
     rows = []
     for i, r in enumerate(rank(sc, results), 1):
         s = r.summary()
-        label = r.premise.label if r.premise else "baseline"
+        label = _label(r)
         text = (r.premise.text[:70] + "…") if r.premise and len(r.premise.text) > 70 else (r.premise.text if r.premise else "—")
         cells = [str(i), label, f"{mean_support(r):.0%}"]
         if seeds > 1:
@@ -128,4 +199,5 @@ def table(sc: Scenario, results: list[RunResult]) -> str:
                      "seeds where the variant beat the baseline in the goal's direction.\n")
         note += "\n"
     return (f"# Zerkalo™ comparison — {one_line(sc.name)}\n\nGoal: **{sc.goal}** support for: {one_line(sc.proposition)}\n\n"
-            f"{note}| {' | '.join(columns)} |\n{'|---' * len(columns)}|\n" + "\n".join(rows) + "\n")
+            f"{note}| {' | '.join(columns)} |\n{'|---' * len(columns)}|\n" + "\n".join(rows) + "\n"
+            + segment_table(sc, results))
