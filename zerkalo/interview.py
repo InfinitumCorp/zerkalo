@@ -47,22 +47,30 @@ def system_for(agent: dict, proposition: str) -> str:
 MAX_EXCHANGES = 20
 
 
-async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM, agent: dict | None = None) -> str:
+def load_proposition(run_path: Path) -> str:
+    """The debated proposition from the run's scenario.json (needed for every answer)."""
+    path = run_path / "scenario.json"
+    sc = read_json(path, dict)
+    if not isinstance(sc.get("proposition"), str) or not sc["proposition"].strip():
+        raise RunDataError(f"{path} is missing: proposition")
+    return sc["proposition"]
+
+
+async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM, agent: dict | None = None,
+              proposition: str | None = None) -> str:
     # An interactive session passes the agent it already loaded: agents.json for a large
     # public is tens of MB and would otherwise be parsed again for every question.
     if agent is None:
         agent = load_agent(run_path, agent_id)
-    path = run_path / "scenario.json"
-    sc = read_json(path, dict)
-    if not isinstance(sc.get("proposition"), str):
-        raise RunDataError(f"{path} is missing: proposition")
+    if proposition is None:
+        proposition = load_proposition(run_path)
     # A long interactive session would resend every earlier exchange each turn; keep the
     # last MAX_EXCHANGES. History alternates user/assistant and ends on the new question,
     # so an odd-length tail still starts with a user turn.
     # Scrubbed: a terminal that could not decode a pasted byte hands input() a lone surrogate
     # (surrogateescape), which no UTF-8 request body can carry; every later turn would fail too.
     recent = scrub(history[-(2 * MAX_EXCHANGES - 1):])
-    reply = await llm.text(scrub(system_for(agent, sc["proposition"])), recent, role="analyst",
+    reply = await llm.text(scrub(system_for(agent, proposition)), recent, role="analyst",
                            hint={"name": agent["name"], "stance": agent["stance"]})
     # Free text skips the schemas' scrub; a lone surrogate would break the next turn's request.
     return scrub(reply)

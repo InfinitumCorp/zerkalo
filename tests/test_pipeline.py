@@ -622,7 +622,7 @@ def test_interactive_interview_survives_one_failed_answer(tmp_path, monkeypatch,
     monkeypatch.setattr("builtins.input", lambda *_: next(questions))
     seen = []
 
-    async def flaky(path, agent_id, history, llm, agent=None):
+    async def flaky(path, agent_id, history, llm, agent=None, proposition=None):
         seen.append([m["content"] for m in history])
         if len(seen) == 1:
             raise ZerkaloLLMError("rate limited")
@@ -1046,3 +1046,19 @@ def test_interview_on_a_folder_that_is_not_a_run_names_the_missing_file(tmp_path
     rc = main(["interview", str(tmp_path), "--agent", "1", "--ask", "hi", "--mock"])
     assert rc == 2
     assert "agents.json" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("content", [None, "{bad", "[]", "{}", '{"proposition": "  "}'])
+def test_interview_checks_scenario_json_before_the_prompt_opens(tmp_path, monkeypatch, capsys, content):
+    res = run(Simulation(small(), MockLLM()).run())
+    out = res.save(tmp_path / "r1")
+    if content is None:
+        (out / "scenario.json").unlink()
+    else:
+        (out / "scenario.json").write_text(content, encoding="utf-8")
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda *a: asked.append(1) or "hi")
+    rc = main(["interview", str(out), "--agent", "0", "--mock"])
+    captured = capsys.readouterr()
+    assert rc == 2 and not asked  # refused before asking the user to type anything
+    assert "scenario.json" in captured.err and "Interviewing" not in captured.out

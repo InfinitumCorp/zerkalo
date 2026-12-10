@@ -13,7 +13,7 @@ from . import __version__
 from .compare import check_labels, compare, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .geo import announce, annotate_saved_run
-from .interview import ask, load_agent
+from .interview import ask, load_agent, load_proposition
 from .llm import ZerkaloLLMError, make_llm
 from .report import generate
 from .rundata import RunDataError, ensure_dir
@@ -265,6 +265,9 @@ async def cmd_interview(a) -> int:
     llm = make_llm(_saved_models(path), a.mock)
     try:
         agent = load_agent(path, a.agent)
+        # Checked before the prompt opens: a damaged scenario.json would otherwise end the
+        # session only after the first question was typed.
+        proposition = load_proposition(path)
     except FileNotFoundError as e:
         # Name the missing file: a folder that exists but is not a run read as "not found: <folder>".
         print(f"not found: {e.filename or path}", file=sys.stderr)
@@ -286,7 +289,7 @@ async def cmd_interview(a) -> int:
             break
         history.append({"role": "user", "content": q})
         try:
-            reply = await ask(path, a.agent, history, llm, agent)
+            reply = await ask(path, a.agent, history, llm, agent, proposition)
         except ZerkaloLLMError as e:
             history.pop()  # unanswered: don't leave a dangling user turn in the conversation
             if one_shot:
