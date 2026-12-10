@@ -170,7 +170,14 @@ async def cmd_compare(a) -> int:
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     out = run_dir(a.out, sc, "compare")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
-    results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True))
+    try:
+        results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True))
+    except BaseException:
+        try:  # run_dir claimed the folder up front; leave no empty one behind when nothing was saved
+            out.rmdir()
+        except OSError:
+            pass
+        raise
     best = rank(sc, results)[0]
     print((out / "comparison.md").read_text(encoding="utf-8"))
     failed: list[Path] = []

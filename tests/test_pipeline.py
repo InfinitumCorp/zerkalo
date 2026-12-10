@@ -468,9 +468,9 @@ def test_run_dir_is_unique_bounded_and_never_blank(tmp_path, monkeypatch):
     monkeypatch.setattr(simulation, "datetime", Frozen)
     sc = small()
     first = run_dir(tmp_path, sc)
-    first.mkdir()
+    assert first.is_dir()  # claimed on return: a second process cannot pick the same name
     second = run_dir(tmp_path, sc)  # same second: must not reuse the folder
-    assert second != first and second.name == first.name + "-2"
+    assert second != first and second.name == first.name + "-2" and second.is_dir()
     sc.name = "   "
     assert run_dir(tmp_path, sc).name.endswith("-run")
     sc.name = "x" * 500 + " / ?"
@@ -875,3 +875,14 @@ def test_load_agent_ignores_boolean_id(tmp_path):
     (tmp_path / "agents.json").write_text(_json.dumps([{**agent, "id": True}, {**agent, "id": 1, "name": "B"}]),
                                          encoding="utf-8")
     assert load_agent(tmp_path, 1)["name"] == "B"
+
+
+def test_failed_compare_leaves_no_empty_run_folder(tmp_path, monkeypatch):
+    from zerkalo import cli
+    from zerkalo.llm import ZerkaloLLMError
+
+    async def boom(*a, **k):
+        raise ZerkaloLLMError("rate limited")
+    monkeypatch.setattr(cli, "compare", boom)
+    assert main(["compare", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path)]) == 1
+    assert list(tmp_path.iterdir()) == []  # the claimed folder is released when nothing was saved

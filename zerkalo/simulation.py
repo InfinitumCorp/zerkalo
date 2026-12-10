@@ -391,8 +391,14 @@ def run_dir(base: str | Path, scenario: Scenario, label: str = "") -> Path:
     # Long names would push run files past Windows path limits; blank ones leave a bare stamp.
     slug = slug[:60].strip("-") or "run"
     stem = f"{stamp}-{slug}{'-' + label if label else ''}"
-    # Two runs of one scenario in the same second must not overwrite each other.
+    # Two runs of one scenario in the same second must not overwrite each other. The folder is
+    # claimed by creating it (mkdir fails if it exists), so two processes that both saw the name
+    # free cannot end up writing into one folder.
+    Path(base).mkdir(parents=True, exist_ok=True)
     path, k = Path(base) / stem, 2
-    while path.exists():
-        path, k = Path(base) / f"{stem}-{k}", k + 1
-    return path
+    while True:
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            path, k = Path(base) / f"{stem}-{k}", k + 1
