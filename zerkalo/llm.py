@@ -265,9 +265,9 @@ class OpenWeightsLLM:
 
     @staticmethod
     def _answer(text: Any) -> str:
-        import re
+        from .google_ai import strip_thoughts  # also drops leading <thought> blocks and an unclosed one
 
-        return re.sub(r"<think>[\s\S]*?</think>", "", "" if text is None else str(text)).strip()
+        return strip_thoughts("" if text is None else str(text))
 
     async def structured(self, system, prompt, schema, *, role, hint=None):
         model = self._cfg(role)

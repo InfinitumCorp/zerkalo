@@ -71,12 +71,15 @@ class GoogleAPIError(RuntimeError):
 
 
 _THOUGHT = re.compile(r"^\s*<(thought|think)>[\s\S]*?</\1>\s*", re.I)
+_OPEN_THOUGHT = re.compile(r"^\s*<(thought|think)>", re.I)
 
 
 def strip_thoughts(text: str) -> str:
     """Drop leading <thought>/<think> blocks (Gemma 4 emits one first); then any <think> block."""
     while (m := _THOUGHT.match(text)):
         text = text[m.end():]
+    if _OPEN_THOUGHT.match(text):  # never closed: the budget ran out mid-thought, so there is no answer
+        return ""
     return re.sub(r"<think>[\s\S]*?</think>", "", text).strip()
 
 
