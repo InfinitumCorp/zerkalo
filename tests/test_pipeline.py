@@ -1096,3 +1096,35 @@ def test_report_and_interview_name_a_missing_run_folder_or_a_file(tmp_path, caps
     for argv in (["report", str(f), "--mock"], ["interview", str(f), "--agent", "0", "--ask", "hi", "--mock"]):
         assert main(argv) == 2
         assert f"not a run folder (it is a file): {f}" in capsys.readouterr().err
+
+
+def test_feed_by_author_index_matches_a_scan_of_every_recent_post():
+    import random as _random
+
+    from zerkalo.simulation import SOURCE_ID, Post, _by_author
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    rng = _random.Random(3)
+    ids = [a.id for a in sim.agents] + [SOURCE_ID]
+    posts = [Post(i, rng.randint(1, 4), rng.choice(ids), "x", "post", "t", 0.0, likes=rng.randint(0, 3),
+                  premise=rng.random() < 0.1) for i in range(400)]
+    hot = sorted(posts, key=lambda p: p.engagement, reverse=True)
+    src = {a.id for a in sim.agents[::3]}
+
+    def scan(a):  # the pre-index feed: every recent post checked for every agent
+        follows = set(sim.graph.successors(a.id))
+        mine = [p for p in posts if p.author != a.id and (p.author in follows or (p.author == SOURCE_ID and a.id in src))]
+        trending = [p for p in hot if p.author != a.id and (p.author != SOURCE_ID or p.engagement > 0 or a.id in src)][:2]
+        seen, feed = set(), []
+        for p in sorted(mine, key=lambda p: (p.round, p.engagement), reverse=True)[:6] + trending:
+            if p.id not in seen:
+                seen.add(p.id)
+                feed.append(p)
+        return [p.id for p in feed]
+
+    index = _by_author(posts)
+    for a in sim.agents:
+        want = scan(a)
+        assert [p.id for p in sim._feed(a, posts, src, sim.graph, hot, index)] == want
+        assert [p.id for p in sim._feed(a, posts, src, sim.graph, hot)] == want

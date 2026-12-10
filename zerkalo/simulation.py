@@ -201,7 +201,8 @@ class Simulation:
             # Every feed this round reads the same posts: window and rank them once, not per agent.
             recent = [p for p in posts if p.round >= r - 3]
             hot = sorted(recent, key=lambda p: p.engagement, reverse=True)
-            feeds = {a.id: self._feed(a, recent, source_followers, g, hot) for a in active}
+            by_author = _by_author(recent)
+            feeds = {a.id: self._feed(a, recent, source_followers, g, hot, by_author) for a in active}
             for a in active:
                 if any(p.premise for p in feeds[a.id]):
                     exposed.add(a.id)
@@ -232,11 +233,19 @@ class Simulation:
         return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures)
 
     # ---------------------------------------------------------------------------
-    def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post]) -> list[Post]:
-        """``recent``: this round's window of posts; ``hot``: the same posts by engagement (stable sort)."""
-        follows = set(g.successors(a.id))
+    def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post],
+              by_author: dict[int, list[Post]] | None = None) -> list[Post]:
+        """``recent``: this round's window of posts; ``hot``: the same posts by engagement (stable sort);
+        ``by_author``: the same posts grouped by author (built from ``recent`` when not given)."""
+        if by_author is None:
+            by_author = _by_author(recent)
         sees_source = a.id in src
-        mine = [p for p in recent if p.author != a.id and (p.author in follows or (p.author == SOURCE_ID and sees_source))]
+        # Only the accounts this agent follows (plus the source, if it follows it): scanning every
+        # recent post for every active agent made a large public's rounds quadratic. Sorted by id,
+        # this is the order a scan of ``recent`` gave, so the stable sort below picks the same posts.
+        authors = set(g.successors(a.id)) | ({SOURCE_ID} if sees_source else set())
+        authors.discard(a.id)
+        mine = sorted((p for au in authors for p in by_author.get(au, ())), key=lambda p: p.id)
         # Dropping one's own posts from a stable sort keeps the order sorting the rest would give.
         # The source's post trends only once someone has engaged with it. Otherwise, in a round with
         # few posts (inject_round 1), the unengaged premise filled everyone's trending slot and the
@@ -373,6 +382,13 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
             "exposed": round(len(exposed) / n, 4),
             "segments": {k: round(statistics.fmean(v), 4) for k, v in segs.items()},
         }
+
+
+def _by_author(posts: list[Post]) -> dict[int, list[Post]]:
+    out: dict[int, list[Post]] = {}
+    for p in posts:
+        out.setdefault(p.author, []).append(p)
+    return out
 
 
 def chain_usage(llm) -> dict[str, int]:
