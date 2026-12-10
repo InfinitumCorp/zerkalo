@@ -202,6 +202,8 @@ def _choice_text(out: dict) -> str:
         raise ZerkaloLLMError(f"model server returned no choices: {str(out)[:200]}")
     msg = choices[0].get("message")
     content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, list):  # content-parts form: [{"type": "text", "text": "..."}], not its repr
+        content = "".join(p["text"] for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
     if content is None:
         raise ZerkaloLLMError(f"model server returned no message content: {str(out)[:200]}")
     return str(content)

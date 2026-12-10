@@ -245,3 +245,15 @@ def test_redirect_to_another_origin_drops_the_api_key():
         for s in (a, b):
             s.shutdown()
             s.server_close()
+
+
+def test_content_parts_reply_is_joined_text_not_a_list_repr():
+    # Some OpenAI-compatible servers answer in content-parts form; str() of the list was
+    # shown as the interview reply ("[{'type': 'text', ...}]") and broke structured parsing.
+    parts = [{"type": "text", "text": "{\"headline\": "}, {"type": "image_url"}, {"type": "text", "text": "\"ok\"}"}]
+    llm = make([], lambda b: {"choices": [{"message": {"content": parts}}]})
+    assert run(llm.text("s", [], role="agent")) == "{\"headline\": \"ok\"}"
+    assert run(llm.structured("s", "p", Note, role="agent")).headline == "ok"
+    llm = make([], lambda b: {"choices": [{"message": {"content": [{"type": "image_url"}]}}]})
+    with pytest.raises(ZerkaloLLMError, match="empty"):
+        run(llm.text("s", [], role="agent"))
