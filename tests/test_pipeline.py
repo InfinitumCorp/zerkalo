@@ -1039,3 +1039,9 @@ def test_out_or_init_on_a_file_reports_the_file_not_a_windows_error(tmp_path, ca
         err = capsys.readouterr().err
         assert f"file error: {blocker}: a file is in the way of this folder" in err
     assert blocker.read_text() == "x"
+
+
+def test_interview_on_a_folder_that_is_not_a_run_names_the_missing_file(tmp_path, capsys):
+    rc = main(["interview", str(tmp_path), "--agent", "1", "--ask", "hi", "--mock"])
+    assert rc == 2
+    assert "agents.json" in capsys.readouterr().err

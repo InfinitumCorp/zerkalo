@@ -265,8 +265,9 @@ async def cmd_interview(a) -> int:
     llm = make_llm(_saved_models(path), a.mock)
     try:
         agent = load_agent(path, a.agent)
-    except FileNotFoundError:
-        print(f"not found: {path}", file=sys.stderr)
+    except FileNotFoundError as e:
+        # Name the missing file: a folder that exists but is not a run read as "not found: <folder>".
+        print(f"not found: {e.filename or path}", file=sys.stderr)
         _compare_hint(path)
         return 2
     except KeyError as e:
