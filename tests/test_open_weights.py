@@ -401,3 +401,31 @@ def test_agent_action_word_stance_still_refused():
     llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
     with pytest.raises(ZerkaloLLMError):
         run(llm.structured("s", "p", AgentAction, role="agent"))
+
+
+def test_agent_action_missing_optional_keys_are_filled():
+    """A "like" with no text/reasoning keys is a complete decision; the schema still lists them as required."""
+    raw = {"action": "like", "target_post_id": 2, "new_stance": 0.1}
+    llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
+    act = run(llm.structured("s", "p", AgentAction, role="agent"))
+    assert (act.target_post_id, act.text, act.reasoning) == (2, None, "")
+    assert {"target_post_id", "text", "reasoning"} <= set(AgentAction.model_json_schema()["required"])
+
+
+def test_agent_action_numeric_text_and_names_become_text():
+    from zerkalo.schemas import Segment, Stakeholder
+
+    assert AgentAction.model_validate({"action": "post", "text": 42, "new_stance": 0}).text == "42"
+    assert Stakeholder.model_validate({"name": 2024, "role": "", "likely_position": ""}).name == "2024"
+    seg = {"name": 18, "share": 0.5, "description": "", "baseline_stance": 0, "susceptibility": 0.5}
+    assert Segment.model_validate(seg).name == "18"
+
+
+@pytest.mark.parametrize("raw", [{"action": "post", "text": True, "new_stance": 0},
+                                 {"action": "like", "target_post_id": 2},
+                                 {"name": True, "role": "", "likely_position": ""}])
+def test_missing_stance_and_boolean_text_still_refused(raw):
+    from zerkalo.schemas import Stakeholder
+
+    with pytest.raises(Exception):
+        (Stakeholder if "name" in raw else AgentAction).model_validate(raw)

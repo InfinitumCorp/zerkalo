@@ -71,6 +71,14 @@ def _percents(data: dict, keys: tuple[str, ...]) -> None:
                 data[key] = float(m.group(1)) / 100
 
 
+def _numtext(data: dict, keys: tuple[str, ...]) -> None:
+    """In place: a text field given as a bare number becomes its text; booleans and other types are left to fail."""
+    for key in keys:
+        v = data.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            data[key] = str(v)
+
+
 class Stakeholder(_ModelOutput):
     name: str
     role: str
@@ -82,6 +90,7 @@ class Stakeholder(_ModelOutput):
         """A stakeholder with an unknown (null) role or position failed the whole world model."""
         if isinstance(data, dict):
             data = {**data, **{k: "" for k in ("role", "likely_position") if k in data and data[k] is None}}
+            _numtext(data, ("name",))  # a stakeholder named 2024 (a year, a law number)
         return data
 
 
@@ -101,6 +110,7 @@ class Segment(_ModelOutput):
             return data
         data = dict(data)
         _percents(data, ("share", "baseline_stance", "susceptibility"))
+        _numtext(data, ("name",))  # a segment named 18 (an age band) failed the whole world model
         if "description" in data and data["description"] is None:
             data["description"] = ""
         return data
@@ -187,6 +197,13 @@ class AgentAction(_ModelOutput):
             data["target_post_id"] = None if t.lower() in ("", "null", "none") else t
         if "reasoning" in data and data["reasoning"] is None:
             data["reasoning"] = ""
+        # A "like" without a "text" key, or a "post" without a target, is complete: fill the keys here
+        # (not as field defaults) so the JSON schema still asks the model for every field.
+        for k in ("target_post_id", "text"):
+            data.setdefault(k, None)
+        data.setdefault("reasoning", "")
+        if isinstance(data.get("text"), (int, float)) and not isinstance(data["text"], bool):
+            data["text"] = str(data["text"])
         _percents(data, ("new_stance",))
         return data
 
