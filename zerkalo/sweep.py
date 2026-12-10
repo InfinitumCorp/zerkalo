@@ -118,14 +118,20 @@ def check_sweep(sc: Scenario, param: str, values: list, label: str | None = None
 
 
 async def sweep(sc: Scenario, llm: LLM, out_dir: Path, param: str, values: list, label: str | None = None,
-                seeds: int = 1, progress=None, public: Public | None = None) -> dict:
-    """Run the baseline and one variant per value; write sweep.md and sweep.json; return the curve."""
+                seeds: int = 1, progress=None, public: Public | None = None,
+                done: dict[str, RunResult] | None = None) -> dict:
+    """Run the baseline and one variant per value; write sweep.md and sweep.json; return the curve.
+    ``done``: runs a stopped sweep already finished, by folder name (see ``resume``)."""
     premise = check_sweep(sc, param, values, label, seeds)
     out_dir = ensure_dir(Path(out_dir))
     base = Simulation(sc, llm)
     await base.prepare(public)
 
+    have = dict(done or {})
+
     async def replay(p: Premise | None, name: str) -> RunResult:
+        if name in have:
+            return have[name]
         if progress:
             progress(name)
         res = await run_seeds(base.fork(p), seeds)
@@ -139,15 +145,29 @@ async def sweep(sc: Scenario, llm: LLM, out_dir: Path, param: str, values: list,
             p = point(premise, param, v)
             points.append((v, await replay(p, p.label)))
     except BaseException:  # includes Ctrl+C: the finished points were paid for, so still chart them
+        # A resumed sweep may also hold values listed after the one that stopped it.
+        ran = dict(points)
+        for v in values:
+            if v not in ran and (res := have.get(point(premise, param, v).label)):
+                ran[v] = res
+        points = [(v, ran[v]) for v in values if v in ran]
         if points:
             try:
-                write(sc, curve(sc, premise, param, baseline, points), out_dir, missing=values[len(points):])
+                write(sc, curve(sc, premise, param, baseline, points), out_dir,
+                      missing=[v for v in values if v not in ran])
             except OSError:
                 pass  # the error that stopped the run is the one to report
         raise
     result = curve(sc, premise, param, baseline, points)
     write(sc, result, out_dir)
     return result
+
+
+def plan(sc: Scenario, param: str, values: list, label: str | None = None) -> list[tuple[str, Premise | None]]:
+    """(folder name, premise) of every run a sweep makes, in the order it makes them."""
+    premise = pick_premise(sc, label)
+    points = [point(premise, param, v) for v in values]
+    return [("baseline", None), *((p.label, p) for p in points)]
 
 
 def write(sc: Scenario, result: dict, out_dir: Path, missing: list | None = None) -> None:

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .compare import check_labels, compare, rank
+from .compare import check_labels, compare, plan, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .ensemble import MAX_SEEDS, fallback_note, run_seeds, total_decisions, total_failures
 from .estimate import estimate
@@ -20,6 +20,7 @@ from .interview import ask, load_agent, load_proposition
 from .llm import ZerkaloLLMError, make_llm
 from .public import load_public
 from .report import generate
+from .resume import is_finished, load_finished
 from .roster import SORTS, format_roster, load_roster, select
 from .rundata import RunDataError, ensure_dir
 from .settings import (
@@ -34,6 +35,7 @@ from .settings import (
 from .simulation import Simulation, run_dir
 from .spread import format_spread
 from .sweep import PARAMS, check_sweep, format_value, parse_values, sweep
+from .sweep import plan as plan_sweep
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
 
@@ -142,6 +144,29 @@ def _add_public_flag(parser: argparse.ArgumentParser) -> None:
                              "n_agents, n_llm_agents and segments are not used)")
 
 
+def _add_public_or_resume_flags(parser: argparse.ArgumentParser, table: str) -> None:
+    either = parser.add_mutually_exclusive_group()
+    _add_public_flag(either)
+    either.add_argument("--resume", metavar="FOLDER",
+                        help=f"finish a stopped one: keep the runs already in FOLDER, run the rest, rewrite {table}")
+
+
+def _resume(a, sc, planned, table: str, other: str):
+    """(folder, finished runs, their public) for --resume, checked before anything is spent."""
+    path = Path(a.resume)
+    if not a.resume.strip() or not path.is_dir():
+        raise RunDataError(f"--resume needs a folder, got: {a.resume!r}")
+    if a.out != "runs":
+        raise RunDataError("--resume writes into the folder it resumes; drop --out")
+    if (path / other).is_file() and not (path / table).is_file():
+        raise RunDataError(f"--resume: {path} holds {other}, not {table}; use the command that made it")
+    done, public = load_finished(sc, path, planned, a.seeds)
+    left = [label for label, _ in planned if label not in done]
+    print(f"· resuming {path}: keeping {len(done)} finished run(s) ({', '.join(done)}), "
+          f"{f'running {len(left)} more' if left else 'nothing left to run'}")
+    return path, done, public
+
+
 def _public(a, sc):
     """The public named by --public, loaded and checked before anything is spent or written; else None."""
     if a.public is None:
@@ -228,16 +253,21 @@ async def cmd_compare(a) -> int:
         return 2
     _warn_late_premises(sc)
     geo_routing_enabled(sc)
-    public = _public(a, sc)
-    _check_out(a.out)
-    llm = make_llm(sc.models, a.mock, sc.random_seed)
-    out = run_dir(a.out, sc, "compare")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
-    if public:
-        print(_populated(public))
+    done = {}
+    if a.resume is not None:
+        out, done, public = _resume(a, sc, plan(sc), "comparison.md", "sweep.md")
+        llm = make_llm(sc.models, a.mock, sc.random_seed)
+    else:
+        public = _public(a, sc)
+        _check_out(a.out)
+        llm = make_llm(sc.models, a.mock, sc.random_seed)
+        out = run_dir(a.out, sc, "compare")
+        if public:
+            print(_populated(public))
     try:
         results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True), seeds=a.seeds,
-                                public=public)
+                                public=public, done=done)
     except BaseException:
         _after_stop(out, "comparison.md", "comparison")
         raise
@@ -247,6 +277,9 @@ async def cmd_compare(a) -> int:
     if a.report:
         for r in results:
             run_path = out / (r.premise.label if r.premise else "baseline")
+            kept = (r.premise.label if r.premise else "baseline") in done
+            if kept and (run_path / "forecast.json").is_file():
+                continue  # its report was already paid for
             try:
                 await generate(run_path, llm)
             except ZerkaloLLMError as e:  # keep writing the other variants' reports
@@ -275,16 +308,21 @@ async def cmd_sweep(a) -> int:
         print(f"sweep error: {e}", file=sys.stderr)
         return 2
     geo_routing_enabled(sc)
-    public = _public(a, sc)
-    _check_out(a.out)
-    llm = make_llm(sc.models, a.mock, sc.random_seed)
-    out = run_dir(a.out, sc, "sweep")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Sweeping {a.param} of premise "
           f"{premise.label!r} over {len(values)} value(s) + baseline")
-    if public:
-        print(_populated(public))
+    done = {}
+    if a.resume is not None:
+        out, done, public = _resume(a, sc, plan_sweep(sc, a.param, values, a.premise), "sweep.md", "comparison.md")
+        llm = make_llm(sc.models, a.mock, sc.random_seed)
+    else:
+        public = _public(a, sc)
+        _check_out(a.out)
+        llm = make_llm(sc.models, a.mock, sc.random_seed)
+        out = run_dir(a.out, sc, "sweep")
+        if public:
+            print(_populated(public))
     try:
-        result = await sweep(sc, llm, out, a.param, values, label=a.premise, seeds=a.seeds, public=public,
+        result = await sweep(sc, llm, out, a.param, values, label=a.premise, seeds=a.seeds, public=public, done=done,
                              progress=lambda l: print(f"· running {l} …", flush=True))
     except BaseException:
         _after_stop(out, "sweep.md", "sweep")
@@ -300,8 +338,12 @@ async def cmd_sweep(a) -> int:
 
 def _after_stop(out: Path, table: str, kind: str) -> None:
     """A compare or sweep was stopped: say where its partial results are, or tidy the empty folder."""
+    resume = f"Finish it later with the same command plus --resume {out} (drop --out/--public)"
     if (out / table).is_file():
-        print(f"stopped early; the finished runs are summarised in {out / table} (a partial {kind})", file=sys.stderr)
+        print(f"stopped early; the finished runs are summarised in {out / table} (a partial {kind}). {resume}",
+              file=sys.stderr)
+    elif is_finished(out / "baseline"):  # a sweep has nothing to chart with only its baseline, but it is paid for
+        print(f"stopped early; the baseline run is saved. {resume}", file=sys.stderr)
     else:
         _discard_if_empty(out)
 
@@ -590,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--report", action="store_true", help="also write a full report per variant")
     c.add_argument("--mock", action="store_true")
     _add_seeds_flag(c)
-    _add_public_flag(c)
+    _add_public_or_resume_flags(c, "comparison.md")
     _add_geo_flag(c)
 
     w = sub.add_parser("sweep", help="vary one setting of a premise and chart the outcome")
@@ -603,7 +645,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--rounds", type=_rounds)
     w.add_argument("--mock", action="store_true")
     _add_seeds_flag(w)
-    _add_public_flag(w)
+    _add_public_or_resume_flags(w, "sweep.md")
     _add_geo_flag(w)
 
     k = sub.add_parser("check", help="validate a scenario and estimate its model calls (spends nothing)")

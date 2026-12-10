@@ -65,6 +65,11 @@ zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds 
 # numbers, plus each variant's spread, as comparison.json. A compare or sweep that is stopped part-way
 # (Ctrl+C, an LLM or disk error) still writes them for the runs that finished, marked "Incomplete"
 
+# finish it later: finished runs are kept as they are, only the rest are run (no world or persona calls).
+# Also adds a new variant (or sweep value) to a finished one. Premises, rounds, seeds and agent model
+# must match what the kept runs used
+zerkalo compare examples/weekend-pedestrian/scenario.yaml --resume runs/<compare-dir>
+
 # is the difference real or luck? replay on several random seeds (same world and public)
 zerkalo run examples/weekend-pedestrian/scenario.yaml --seeds 5       # mean, range and spread of support
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --seeds 5   # adds each variant's gap to the baseline
