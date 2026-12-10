@@ -23,7 +23,9 @@ def load_agent(run_path: Path, agent_id: int) -> dict:
             if not isinstance(a["name"], str) or not a["name"].strip():
                 a["name"] = f"Respondent {agent_id}"
             return a
-    raise KeyError(f"no agent {agent_id} in {run_path}")
+    ids = sorted({a["id"] for a in agents if isinstance(a, dict) and type(a.get("id")) is int})
+    hint = f" (agent ids run {ids[0]}–{ids[-1]})" if ids else " (the run has no agents)"
+    raise KeyError(f"no agent {agent_id} in {run_path}{hint}")
 
 
 def system_for(agent: dict, proposition: str) -> str:

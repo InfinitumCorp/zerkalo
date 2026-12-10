@@ -149,7 +149,8 @@ def test_cli_clean_errors_for_missing_run_and_agent(tmp_path, capsys):
     res = run(Simulation(small(), MockLLM()).run())
     out = res.save(tmp_path / "r1")
     assert main(["interview", str(out), "--agent", "9999", "--ask", "hi", "--mock"]) == 2
-    assert "no agent" in capsys.readouterr().err.lower()
+    err = capsys.readouterr().err.lower()
+    assert "no agent" in err and "agent ids run 0–" in err
 
 
 def test_interview_piped_stdin_quits_cleanly(tmp_path, monkeypatch):
