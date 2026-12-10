@@ -62,7 +62,8 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run
 
 # compare writes comparison.md (ranking, then which variant moves each segment furthest) and the same
-# numbers, plus each variant's spread, as comparison.json
+# numbers, plus each variant's spread, as comparison.json. A compare or sweep that is stopped part-way
+# (Ctrl+C, an LLM or disk error) still writes them for the runs that finished, marked "Incomplete"
 
 # is the difference real or luck? replay on several random seeds (same world and public)
 zerkalo run examples/weekend-pedestrian/scenario.yaml --seeds 5       # mean, range and spread of support

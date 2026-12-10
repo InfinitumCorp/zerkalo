@@ -5,7 +5,8 @@ Every variant runs in the same world, with the same agents, graph and random str
 With seeds > 1 every variant is replayed on the same further seeds, ranked by mean support and
 shown with its min-max range and its paired difference against the baseline.
 Writes comparison.md (the ranking, then how far each variant moved each segment) and the same
-numbers as comparison.json.
+numbers as comparison.json. When a comparison is stopped part-way (Ctrl+C, an LLM or disk error),
+both are still written for the variants that finished, and say which ones are missing.
 """
 
 from __future__ import annotations
@@ -78,18 +79,37 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
     base = Simulation(sc, llm)
     await base.setup()
     premises = ([None] if include_baseline else []) + sc.all_premises()
+    labels = [p.label if p else "baseline" for p in premises]
     results = []
-    for p in premises:
-        label = p.label if p else "baseline"
-        dest = variant_dir(out_dir, label)
-        if progress:
-            progress(label)
-        res = await run_seeds(base.fork(p), seeds)
-        res.save(dest)
-        results.append(res)
-    write_text_atomic(out_dir / "comparison.md", table(sc, results))
-    write_text_atomic(out_dir / "comparison.json", json.dumps(as_data(sc, results), ensure_ascii=False, indent=2))
+    try:
+        for p, label in zip(premises, labels):
+            dest = variant_dir(out_dir, label)
+            if progress:
+                progress(label)
+            res = await run_seeds(base.fork(p), seeds)
+            res.save(dest)
+            results.append(res)
+    except BaseException:  # includes Ctrl+C: the finished variants were paid for, so still compare them
+        if results:
+            try:
+                write(sc, results, out_dir, missing=labels[len(results):])
+            except OSError:
+                pass  # the error that stopped the run is the one to report
+        raise
+    write(sc, results, out_dir)
     return results
+
+
+def write(sc: Scenario, results: list[RunResult], out_dir: Path, missing: list[str] | None = None) -> None:
+    """comparison.md and comparison.json. ``missing``: variants a stopped comparison never finished."""
+    text, data = table(sc, results), as_data(sc, results)
+    if missing:
+        title, _, body = text.partition("\n\n")
+        names = ", ".join(md_cell(x) for x in missing)
+        text = f"{title}\n\n**Incomplete:** the comparison stopped before these variants finished: {names}.\n\n{body}"
+        data["missing"] = missing
+    write_text_atomic(out_dir / "comparison.md", text)
+    write_text_atomic(out_dir / "comparison.json", json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def rank(sc: Scenario, results: list[RunResult]) -> list[RunResult]:

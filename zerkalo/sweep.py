@@ -133,13 +133,32 @@ async def sweep(sc: Scenario, llm: LLM, out_dir: Path, param: str, values: list,
 
     baseline = await replay(None, "baseline")
     points = []
-    for v in values:
-        p = point(premise, param, v)
-        points.append((v, await replay(p, p.label)))
+    try:
+        for v in values:
+            p = point(premise, param, v)
+            points.append((v, await replay(p, p.label)))
+    except BaseException:  # includes Ctrl+C: the finished points were paid for, so still chart them
+        if points:
+            try:
+                write(sc, curve(sc, premise, param, baseline, points), out_dir, missing=values[len(points):])
+            except OSError:
+                pass  # the error that stopped the run is the one to report
+        raise
     result = curve(sc, premise, param, baseline, points)
-    write_text_atomic(out_dir / "sweep.md", table(sc, result))
-    write_text_atomic(out_dir / "sweep.json", json.dumps(result, ensure_ascii=False, indent=2))
+    write(sc, result, out_dir)
     return result
+
+
+def write(sc: Scenario, result: dict, out_dir: Path, missing: list | None = None) -> None:
+    """sweep.md and sweep.json. ``missing``: values a stopped sweep never finished."""
+    text = table(sc, result)
+    if missing:
+        result = {**result, "missing": missing}
+        title, _, body = text.partition("\n\n")
+        names = ", ".join(format_value(v) for v in missing)
+        text = f"{title}\n\n**Incomplete:** the sweep stopped before these values finished: {names}.\n\n{body}"
+    write_text_atomic(out_dir / "sweep.md", text)
+    write_text_atomic(out_dir / "sweep.json", json.dumps(result, ensure_ascii=False, indent=2))
 
 
 def curve(sc: Scenario, premise: Premise, param: str, baseline: RunResult, points: list) -> dict:

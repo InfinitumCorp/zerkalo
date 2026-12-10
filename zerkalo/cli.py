@@ -201,7 +201,7 @@ async def cmd_compare(a) -> int:
     try:
         results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True), seeds=a.seeds)
     except BaseException:
-        _discard_if_empty(out)
+        _after_stop(out, "comparison.md", "comparison")
         raise
     best = rank(sc, results)[0]
     print((out / "comparison.md").read_text(encoding="utf-8"))
@@ -246,7 +246,7 @@ async def cmd_sweep(a) -> int:
         result = await sweep(sc, llm, out, a.param, values, label=a.premise, seeds=a.seeds,
                              progress=lambda l: print(f"· running {l} …", flush=True))
     except BaseException:
-        _discard_if_empty(out)
+        _after_stop(out, "sweep.md", "sweep")
         raise
     print((out / "sweep.md").read_text(encoding="utf-8"))
     announce(out, sc)
@@ -255,6 +255,14 @@ async def cmd_sweep(a) -> int:
     if note := fallback_note(sum(p["llm_failures"] for p in points), sum(p["llm_decisions"] for p in points)):
         print(note, file=sys.stderr)
     return 0
+
+
+def _after_stop(out: Path, table: str, kind: str) -> None:
+    """A compare or sweep was stopped: say where its partial results are, or tidy the empty folder."""
+    if (out / table).is_file():
+        print(f"stopped early; the finished runs are summarised in {out / table} (a partial {kind})", file=sys.stderr)
+    else:
+        _discard_if_empty(out)
 
 
 def _discard_if_empty(out: Path) -> None:
