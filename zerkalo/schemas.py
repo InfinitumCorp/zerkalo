@@ -237,7 +237,8 @@ class ForecastReport(_ModelOutput):
     def _lenient(cls, data: Any) -> Any:
         """A confidence of "Medium" / "High." from a JSON-mode model failed the whole analyst report over one word."""
         if isinstance(data, dict) and isinstance(data.get("confidence"), str):
-            data = {**data, "confidence": data["confidence"].strip().strip(".!").lower()}
+            conf = data["confidence"].strip().strip(".!").lower()
+            data = {**data, "confidence": "medium" if conf == "moderate" else conf}  # "moderate" is the common synonym
         if isinstance(data, dict):  # a null headline/outcome/narrative failed the whole report too
             data = {**data, **{k: "" for k in ("headline", "predicted_outcome", "narrative") if k in data and data[k] is None}}
         # A list section given as one string or null failed the report the same way.
