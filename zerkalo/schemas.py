@@ -16,14 +16,14 @@ _SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 def scrub(v: Any) -> Any:
-    """Replace lone UTF-16 surrogates (a JSON "\\ud83d" escape decodes to one) in every string.
+    """Replace lone UTF-16 surrogates (a JSON "\\ud83d" escape decodes to one) in every string and dict key.
     They cannot be encoded as UTF-8, so they would crash the next prompt or the saved run files."""
     if isinstance(v, str):
         return _SURROGATE.sub("\ufffd", v)
     if isinstance(v, list):
         return [scrub(x) for x in v]
     if isinstance(v, dict):
-        return {k: scrub(x) for k, x in v.items()}
+        return {scrub(k): scrub(x) for k, x in v.items()}  # keys too: segment names key summary.json
     return v
 
 

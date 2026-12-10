@@ -682,6 +682,21 @@ def test_interview_question_lone_surrogate_is_replaced_before_sending(tmp_path):
     assert history[0]["content"].endswith(chr(0xDCFF))  # the caller's list is not mutated
 
 
+def test_report_survives_lone_surrogates_in_hand_edited_run_files(tmp_path):
+    # A "\ud800" escape decodes to a lone surrogate: the report crashed writing report.md.
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r")
+    s = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    s["scenario"] += chr(0xD800)
+    s["segments"] = {k + chr(0xDC00): v for k, v in s["segments"].items()}
+    (out / "summary.json").write_text(json.dumps(s), encoding="utf-8")
+    w = json.loads((out / "world.json").read_text(encoding="utf-8"))
+    w["summary"] = "world " + chr(0xDBFF)
+    (out / "world.json").write_text(json.dumps(w), encoding="utf-8")
+    run(generate(out, MockLLM()))
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "�" in md and (out / "report.html").exists()
+
+
 def test_report_rerun_failure_leaves_previous_report_whole(tmp_path, monkeypatch):
     import zerkalo.report as report_mod
 
