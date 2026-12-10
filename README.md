@@ -182,7 +182,7 @@ key), `smart` / `fast` (a list tried in order, or `"auto"` to discover via `GET 
 only one and it serves both roles),
 `priority` (a finite number; lower runs first; Google is 10, built-in Claude/open-weight backends come last),
 optional `headers` and `enabled`. Entries with a literal key (`apiKey`, auth headers, a key
-in `apiKeyEnv`) are rejected; a bad entry is skipped with one warning. Providers fail over
+in `apiKeyEnv`) are rejected; a bad entry (or a non-`gemini` one with neither `smart` nor `fast`) is skipped with one warning. Providers fail over
 with the same cool-downs as Google (24 h for a zero-quota 429, `Retry-After` or ~60 s
 otherwise), then the next provider answers. A provider whose `apiKeyEnv` is unset is skipped.
 A `gemini` entry uses only its key and `priority`: models come from Google's live list (or the

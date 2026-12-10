@@ -128,6 +128,10 @@ def parse_specs(text: str, warn: Any = None) -> list[ProviderSpec]:
         except ValueError as e:
             warn(f"AI provider entry {i} skipped: {e}")
             continue
+        if spec and spec.kind != "gemini" and not spec.smart and not spec.fast:
+            # No model to ask: the provider was kept in the chain yet never answered, with no word why.
+            warn(f'AI provider entry {i} ({spec.name}) skipped: give smart or fast (a list of model ids, or "auto")')
+            continue
         if spec:
             out.append(spec)
     return out

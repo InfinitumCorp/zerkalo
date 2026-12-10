@@ -454,3 +454,12 @@ def test_google_key_no_header_can_carry_is_skipped_with_a_warning(monkeypatch, c
     assert "Google skipped" in err and "AIza" not in err
     monkeypatch.setenv("GEMINI_API_KEY", "AIza-key")
     assert isinstance(make_llm(M, mock=False), GoogleLLM)
+
+
+def test_entry_with_no_models_is_skipped_with_a_warning():
+    warned = []
+    base = {"name": "nomodels", "kind": "openai", "baseUrl": "https://x.test/v1"}
+    assert parse_specs(json.dumps([base, {**base, "smart": [], "fast": []}]), warned.append) == []
+    assert len(warned) == 2 and all("nomodels" in w and "smart or fast" in w for w in warned)
+    # one tier is enough (it serves both roles); a gemini entry takes its models from Google's list
+    assert [s.name for s in parse_specs(json.dumps([{**base, "fast": ["m"]}, {"name": "g", "kind": "gemini"}]))] == ["nomodels", "g"]
