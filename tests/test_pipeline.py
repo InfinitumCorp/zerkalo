@@ -268,7 +268,7 @@ def test_nan_from_model_never_becomes_full_support():
     run(sim.setup())
     a = sim.agents[0]
     before = a.stance
-    sim._apply(a, AgentAction(action="ignore", target_post_id=None, text=None, new_stance=nan, reasoning=""), [], 1, {})
+    sim._apply(a, AgentAction(action="ignore", target_post_id=None, text=None, new_stance=nan, reasoning=""), [], 1)
     assert a.stance == before
     seg = lambda share: Segment(name="s", share=share, description="", baseline_stance=nan, susceptibility=nan)
     w = normalise(WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[], segments=[seg(nan), seg(0.5)]))
@@ -804,9 +804,9 @@ def test_memory_names_a_post_only_for_actions_on_it():
     run(sim.setup())
     a = sim.agents[0]
     posts = [Post(0, 1, 99, "Ivan", "post", "hello", 0.5)]
-    sim._apply(a, AgentAction(action="post", target_post_id=0, text="mine", new_stance=0.1, reasoning=""), posts, 2, {})
+    sim._apply(a, AgentAction(action="post", target_post_id=0, text="mine", new_stance=0.1, reasoning=""), posts, 2)
     assert "post [0]" not in a.memory[-1] and a.memory[-1].startswith("round 2: you post;")
-    sim._apply(a, AgentAction(action="like", target_post_id=0, text=None, new_stance=0.1, reasoning=""), posts, 2, {})
+    sim._apply(a, AgentAction(action="like", target_post_id=0, text=None, new_stance=0.1, reasoning=""), posts, 2)
     assert "you like post [0] by Ivan" in a.memory[-1]
 
 

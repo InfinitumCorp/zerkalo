@@ -204,6 +204,7 @@ class Simulation:
         by_id = {a.id: a for a in self.agents}
         source_followers: set[int] = set()
         exposed: set[int] = set()
+        done: set[tuple[int, str, int]] = set()  # likes and reposts already made: (agent, action, post)
         failures = 0
         timeline = [self._snapshot(0, posts, exposed)]
         if progress:
@@ -249,7 +250,7 @@ class Simulation:
 
             decisions = await asyncio.gather(*(decide(a) for a in active))
             for a, act in decisions:
-                self._apply(a, act, posts, r, by_id)
+                self._apply(a, act, posts, r, done)
 
             snap = self._snapshot(r, posts, exposed)
             timeline.append(snap)
@@ -352,31 +353,50 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
             return AgentAction(action="post", target_post_id=None, text=f"I {word} this.", new_stance=s, reasoning="")
         return AgentAction(action="ignore", target_post_id=None, text=None, new_stance=s, reasoning="")
 
-    def _apply(self, a: Agent, act: AgentAction, posts: list[Post], r: int, by_id: dict[int, Agent]) -> None:
+    def _apply(self, a: Agent, act: AgentAction, posts: list[Post], r: int,
+               done: set[tuple[int, str, int]] | None = None) -> None:
+        """done: the likes and reposts made so far in this run, updated here."""
         old = a.stance
         # A non-finite stance from a model is noise, not a signal: keep the current view.
         a.stance = clamp(act.new_stance) if math.isfinite(act.new_stance) else old
         target = posts[act.target_post_id] if act.target_post_id is not None and 0 <= act.target_post_id < len(posts) else None
-        if act.action == "post" and act.text:
+        action = act.action
+        if target and action in ("like", "repost"):
+            # A post stays in feeds for several rounds, but one account likes or shares a message once:
+            # counting every repeat inflated engagement, which decides what trends and what tops the report.
+            original = self._original(target, posts)
+            key = (a.id, action, original.id)
+            if (done is not None and key in done) or (action == "repost" and original.author == a.id):
+                action = "ignore"
+            elif done is not None:
+                done.add(key)
+        if action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))
             posts[-1].root = posts[-1].id
-        elif act.action == "repost" and target:
+        elif action == "repost" and target:
             target.reposts += 1
             root = posts[target.root] if target.root is not None else target
             posts.append(Post(len(posts), r, a.id, a.name, "repost", target.text, target.stance,
                               parent=target.id, root=root.id, premise=target.premise))
-        elif act.action == "comment" and target and act.text:
+        elif action == "comment" and target and act.text:
             target.comments += 1
             posts.append(Post(len(posts), r, a.id, a.name, "comment", act.text, a.stance, parent=target.id,
                               root=target.root))
-        elif act.action == "like" and target:
+        elif action == "like" and target:
             target.likes += 1
-        if act.action != "ignore" or abs(a.stance - old) > 0.05:
+        if action != "ignore" or abs(a.stance - old) > 0.05:
             # Only actions that act on a post name it: a `post` or `ignore` carrying a stray
             # target_post_id must not be remembered (and replayed to the model) as "you post post [3]".
-            on_target = target is not None and act.action in ("repost", "comment", "like")
-            what = f"you {act.action}" + (f" post [{target.id}] by {target.author_name}" if on_target else "")
+            on_target = target is not None and action in ("repost", "comment", "like")
+            what = f"you {action}" + (f" post [{target.id}] by {target.author_name}" if on_target else "")
             a.remember(f"round {r}: {what}; stance {old:+.2f} → {a.stance:+.2f}" + (f" ({act.reasoning})" if act.reasoning else ""))
+
+    @staticmethod
+    def _original(post: Post, posts: list[Post]) -> Post:
+        """The post whose words a repost (or a repost of a repost) carries."""
+        while post.kind == "repost" and post.parent is not None:
+            post = posts[post.parent]
+        return post
 
     def _snapshot(self, r: int, posts: list[Post], exposed: set[int]) -> dict:
         st = [a.stance for a in self.agents]
