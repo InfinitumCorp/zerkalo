@@ -176,3 +176,15 @@ def test_runaway_world_model_is_count_and_length_bounded():
     assert all(len(s.name) <= 80 and len(s.description) <= MAX_LINE for s in w.segments)
     agents = run(build_population(scenario(50, 0), w, MockLLM()))
     assert len(agents) == 50
+
+
+def test_huge_model_shares_do_not_overflow_to_an_empty_public():
+    # Two shares of 1e308 sum to inf: every share became 0 and a 50-agent public shrank to 2.
+    from zerkalo.schemas import Segment
+    from zerkalo.world import normalise
+
+    seg = lambda n: Segment(name=n, share=1e308, description="", baseline_stance=0, susceptibility=0.5)
+    w = normalise(WorldModel(summary="s", key_facts=[], stakeholders=[], fault_lines=[], segments=[seg("a"), seg("b")]))
+    assert [s.share for s in w.segments] == [0.5, 0.5]
+    agents = run(build_population(scenario(50, 0), w, MockLLM()))
+    assert len(agents) == 50

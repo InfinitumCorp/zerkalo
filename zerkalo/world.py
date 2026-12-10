@@ -110,6 +110,10 @@ def normalise(world: WorldModel) -> WorldModel:
     # A non-finite share (NaN/inf from a model) counts as 0 rather than poisoning the total.
     share = lambda s: s.share if math.isfinite(s.share) and s.share > 0 else 0.0
     total = sum(share(s) for s in segs)
+    if math.isinf(total):  # finite but huge shares (1e308 each) overflow the sum: rescale by the largest first
+        top, raw_share = max(share(s) for s in segs), share
+        share = lambda s: raw_share(s) / top
+        total = sum(share(s) for s in segs)
     if total <= 0:  # no usable shares at all: split the public evenly
         share, total = (lambda s: 1.0), float(len(segs))
     # Results are keyed by segment name: blank or repeated names would merge segments in the summary.
