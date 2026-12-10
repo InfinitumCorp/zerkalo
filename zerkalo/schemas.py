@@ -91,6 +91,26 @@ class AgentAction(_ModelOutput):
     new_stance: float
     reasoning: str
 
+    @model_validator(mode="before")
+    @classmethod
+    def _lenient(cls, data: Any) -> Any:
+        """Accept the small slips JSON-mode models make, which otherwise failed the whole decision:
+        "Like" / " post." for the action, the feed's own "[3]" notation (or "", "null") for the
+        target, and a null reasoning (``Simulation._sanitise`` already treats it as empty)."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        act = data.get("action")
+        if isinstance(act, str):
+            data["action"] = act.strip().strip(".!").lower()
+        tgt = data.get("target_post_id")
+        if isinstance(tgt, str):
+            t = tgt.strip().strip("[]#").strip()
+            data["target_post_id"] = None if t.lower() in ("", "null", "none") else t
+        if "reasoning" in data and data["reasoning"] is None:
+            data["reasoning"] = ""
+        return data
+
 
 class ForecastReport(_ModelOutput):
     headline: str

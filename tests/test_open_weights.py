@@ -257,3 +257,30 @@ def test_content_parts_reply_is_joined_text_not_a_list_repr():
     llm = make([], lambda b: {"choices": [{"message": {"content": [{"type": "image_url"}]}}]})
     with pytest.raises(ZerkaloLLMError, match="empty"):
         run(llm.text("s", [], role="agent"))
+
+
+@pytest.mark.parametrize("patch, want", [
+    ({"action": "Like"}, ("like", 7)),
+    ({"action": " comment. "}, ("comment", 7)),
+    ({"target_post_id": "[7]"}, ("comment", 7)),
+    ({"target_post_id": "#7"}, ("comment", 7)),
+    ({"action": "post", "target_post_id": "null"}, ("post", None)),
+    ({"action": "post", "target_post_id": ""}, ("post", None)),
+    ({"reasoning": None}, ("comment", 7)),
+])
+def test_agent_action_accepts_common_model_slips(patch, want):
+    # Each of these failed validation, so the whole decision counted as an LLM failure and the
+    # agent fell back to the rule crowd. The feed shows ids as "[7]", which models echo back.
+    raw = {"action": "comment", "target_post_id": 7, "text": "hm", "new_stance": 0.1, "reasoning": "r", **patch}
+    llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
+    act = run(llm.structured("s", "p", AgentAction, role="agent"))
+    assert (act.action, act.target_post_id) == want
+    assert isinstance(act.reasoning, str)
+
+
+@pytest.mark.parametrize("bad", [{"action": "shout"}, {"target_post_id": "[seven]"}, {"new_stance": None}])
+def test_agent_action_still_refuses_real_garbage(bad):
+    raw = {"action": "comment", "target_post_id": 7, "text": "hm", "new_stance": 0.1, "reasoning": "r", **bad}
+    llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
+    with pytest.raises(ZerkaloLLMError):
+        run(llm.structured("s", "p", AgentAction, role="agent"))
