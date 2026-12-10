@@ -294,3 +294,30 @@ def test_forecast_confidence_case_slip_is_accepted(conf):
            "tipping_points": [], "risks": [], "recommended_adjustments": [], "narrative": "n"}
     llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
     assert run(llm.structured("s", "p", ForecastReport, role="analyst")).confidence == conf.strip(" .").lower()
+
+
+@pytest.mark.parametrize("patch, check", [
+    ({"age": 34.5}, lambda p: p.age == 34 or p.age == 35),
+    ({"values": "family"}, lambda p: p.values == ["family"]),
+    ({"media_diet": None}, lambda p: p.media_diet == []),
+])
+def test_persona_draft_slips_do_not_fail_the_batch(patch, check):
+    from zerkalo.schemas import PersonaBatch
+
+    ok = {"name": "a", "age": 30, "occupation": "o", "city": "c", "bio": "b", "values": ["x"], "media_diet": ["y"],
+          "stance": 0.1, "certainty": 0.5, "voice": "v"}
+    raw = {"personas": [ok, {**ok, **patch}]}
+    llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
+    batch = run(llm.structured("s", "p", PersonaBatch, role="analyst"))
+    assert len(batch.personas) == 2 and check(batch.personas[1])
+
+
+@pytest.mark.parametrize("bad", [{"age": "thirty"}, {"values": 5}])
+def test_persona_draft_still_refuses_garbage(bad):
+    from zerkalo.schemas import PersonaBatch
+
+    ok = {"name": "a", "age": 30, "occupation": "o", "city": "c", "bio": "b", "values": ["x"], "media_diet": ["y"],
+          "stance": 0.1, "certainty": 0.5, "voice": "v"}
+    llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps({"personas": [{**ok, **bad}]})}}]})
+    with pytest.raises(ZerkaloLLMError):
+        run(llm.structured("s", "p", PersonaBatch, role="analyst"))

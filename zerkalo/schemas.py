@@ -79,6 +79,25 @@ class PersonaDraft(_ModelOutput):
     certainty: float
     voice: str
 
+    @model_validator(mode="before")
+    @classmethod
+    def _lenient(cls, data: Any) -> Any:
+        """One persona with age 34.5, or values given as a single string / null, failed its whole
+        batch of ten (the crowd then replaced all of them). Out-of-range ages are handled by the caller."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        age = data.get("age")
+        if isinstance(age, float) and math.isfinite(age):
+            data["age"] = round(age)
+        for k in ("values", "media_diet"):
+            v = data.get(k, [])
+            if v is None:
+                data[k] = []
+            elif isinstance(v, str):
+                data[k] = [v]
+        return data
+
 
 class PersonaBatch(_ModelOutput):
     personas: list[PersonaDraft]
