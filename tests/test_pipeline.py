@@ -1000,3 +1000,30 @@ def test_a_folder_where_a_file_should_be_is_named_plainly(tmp_path, monkeypatch,
     assert main(["settings", "--geo-routing"]) == 1
     err = capsys.readouterr().err
     assert str(folder) in err and ".tmp" not in err
+
+
+def test_ensure_dir_names_the_file_in_the_way(tmp_path):
+    from zerkalo.rundata import ensure_dir
+
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    for target in (blocker, blocker / "sub" / "deeper"):
+        with pytest.raises(NotADirectoryError) as e:
+            ensure_dir(target)
+        assert e.value.filename == str(blocker)
+        assert "a file is in the way" in e.value.strerror
+    made = ensure_dir(tmp_path / "a" / "b")
+    assert made.is_dir() and ensure_dir(made) == made  # existing folder is fine
+
+
+def test_out_or_init_on_a_file_reports_the_file_not_a_windows_error(tmp_path, capsys):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    for args in (["run", str(EXAMPLE), "--mock", "--out", str(blocker)],
+                 ["run", str(EXAMPLE), "--mock", "--out", str(blocker / "sub")],
+                 ["compare", str(EXAMPLE), "--mock", "--out", str(blocker)],
+                 ["init", str(blocker)]):
+        assert main(args) == 1
+        err = capsys.readouterr().err
+        assert f"file error: {blocker}: a file is in the way of this folder" in err
+    assert blocker.read_text() == "x"

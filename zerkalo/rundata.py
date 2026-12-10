@@ -32,6 +32,21 @@ def _umask() -> int:
     return old
 
 
+def ensure_dir(path: Path) -> Path:
+    """mkdir -p that names the real problem when a file sits where a folder should be.
+    Windows reports that as "Cannot create a file when that file already exists" (or "cannot find
+    the path" when the file is higher up), which reads like a bug in the program."""
+    path = Path(path)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, FileNotFoundError, NotADirectoryError) as e:
+        for p in (path, *path.parents):
+            if p.exists() and not p.is_dir():
+                raise NotADirectoryError(errno.ENOTDIR, "a file is in the way of this folder", str(p)) from e
+        raise
+    return path
+
+
 def write_text_atomic(path: Path, text: str) -> None:
     """Write beside the target and swap in, so an interrupted write never leaves a half-written file."""
     import tempfile

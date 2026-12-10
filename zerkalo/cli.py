@@ -16,7 +16,7 @@ from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent
 from .llm import ZerkaloLLMError, make_llm
 from .report import generate
-from .rundata import RunDataError
+from .rundata import RunDataError, ensure_dir
 from .settings import (
     GeoSettingsError,
     Settings,
@@ -111,7 +111,7 @@ def _check_out(base: str) -> None:
     a file in the way or a read-only folder raises OSError, reported by main()."""
     import tempfile
 
-    Path(base).mkdir(parents=True, exist_ok=True)
+    ensure_dir(Path(base))
     with tempfile.TemporaryFile(dir=base):
         pass
 
@@ -326,7 +326,7 @@ def cmd_init(a) -> int:
         print("init needs a folder name", file=sys.stderr)
         return 2
     d = Path(a.dir)
-    (d / "seed").mkdir(parents=True, exist_ok=True)
+    ensure_dir(d / "seed")
     f = d / "scenario.yaml"
     if f.exists():
         print(f"{f} already exists", file=sys.stderr)

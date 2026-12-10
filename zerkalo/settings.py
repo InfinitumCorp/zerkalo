@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .rundata import write_text_atomic
+from .rundata import ensure_dir, write_text_atomic
 
 log = logging.getLogger("zerkalo.settings")
 
@@ -72,7 +72,7 @@ def load_settings(*, strict: bool = False) -> Settings:
 
 def save_settings(settings: Settings) -> Path:
     path = settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_dir(path.parent)
     # Swapped in whole via a unique temp file: an interrupted save never leaves a half-written
     # file, and two `zerkalo settings` processes cannot write into each other's temp file.
     write_text_atomic(path, json.dumps({"geo_routing": settings.geo_routing}, indent=2) + "\n")

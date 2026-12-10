@@ -26,7 +26,7 @@ from .geo import maybe_annotate
 from .llm import LLM, ZerkaloLLMError, premise_strength
 from .network import build_graph
 from .personas import Agent, build_population
-from .rundata import write_text_atomic
+from .rundata import ensure_dir, write_text_atomic
 from .schemas import AgentAction, WorldModel, clamp
 from .world import build_world
 
@@ -121,8 +121,7 @@ class RunResult:
 
     # ---- persistence ----------------------------------------------------------
     def save(self, out_dir: str | Path) -> Path:
-        d = Path(out_dir)
-        d.mkdir(parents=True, exist_ok=True)
+        d = ensure_dir(Path(out_dir))
         # Each file is swapped in whole: an interrupted save must not leave a truncated summary.json
         # (or agents.json) that `report` and `interview` later refuse as damaged JSON.
         dump = lambda name, obj: write_text_atomic(d / name, json.dumps(obj, ensure_ascii=False, indent=2))
@@ -395,7 +394,7 @@ def run_dir(base: str | Path, scenario: Scenario, label: str = "") -> Path:
     # Two runs of one scenario in the same second must not overwrite each other. The folder is
     # claimed by creating it (mkdir fails if it exists), so two processes that both saw the name
     # free cannot end up writing into one folder.
-    Path(base).mkdir(parents=True, exist_ok=True)
+    ensure_dir(Path(base))
     path, k = Path(base) / stem, 2
     while True:
         try:
