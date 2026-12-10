@@ -49,6 +49,9 @@ server wants a bearer token, set `ZERKALO_OPEN_WEIGHTS_KEY`.
 # scaffold a scenario
 zerkalo init scenarios/my-campaign
 
+# before spending anything: validate the scenario and estimate the model calls (--seeds N, --rounds N)
+zerkalo check examples/weekend-pedestrian/scenario.yaml
+
 # offline dry run: no API calls, deterministic synthetic numbers
 zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 

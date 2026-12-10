@@ -1,4 +1,4 @@
-"""Command line: zerkalo run | compare | sweep | report | interview | init | settings"""
+"""Command line: zerkalo run | compare | sweep | check | report | interview | init | settings"""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from . import __version__
 from .compare import check_labels, compare, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .ensemble import MAX_SEEDS, run_seeds, total_failures
+from .estimate import estimate
 from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent, load_proposition
 from .llm import ZerkaloLLMError, make_llm
@@ -403,6 +404,41 @@ def cmd_settings(a) -> int:
     return 0
 
 
+def cmd_check(a) -> int:
+    """Validate a scenario the way a run would, then say what it will cost. No model calls."""
+    sc = load_scenario(a.scenario)
+    if a.rounds:
+        sc.rounds = a.rounds
+    seed_chars = len(sc.seed_text())  # raises for a missing, oversized or non-UTF-8 seed file
+    premises = sc.all_premises()
+    try:
+        check_labels(sc, Path("runs"))
+        labels_problem = None
+    except ValueError as e:
+        labels_problem = str(e)
+    _warn_late_premises(sc)
+    e = estimate(sc)
+    n_llm = min(sc.n_llm_agents, sc.n_agents)
+    print(f"Scenario: {sc.name}")
+    print(f"  public     {sc.n_agents:,} agents ({n_llm:,} LLM-driven), {sc.rounds} rounds")
+    print(f"  models     agent {sc.models.agent} ({sc.models.agent_effort}), "
+          f"analyst {sc.models.analyst} ({sc.models.analyst_effort})")
+    print(f"  seed text  {len(sc.seed_files)} file(s), {seed_chars:,} characters")
+    print(f"  premises   {', '.join(p.label for p in premises) or '(none: only a baseline can be run)'}")
+    note = f" on {a.seeds} seeds" if a.seeds > 1 else ""
+    print(f"Estimated model calls{note}:")
+    print(f"  run                ~{e.run(a.seeds):,}")
+    if premises and not labels_problem:
+        print(f"  compare            ~{e.compare(len(premises), a.seeds):,}")
+        print(f"  compare --report   ~{e.compare(len(premises), a.seeds, reports=True):,}")
+    if premises:
+        print(f"  sweep, per value   ~{a.seeds * e.agent_per_run:,} (plus ~{e.setup + a.seeds * e.agent_per_run:,} once)")
+    if labels_problem:
+        print(f"scenario error: `compare` would refuse this: {labels_problem}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def cmd_init(a) -> int:
     if not a.dir.strip():  # Path("") is the current folder: a blank argument from a script is a mistake
         print("init needs a folder name", file=sys.stderr)
@@ -472,6 +508,11 @@ def main(argv: list[str] | None = None) -> int:
     _add_seeds_flag(w)
     _add_geo_flag(w)
 
+    k = sub.add_parser("check", help="validate a scenario and estimate its model calls (spends nothing)")
+    k.add_argument("scenario")
+    k.add_argument("--rounds", type=_rounds)
+    _add_seeds_flag(k)
+
     rp = sub.add_parser("report", help="(re)write the forecast for a finished run")
     rp.add_argument("run")
     rp.add_argument("--scenario")
@@ -501,6 +542,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.cmd == "init":
             return cmd_init(a)
+        if a.cmd == "check":
+            return cmd_check(a)
         if a.cmd == "settings":
             return cmd_settings(a)
         commands = {"run": cmd_run, "compare": cmd_compare, "sweep": cmd_sweep, "report": cmd_report,
