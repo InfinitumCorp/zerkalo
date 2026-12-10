@@ -291,7 +291,8 @@ def test_init_keeps_existing_seed_material(tmp_path):
 def test_compare_labels_must_be_portable_and_unique_ignoring_case(tmp_path):
     from zerkalo.compare import check_labels
 
-    for labels in (["A", "a"], ["Baseline"], ["A.", "B"], ["CON"], ["nul.txt"], ["a?b"], ["a b "], ["x" * 65]):
+    for labels in (["A", "a"], ["Baseline"], ["A.", "B"], ["CON"], ["nul.txt"], ["a?b"], ["a b "], ["x" * 65],
+                   ["café", "café"], ["Été", "été"]):  # one folder on macOS
         sc = small()
         sc.premise = None
         sc.variants = [Premise(label=lab, text=f"text {i}") for i, lab in enumerate(labels)]
