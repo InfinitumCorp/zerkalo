@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import math
 import functools
@@ -31,11 +32,30 @@ def _umask() -> int:
     return old
 
 
+def ensure_dir(path: Path) -> Path:
+    """mkdir -p that names the real problem when a file sits where a folder should be.
+    Windows reports that as "Cannot create a file when that file already exists" (or "cannot find
+    the path" when the file is higher up), which reads like a bug in the program."""
+    path = Path(path)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, FileNotFoundError, NotADirectoryError) as e:
+        for p in (path, *path.parents):
+            if p.exists() and not p.is_dir():
+                raise NotADirectoryError(errno.ENOTDIR, "a file is in the way of this folder", str(p)) from e
+        raise
+    return path
+
+
 def write_text_atomic(path: Path, text: str) -> None:
     """Write beside the target and swap in, so an interrupted write never leaves a half-written file."""
     import tempfile
 
     path = Path(path)
+    if path.is_dir():
+        # os.replace onto a folder fails with "Access is denied" naming the hidden temp file
+        # (Windows) — name the real problem and the real path instead.
+        raise IsADirectoryError(errno.EISDIR, "a folder is in the way of this file", str(path))
     # A unique temp name: two `report` runs on one folder must not write into each other's file.
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     tmp = Path(name)
@@ -62,6 +82,8 @@ def read_json(path: Path, kind: type):
         raise RunDataError(f"{path} cannot be read: {exc.strerror or exc}") from exc
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RunDataError(f"{path} is not valid JSON: {exc}") from exc
+    except RecursionError as exc:  # json raises this (not a ValueError) for arrays/objects nested thousands deep
+        raise RunDataError(f"{path} is not valid JSON: nested too deeply") from exc
     if not isinstance(data, kind):
         raise RunDataError(f"{path} must contain a JSON {'object' if kind is dict else 'list'}")
     return data
@@ -103,6 +125,10 @@ def check_summary(summary: dict, where: str) -> None:
     require_keys(summary, SUMMARY_KEYS, where)
     _numbers(summary, _SUMMARY_NUMBERS, where)
     _strings(summary, ("scenario", "proposition", "goal"), where)
+    # The report prints tipping_round straight into a Markdown table row: text with a pipe or a
+    # newline in a hand-edited file would split the row. The simulation writes a round number or null.
+    if summary["tipping_round"] is not None and not _is_number(summary["tipping_round"]):
+        raise RunDataError(f"{where}: tipping_round must be a number or null")
     if summary["premise"] is not None and not isinstance(summary["premise"], dict):
         raise RunDataError(f"{where}: premise must be an object or null")
     if summary["premise"]:

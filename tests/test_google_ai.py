@@ -275,3 +275,27 @@ def test_failed_listing_is_cached_for_a_minute_and_bad_key_benches_an_hour():
     first = g.router.candidates("fast")[0]
     run(g.text("s", [], role="agent"))
     assert g.router._cool[first] >= now[0] + 3600
+
+
+def test_unclosed_thought_is_no_answer_not_the_thinking():
+    # A model that hits its token limit mid-thought never answered: its private reasoning must not
+    # be shown as the interview reply or parsed as the answer.
+    assert strip_thoughts("<think>step 1, step 2 and then") == ""
+    assert strip_thoughts("  <THOUGHT>plan</thought><think>still going") == ""
+    assert strip_thoughts("Answer <think>aside") == "Answer <think>aside"  # not a leading block
+    s = ThoughtStream()
+    assert "".join(s.feed(c) for c in ["<think>", "half a thought"]) + s.flush() == ""
+
+
+def test_odd_model_listing_and_content_parts():
+    r = GoogleRouter(key="k", get=lambda u, h: {"models": ["gemini-x", None, {"name": "models/gemini-2.5-flash",
+                                                                               "supportedGenerationMethods": ["generateContent"]}]})
+    assert r.candidates("fast") == ["gemini-2.5-flash"]  # strays in the list used to crash ranking
+    r = GoogleRouter(key="k", get=lambda u, h: {"models": [{"name": "models/gemini-odd", "supportedGenerationMethods": 5},
+                                                           {"name": "models/gemini-2.5-flash",
+                                                            "supportedGenerationMethods": ["generateContent"]}]})
+    assert r.candidates("fast") == ["gemini-2.5-flash"]  # a non-list methods field raised TypeError
+    r = GoogleRouter(key="k", get=lambda u, h: ["not", "an", "object"])
+    assert r.candidates("fast")  # falls back to the static list
+    parts = {"choices": [{"message": {"content": [{"type": "text", "text": "hi "}, {"type": "text", "text": "there"}]}}]}
+    assert GoogleLLM._content(parts) == "hi there"  # not the Python repr of the list

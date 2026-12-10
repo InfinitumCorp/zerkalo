@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .llm import LLM
 from .rundata import check_summary, check_timeline, read_json, write_text_atomic
-from .schemas import ForecastReport
+from .schemas import ForecastReport, scrub
 
 SYSTEM = (
     "You are the lead analyst for Zerkalo, a public-opinion simulation engine. You turn simulation "
@@ -166,11 +166,13 @@ ul{{padding-left:18px}}.posts li{{margin-bottom:12px}}.m{{color:var(--m);font-si
 
 
 async def generate(run_path: Path, llm: LLM) -> ForecastReport:
-    summary = read_json(run_path / "summary.json", dict)
+    # Scrubbed: a "\ud800" escape in a hand-edited run file decodes to a lone surrogate, which
+    # cannot be sent in a prompt or written as UTF-8 (the report crashed on its final write).
+    summary = scrub(read_json(run_path / "summary.json", dict))
     check_summary(summary, str(run_path / "summary.json"))
-    timeline = read_json(run_path / "timeline.json", list)
+    timeline = scrub(read_json(run_path / "timeline.json", list))
     check_timeline(timeline, str(run_path / "timeline.json"))
-    world = read_json(run_path / "world.json", dict)
+    world = scrub(read_json(run_path / "world.json", dict))
     fc = await write_forecast(summary, timeline, world, llm)
     # Render everything before touching disk, then swap each file in whole: a rendering error or an
     # interrupted re-run never leaves a half-written report or a forecast.json that disagrees with it.

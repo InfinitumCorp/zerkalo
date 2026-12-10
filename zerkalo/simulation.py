@@ -26,6 +26,7 @@ from .geo import maybe_annotate
 from .llm import LLM, ZerkaloLLMError, premise_strength
 from .network import build_graph
 from .personas import Agent, build_population
+from .rundata import ensure_dir, write_text_atomic
 from .schemas import AgentAction, WorldModel, clamp
 from .world import build_world
 
@@ -120,17 +121,16 @@ class RunResult:
 
     # ---- persistence ----------------------------------------------------------
     def save(self, out_dir: str | Path) -> Path:
-        d = Path(out_dir)
-        d.mkdir(parents=True, exist_ok=True)
-        dump = lambda name, obj: (d / name).write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+        d = ensure_dir(Path(out_dir))
+        # Each file is swapped in whole: an interrupted save must not leave a truncated summary.json
+        # (or agents.json) that `report` and `interview` later refuse as damaged JSON.
+        dump = lambda name, obj: write_text_atomic(d / name, json.dumps(obj, ensure_ascii=False, indent=2))
         dump("scenario.json", json.loads(self.scenario.model_dump_json(exclude={"base_dir", "geo_routing"})))
         dump("world.json", self.world.model_dump())
         dump("agents.json", [a.to_dict() for a in self.agents])
         dump("timeline.json", self.timeline)
         dump("summary.json", self.summary())
-        with (d / "posts.jsonl").open("w", encoding="utf-8") as f:
-            for p in self.posts:
-                f.write(json.dumps(asdict(p), ensure_ascii=False) + "\n")
+        write_text_atomic(d / "posts.jsonl", "".join(json.dumps(asdict(p), ensure_ascii=False) + "\n" for p in self.posts))
         maybe_annotate(d, self.scenario, self.posts)
         return d
 
@@ -391,8 +391,14 @@ def run_dir(base: str | Path, scenario: Scenario, label: str = "") -> Path:
     # Long names would push run files past Windows path limits; blank ones leave a bare stamp.
     slug = slug[:60].strip("-") or "run"
     stem = f"{stamp}-{slug}{'-' + label if label else ''}"
-    # Two runs of one scenario in the same second must not overwrite each other.
+    # Two runs of one scenario in the same second must not overwrite each other. The folder is
+    # claimed by creating it (mkdir fails if it exists), so two processes that both saw the name
+    # free cannot end up writing into one folder.
+    ensure_dir(Path(base))
     path, k = Path(base) / stem, 2
-    while path.exists():
-        path, k = Path(base) / f"{stem}-{k}", k + 1
-    return path
+    while True:
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            path, k = Path(base) / f"{stem}-{k}", k + 1

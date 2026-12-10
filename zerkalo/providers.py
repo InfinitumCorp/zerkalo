@@ -78,7 +78,10 @@ def to_anthropic(system: str, messages: list[dict]) -> dict:
 
 
 def anthropic_text(out: dict) -> str:
-    return "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text")
+    # A null or odd content list is no answer, not a crash: the crash skipped counting the billed call.
+    blocks = out.get("content")
+    return "".join(b["text"] for b in (blocks if isinstance(blocks, list) else [])
+                   if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
 
 
 def anthropic_usage(out: dict) -> dict:
@@ -95,7 +98,7 @@ def json_from_text(text: str) -> Any:
         t = m.group(1)
     try:
         return json.loads(t)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: a reply nested thousands deep
         pass
     # The text is prose with an object in it. Find the first '{' whose balanced span
     # actually parses — a naive first-{…last-} slice breaks when the prose itself
@@ -105,10 +108,12 @@ def json_from_text(text: str) -> Any:
         if ch != "{":
             continue
         try:
-            obj, _ = dec.raw_decode(t[i:])
+            obj, _ = dec.raw_decode(t, i)  # an index, not t[i:]: no copy of the rest per '{'
             return obj
         except ValueError:
             continue
+        except RecursionError:  # nested thousands deep: every later '{' is inside it, so retrying is
+            break                # only quadratic work that ends the same way
     raise ValueError("no JSON object found")
 
 
@@ -202,13 +207,24 @@ class ConfiguredLLM:
         return text if text is not None else await self.fallback.text(system, messages, role=role, hint=hint)
 
 
-def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = None) -> Any:
+def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = None, warn: Any = None) -> Any:
     """Order providers by priority (Google = 10, ties go to Google) with ``base`` last."""
-    from .google_ai import GoogleLLM, GoogleRouter
-    from .provider_config import GOOGLE_PRIORITY
+    import sys
 
+    from .google_ai import GoogleLLM, GoogleRouter
+    from .provider_config import GOOGLE_PRIORITY, _latin1
+
+    warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
     items: list[tuple[float, int, Any]] = [(GOOGLE_PRIORITY, 0, "google")] if google else []
-    items += [(s.priority, i + 1, s) for i, s in enumerate(specs) if not s.api_key_env or s.key]
+    for i, s in enumerate(specs):
+        if s.api_key_env and not s.key:
+            continue
+        if not _latin1(s.key):
+            # An HTTP header cannot carry it (a smart quote or Cyrillic letter pasted into the key):
+            # every request failed inside the per-model handler and the provider silently never answered.
+            warn(f"provider {s.name!r}: the key in ${s.api_key_env} has characters an HTTP header cannot carry; skipped")
+            continue
+        items.append((s.priority, i + 1, s))
     chain = base
     for _, _, item in sorted(items, key=lambda t: (t[0], t[1]), reverse=True):
         if item == "google":

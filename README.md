@@ -51,19 +51,23 @@ zerkalo init scenarios/my-campaign
 # offline dry run: no API calls, deterministic synthetic numbers
 zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 
-# real run with Claude
+# real run with Claude (run and compare write under runs/; --out DIR puts them elsewhere)
 zerkalo run examples/weekend-pedestrian/scenario.yaml
 
 # A/B test every premise in the scenario, plus a no-premise baseline
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run
 
-# question an agent from a finished run
+# rewrite the forecast for a finished run (a compare folder: pass one of its variant runs)
+# --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
+zerkalo report runs/<run-dir>
+
+# question an agent from a finished run (--ask for one question instead of a chat)
 zerkalo interview runs/<run-dir> --agent 3
 ```
 
-Each run writes a folder containing `report.html`, `report.md`, `summary.json`, `timeline.json`,
-`agents.json` (personas, final stance, memory), `posts.jsonl` (every post, repost and comment) and
-`world.json`.
+Each run writes a folder containing `report.html`, `report.md`, `forecast.json` (the analyst's
+forecast), `summary.json`, `timeline.json`, `agents.json` (personas, final stance, memory),
+`posts.jsonl` (every post, repost and comment), `world.json` and `scenario.json` (the scenario as run).
 
 ## Scenario file
 
@@ -178,8 +182,8 @@ for the Messages API, `gemini`), `baseUrl`, `apiKeyEnv` (the NAME of the env var
 key), `smart` / `fast` (a list tried in order, or `"auto"` to discover via `GET /models`; give
 only one and it serves both roles),
 `priority` (a finite number; lower runs first; Google is 10, built-in Claude/open-weight backends come last),
-optional `headers` and `enabled`. Entries with a literal key (`apiKey`, auth headers, a key
-in `apiKeyEnv`) are rejected; a bad entry is skipped with one warning. Providers fail over
+optional `headers` and `enabled` (`true`/`false`, unquoted). Field names are case-sensitive; an unknown one (e.g. `base_url`) is named in a warning. Entries with a literal key (`apiKey`, auth headers, a key
+in `apiKeyEnv`, `user:password@` in `baseUrl`) are rejected; a bad entry (or a non-`gemini` one with neither `smart` nor `fast`) is skipped with one warning; a `name` given twice (case-insensitive, across both sources) keeps the first entry and warns. Providers fail over
 with the same cool-downs as Google (24 h for a zero-quota 429, `Retry-After` or ~60 s
 otherwise), then the next provider answers. A provider whose `apiKeyEnv` is unset is skipped.
 A `gemini` entry uses only its key and `priority`: models come from Google's live list (or the

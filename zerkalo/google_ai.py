@@ -71,12 +71,15 @@ class GoogleAPIError(RuntimeError):
 
 
 _THOUGHT = re.compile(r"^\s*<(thought|think)>[\s\S]*?</\1>\s*", re.I)
+_OPEN_THOUGHT = re.compile(r"^\s*<(thought|think)>", re.I)
 
 
 def strip_thoughts(text: str) -> str:
     """Drop leading <thought>/<think> blocks (Gemma 4 emits one first); then any <think> block."""
     while (m := _THOUGHT.match(text)):
         text = text[m.end():]
+    if _OPEN_THOUGHT.match(text):  # never closed: the budget ran out mid-thought, so there is no answer
+        return ""
     return re.sub(r"<think>[\s\S]*?</think>", "", text).strip()
 
 
@@ -150,7 +153,9 @@ def fam_match(model_id: str, fam: str) -> bool:
 def rank_models(listing: list[dict], tier: str) -> list[str]:
     ids = []
     for m in listing:
-        if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+        methods = m.get("supportedGenerationMethods")
+        # A number or null here raised TypeError outside any handler; only a real list counts.
+        if not isinstance(methods, list) or "generateContent" not in methods:
             continue
         mid = str(m.get("name", "")).removeprefix("models/")
         if mid and not _EXCLUDE.search(mid):
@@ -200,7 +205,9 @@ class GoogleRouter:
             return self._cache[1]
         try:
             data = self._get(MODELS_URL, {"x-goog-api-key": self.key})
-            models = list(data.get("models", []))
+            raw = data.get("models") if isinstance(data, dict) else None
+            # Only model objects: a stray string or null in the list crashed ranking outside any handler.
+            models = [m for m in raw if isinstance(m, dict)] if isinstance(raw, list) else []
         except Exception:  # noqa: BLE001 - list failure is non-fatal; use static fallback
             models = []
         # A failed or empty listing is cached for a minute too: otherwise every call where Google is
@@ -298,6 +305,8 @@ class GoogleLLM:
             return None
         msg = choices[0].get("message")
         text = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(text, list):  # content-parts form: [{"type": "text", "text": "..."}], not its repr
+            text = "".join(p["text"] for p in text if isinstance(p, dict) and isinstance(p.get("text"), str))
         return None if text is None else strip_thoughts(str(text))
 
     async def structured(self, system, prompt, schema, *, role, hint=None):

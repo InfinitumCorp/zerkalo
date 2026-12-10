@@ -219,3 +219,36 @@ def test_windows_console_device_names_are_not_premise_labels(tmp_path):
         with _pytest.raises(ValueError):
             variant_dir(tmp_path, bad)
     assert variant_dir(tmp_path, "console").name == "console"
+
+
+@pytest.mark.parametrize(
+    "model,field",
+    [
+        (Scenario, "n_agents"),
+        (Scenario, "n_llm_agents"),
+        (Scenario, "rounds"),
+        (Scenario, "active_fraction"),
+        (Scenario, "random_seed"),
+        (Models, "concurrency"),
+        (Premise, "stance"),
+        (Premise, "reach"),
+        (Premise, "inject_round"),
+    ],
+)
+def test_yaml_booleans_are_not_numbers(model, field):
+    base = {"Scenario": {"name": "t", "proposition": "p"}, "Models": {}, "Premise": {"text": "x"}}[model.__name__]
+    with pytest.raises(ValidationError, match="not true/false"):
+        model(**base, **{field: True})
+
+
+def test_yaml_boolean_count_is_a_scenario_error(tmp_path):
+    from zerkalo.config import ScenarioError, load_scenario
+
+    f = tmp_path / "s.yaml"
+    f.write_text("name: x\nproposition: p\nn_agents: yes\nsegments:\n  - {name: a, share: on}\n", encoding="utf-8")
+    with pytest.raises(ScenarioError) as e:
+        load_scenario(f)
+    assert "n_agents" in str(e.value) and "share" in str(e.value)
+    f.write_text("name: x\nproposition: p\nn_agents: '50'\nrounds: 3\n", encoding="utf-8")
+    s = load_scenario(f)
+    assert (s.n_agents, s.rounds) == (50, 3)

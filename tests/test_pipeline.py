@@ -149,7 +149,8 @@ def test_cli_clean_errors_for_missing_run_and_agent(tmp_path, capsys):
     res = run(Simulation(small(), MockLLM()).run())
     out = res.save(tmp_path / "r1")
     assert main(["interview", str(out), "--agent", "9999", "--ask", "hi", "--mock"]) == 2
-    assert "no agent" in capsys.readouterr().err.lower()
+    err = capsys.readouterr().err.lower()
+    assert "no agent" in err and "agent ids run 0–" in err
 
 
 def test_interview_piped_stdin_quits_cleanly(tmp_path, monkeypatch):
@@ -207,6 +208,18 @@ def test_missing_seed_file_is_a_clean_scenario_error(tmp_path, capsys):
     rc = main(["run", str(tmp_path / "scenario.yaml"), "--mock", "--out", str(tmp_path / "runs")])
     assert rc == 2
     assert "seed file not readable" in capsys.readouterr().err
+
+
+def test_seed_file_that_is_a_folder_or_blank_is_named_plainly(tmp_path):
+    from zerkalo.config import ScenarioError
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "scenario.yaml").write_text("name: x\nproposition: y\nseed_files:\n  - notes\n", encoding="utf-8")
+    sc = load_scenario(tmp_path / "scenario.yaml")
+    with pytest.raises(ScenarioError, match="is a folder, not a file: notes"):
+        sc.seed_text()
+    sc.seed_files = ["  "]
+    with pytest.raises(ScenarioError, match="empty entry"):
+        sc.seed_text()
 
 
 def test_cli_clean_errors_for_damaged_run_files(tmp_path, capsys):
@@ -291,7 +304,8 @@ def test_init_keeps_existing_seed_material(tmp_path):
 def test_compare_labels_must_be_portable_and_unique_ignoring_case(tmp_path):
     from zerkalo.compare import check_labels
 
-    for labels in (["A", "a"], ["Baseline"], ["A.", "B"], ["CON"], ["nul.txt"], ["a?b"], ["a b "], ["x" * 65]):
+    for labels in (["A", "a"], ["Baseline"], ["A.", "B"], ["CON"], ["nul.txt"], ["a?b"], ["a b "], ["x" * 65],
+                   ["café", "café"], ["Été", "été"]):  # one folder on macOS
         sc = small()
         sc.premise = None
         sc.variants = [Premise(label=lab, text=f"text {i}") for i, lab in enumerate(labels)]
@@ -327,6 +341,7 @@ def test_interview_blank_name_and_bad_stance_in_saved_agents(tmp_path, capsys):
     ("summary.json", lambda d: d.update(final_support=float("nan")), "final_support must be a number"),
     ("timeline.json", lambda d: d[0].update(support=float("inf")), "support must be a number"),
     ("timeline.json", lambda d: d.clear(), "has no rounds"),
+    ("summary.json", lambda d: d.update(tipping_round="2 | x\ny"), "tipping_round must be a number or null"),
 ])
 def test_report_rejects_wrongly_typed_run_files(tmp_path, capsys, fname, mutate, msg):
     out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
@@ -468,9 +483,9 @@ def test_run_dir_is_unique_bounded_and_never_blank(tmp_path, monkeypatch):
     monkeypatch.setattr(simulation, "datetime", Frozen)
     sc = small()
     first = run_dir(tmp_path, sc)
-    first.mkdir()
+    assert first.is_dir()  # claimed on return: a second process cannot pick the same name
     second = run_dir(tmp_path, sc)  # same second: must not reuse the folder
-    assert second != first and second.name == first.name + "-2"
+    assert second != first and second.name == first.name + "-2" and second.is_dir()
     sc.name = "   "
     assert run_dir(tmp_path, sc).name.endswith("-run")
     sc.name = "x" * 500 + " / ?"
@@ -607,7 +622,7 @@ def test_interactive_interview_survives_one_failed_answer(tmp_path, monkeypatch,
     monkeypatch.setattr("builtins.input", lambda *_: next(questions))
     seen = []
 
-    async def flaky(path, agent_id, history, llm, agent=None):
+    async def flaky(path, agent_id, history, llm, agent=None, proposition=None):
         seen.append([m["content"] for m in history])
         if len(seen) == 1:
             raise ZerkaloLLMError("rate limited")
@@ -654,6 +669,47 @@ def test_interview_reply_lone_surrogate_is_replaced(tmp_path):
     reply = run(ask(out, 0, [{"role": "user", "content": "hi"}], Odd()))
     assert reply == "half an emoji �"
     reply.encode("utf-8")
+
+def test_interview_question_lone_surrogate_is_replaced_before_sending(tmp_path):
+    # input() hands back a lone surrogate for an undecodable pasted byte (surrogateescape);
+    # no UTF-8 request body can carry it, so every later turn of the session failed too.
+    import json as _json
+
+    from zerkalo.interview import ask
+
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    sc = _json.loads((out / "scenario.json").read_text(encoding="utf-8"))
+    sc["proposition"] += chr(0xD800)  # a "\ud800" escape in a hand-edited scenario.json
+    (out / "scenario.json").write_text(_json.dumps(sc), encoding="utf-8")
+    sent = []
+
+    class Spy:
+        async def text(self, system, messages, *, role, hint=None):
+            sent.append((system, messages))
+            return "ok"
+
+    history = [{"role": "user", "content": "bad byte " + chr(0xDCFF)}]
+    run(ask(out, 0, history, Spy()))
+    system, messages = sent[0]
+    system.encode("utf-8")
+    assert messages[0]["content"] == "bad byte �"
+    assert history[0]["content"].endswith(chr(0xDCFF))  # the caller's list is not mutated
+
+
+def test_report_survives_lone_surrogates_in_hand_edited_run_files(tmp_path):
+    # A "\ud800" escape decodes to a lone surrogate: the report crashed writing report.md.
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r")
+    s = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    s["scenario"] += chr(0xD800)
+    s["segments"] = {k + chr(0xDC00): v for k, v in s["segments"].items()}
+    (out / "summary.json").write_text(json.dumps(s), encoding="utf-8")
+    w = json.loads((out / "world.json").read_text(encoding="utf-8"))
+    w["summary"] = "world " + chr(0xDBFF)
+    (out / "world.json").write_text(json.dumps(w), encoding="utf-8")
+    run(generate(out, MockLLM()))
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "�" in md and (out / "report.html").exists()
+
 
 def test_report_rerun_failure_leaves_previous_report_whole(tmp_path, monkeypatch):
     import zerkalo.report as report_mod
@@ -875,3 +931,147 @@ def test_load_agent_ignores_boolean_id(tmp_path):
     (tmp_path / "agents.json").write_text(_json.dumps([{**agent, "id": True}, {**agent, "id": 1, "name": "B"}]),
                                          encoding="utf-8")
     assert load_agent(tmp_path, 1)["name"] == "B"
+
+
+def test_failed_compare_leaves_no_empty_run_folder(tmp_path, monkeypatch):
+    from zerkalo import cli
+    from zerkalo.llm import ZerkaloLLMError
+
+    async def boom(*a, **k):
+        raise ZerkaloLLMError("rate limited")
+    monkeypatch.setattr(cli, "compare", boom)
+    assert main(["compare", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path)]) == 1
+    assert list(tmp_path.iterdir()) == []  # the claimed folder is released when nothing was saved
+
+
+def test_resave_failure_keeps_the_previous_run_files_whole(tmp_path, monkeypatch):
+    # A save interrupted part-way must leave each run file either old or new, never truncated.
+    import zerkalo.rundata as rundata
+
+    res = run(Simulation(small(), MockLLM()).run())
+    out = res.save(tmp_path / "r1")
+    before = (out / "summary.json").read_text(encoding="utf-8")
+    real_replace = rundata.os.replace
+
+    def failing_replace(src, dst):
+        if Path(dst).name == "summary.json":
+            raise OSError("disk full")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(rundata.os, "replace", failing_replace)
+    res.premise = Premise(label="later", text="A different premise.", source="x")
+    with pytest.raises(OSError):
+        res.save(out)
+    monkeypatch.undo()
+    assert (out / "summary.json").read_text(encoding="utf-8") == before
+    json.loads(before)
+    assert not [p.name for p in out.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_json_nested_thousands_deep_is_bad_data_not_a_crash(tmp_path, monkeypatch):
+    # json raises RecursionError (not a ValueError) for this, which every handler missed.
+    from zerkalo.provider_config import parse_specs
+    from zerkalo.providers import json_from_text
+    from zerkalo.rundata import RunDataError, read_json
+    from zerkalo.settings import GeoSettingsError, load_settings
+
+    deep = "[" * 20_000
+    f = tmp_path / "summary.json"
+    f.write_text(deep, encoding="utf-8")
+    with pytest.raises(RunDataError, match="nested too deeply"):
+        read_json(f, dict)
+    monkeypatch.setenv("ZERKALO_SETTINGS_PATH", str(f))
+    assert load_settings().geo_routing is False
+    with pytest.raises(GeoSettingsError):
+        load_settings(strict=True)
+    warnings = []
+    assert parse_specs(deep, warnings.append) == [] and warnings
+    with pytest.raises(ValueError):
+        json_from_text("{" + '"a":{' * 20_000)
+    assert json_from_text('prose {"ok": 1} then {"a":' + '{"a":' * 20_000) == {"ok": 1}
+
+
+def test_a_folder_where_a_file_should_be_is_named_plainly(tmp_path, monkeypatch, capsys):
+    from zerkalo.cli import main
+    from zerkalo.rundata import write_text_atomic
+    from zerkalo.settings import GeoSettingsError, load_settings
+
+    folder = tmp_path / "settings.json"
+    folder.mkdir()
+    # Windows used to say "Access is denied" about a hidden temp file instead of the real path.
+    with pytest.raises(IsADirectoryError) as info:
+        write_text_atomic(folder, "x")
+    assert info.value.filename == str(folder) and "folder" in info.value.strerror
+    assert list(folder.iterdir()) == [] and [p.name for p in tmp_path.iterdir()] == ["settings.json"]
+
+    monkeypatch.setenv("ZERKALO_SETTINGS_PATH", str(folder))
+    monkeypatch.delenv("INFINITUM_GEO_ENABLED", raising=False)
+    assert load_settings().geo_routing is False
+    with pytest.raises(GeoSettingsError, match="is a folder"):
+        load_settings(strict=True)
+    assert main(["settings"]) == 2 and "is a folder" in capsys.readouterr().err
+    assert main(["settings", "--geo-routing"]) == 1
+    err = capsys.readouterr().err
+    assert str(folder) in err and ".tmp" not in err
+
+
+def test_ensure_dir_names_the_file_in_the_way(tmp_path):
+    from zerkalo.rundata import ensure_dir
+
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    for target in (blocker, blocker / "sub" / "deeper"):
+        with pytest.raises(NotADirectoryError) as e:
+            ensure_dir(target)
+        assert e.value.filename == str(blocker)
+        assert "a file is in the way" in e.value.strerror
+    made = ensure_dir(tmp_path / "a" / "b")
+    assert made.is_dir() and ensure_dir(made) == made  # existing folder is fine
+
+
+def test_out_or_init_on_a_file_reports_the_file_not_a_windows_error(tmp_path, capsys):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    for args in (["run", str(EXAMPLE), "--mock", "--out", str(blocker)],
+                 ["run", str(EXAMPLE), "--mock", "--out", str(blocker / "sub")],
+                 ["compare", str(EXAMPLE), "--mock", "--out", str(blocker)],
+                 ["init", str(blocker)]):
+        assert main(args) == 1
+        err = capsys.readouterr().err
+        assert f"file error: {blocker}: a file is in the way of this folder" in err
+    assert blocker.read_text() == "x"
+
+
+def test_interview_on_a_folder_that_is_not_a_run_names_the_missing_file(tmp_path, capsys):
+    rc = main(["interview", str(tmp_path), "--agent", "1", "--ask", "hi", "--mock"])
+    assert rc == 2
+    assert "agents.json" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("content", [None, "{bad", "[]", "{}", '{"proposition": "  "}'])
+def test_interview_checks_scenario_json_before_the_prompt_opens(tmp_path, monkeypatch, capsys, content):
+    res = run(Simulation(small(), MockLLM()).run())
+    out = res.save(tmp_path / "r1")
+    if content is None:
+        (out / "scenario.json").unlink()
+    else:
+        (out / "scenario.json").write_text(content, encoding="utf-8")
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda *a: asked.append(1) or "hi")
+    rc = main(["interview", str(out), "--agent", "0", "--mock"])
+    captured = capsys.readouterr()
+    assert rc == 2 and not asked  # refused before asking the user to type anything
+    assert "scenario.json" in captured.err and "Interviewing" not in captured.out
+
+
+def test_report_and_interview_name_a_missing_run_folder_or_a_file(tmp_path, capsys):
+    miss = tmp_path / "nope"
+    for argv in (["report", str(miss), "--mock"], ["interview", str(miss), "--agent", "0", "--ask", "hi", "--mock"]):
+        assert main(argv) == 2
+        err = capsys.readouterr().err
+        assert f"run folder not found: {miss}" in err and "summary.json" not in err and "agents.json" not in err
+    f = tmp_path / "file.txt"
+    f.write_text("x", encoding="utf-8")
+    for argv in (["report", str(f), "--mock"], ["interview", str(f), "--agent", "0", "--ask", "hi", "--mock"]):
+        assert main(argv) == 2
+        assert f"not a run folder (it is a file): {f}" in capsys.readouterr().err

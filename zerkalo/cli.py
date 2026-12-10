@@ -13,10 +13,10 @@ from . import __version__
 from .compare import check_labels, compare, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .geo import announce, annotate_saved_run
-from .interview import ask, load_agent
+from .interview import ask, load_agent, load_proposition
 from .llm import ZerkaloLLMError, make_llm
 from .report import generate
-from .rundata import RunDataError
+from .rundata import RunDataError, ensure_dir
 from .settings import (
     GeoSettingsError,
     Settings,
@@ -111,7 +111,7 @@ def _check_out(base: str) -> None:
     a file in the way or a read-only folder raises OSError, reported by main()."""
     import tempfile
 
-    Path(base).mkdir(parents=True, exist_ok=True)
+    ensure_dir(Path(base))
     with tempfile.TemporaryFile(dir=base):
         pass
 
@@ -170,7 +170,14 @@ async def cmd_compare(a) -> int:
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     out = run_dir(a.out, sc, "compare")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
-    results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True))
+    try:
+        results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True))
+    except BaseException:
+        try:  # run_dir claimed the folder up front; leave no empty one behind when nothing was saved
+            out.rmdir()
+        except OSError:
+            pass
+        raise
     best = rank(sc, results)[0]
     print((out / "comparison.md").read_text(encoding="utf-8"))
     failed: list[Path] = []
@@ -192,6 +199,24 @@ async def cmd_compare(a) -> int:
         print("retry the missing report(s) with: " + "; ".join(f"zerkalo report {p}" for p in failed), file=sys.stderr)
         return 1
     return 0
+
+
+def _run_dir_problem(path: Path) -> bool:
+    """Name a run folder that is missing or is a file (same message on every OS: POSIX reads
+    `file/summary.json` as "Not a directory", Windows as "not found: file/summary.json")."""
+    if not path.exists():
+        print(f"run folder not found: {path}", file=sys.stderr)
+        return True
+    if not path.is_dir():
+        print(f"not a run folder (it is a file): {path}", file=sys.stderr)
+        return True
+    return False
+
+
+def _not_found(path: Path, e: FileNotFoundError) -> None:
+    """Name the run file missing from an existing folder."""
+    print(f"not found: {e.filename or path}", file=sys.stderr)
+    _compare_hint(path)
 
 
 def _compare_hint(path: Path) -> None:
@@ -216,20 +241,22 @@ def _saved_models(run_path: Path):
     try:
         data = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))
         return Models(**data["models"])
-    except (OSError, ValueError, KeyError, TypeError, ValidationError):
+    except (OSError, ValueError, KeyError, TypeError, ValidationError, RecursionError):
         return Models()
 
 
 def _saved_scenario_name(run_path: Path) -> str | None:
     try:
         name = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))["name"]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     return name if isinstance(name, str) else None
 
 
 async def cmd_report(a) -> int:
     path = Path(a.run)
+    if _run_dir_problem(path):
+        return 2
     sc = load_scenario(a.scenario) if a.scenario else None
     saved = _saved_scenario_name(path)
     if sc and saved is not None and saved != sc.name:
@@ -240,8 +267,7 @@ async def cmd_report(a) -> int:
     try:
         fc = await generate(path, llm)
     except FileNotFoundError as e:
-        print(f"not found: {e.filename or path}", file=sys.stderr)
-        _compare_hint(path)
+        _not_found(path, e)
         return 2
     annotate_saved_run(path, sc)
     announce(path, sc)
@@ -255,12 +281,17 @@ async def cmd_interview(a) -> int:
         # A script passing an empty variable would otherwise "succeed" with no answer at all.
         print("--ask needs a question (omit --ask for an interactive interview)", file=sys.stderr)
         return 2
+    if _run_dir_problem(path):
+        return 2
     llm = make_llm(_saved_models(path), a.mock)
     try:
         agent = load_agent(path, a.agent)
-    except FileNotFoundError:
-        print(f"not found: {path}", file=sys.stderr)
-        _compare_hint(path)
+        # Checked before the prompt opens: a damaged scenario.json would otherwise end the
+        # session only after the first question was typed.
+        proposition = load_proposition(path)
+    except FileNotFoundError as e:
+        # Name the missing file: a folder that exists but is not a run read as "not found: <folder>".
+        _not_found(path, e)
         return 2
     except KeyError as e:
         print(e.args[0], file=sys.stderr)
@@ -278,7 +309,7 @@ async def cmd_interview(a) -> int:
             break
         history.append({"role": "user", "content": q})
         try:
-            reply = await ask(path, a.agent, history, llm, agent)
+            reply = await ask(path, a.agent, history, llm, agent, proposition)
         except ZerkaloLLMError as e:
             history.pop()  # unanswered: don't leave a dangling user turn in the conversation
             if one_shot:
@@ -319,7 +350,7 @@ def cmd_init(a) -> int:
         print("init needs a folder name", file=sys.stderr)
         return 2
     d = Path(a.dir)
-    (d / "seed").mkdir(parents=True, exist_ok=True)
+    ensure_dir(d / "seed")
     f = d / "scenario.yaml"
     if f.exists():
         print(f"{f} already exists", file=sys.stderr)

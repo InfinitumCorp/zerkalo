@@ -432,3 +432,117 @@ def test_ip_with_trailing_punctuation_or_port_punycode_tld_and_mapped_ipv4():
     assert _matches(db, ["::1"])[0]["value"] == "::1"  # IPv6 colons are not stripped
     assert _matches(db, ["site.xn--p1ai"])[0]["categories"] == ["cn"]
     assert _matches(db, ["xn--"]) == []
+
+
+def test_geosite_regex_keeps_its_published_text_and_matches_any_case():
+    from zerkalo.geo import SiteIndex
+
+    s = SiteIndex()
+    s.add("letters", 1, r"^\D+\.com$")  # lowercased it became ^\d+ and matched digits only
+    s.add("dot", 1, r"example\.")  # stripping the dot left a dangling backslash and the entry was dropped
+    s.add("upper", 1, r"^Mixed\.Org$")
+    assert s.categories("abc.com") == ["letters"]
+    assert s.categories("123.com") == []
+    assert s.categories("www.example.net") == ["dot"]
+    assert s.categories("MIXED.org") == ["upper"]
+
+
+def test_fetch_refuses_an_oversized_download_and_installs_nothing(tmp_path, monkeypatch):
+    import zerkalo.geo_fetch as gf
+
+    monkeypatch.setattr(gf, "MAX_BYTES", 100)  # the 75-byte checksum file still fits
+    digest = sha256_bytes(b"x" * 120)
+    lock = _lock(tmp_path, "geoip.dat", digest)
+    closed = []
+
+    class _Chunks(_Body):
+        def __init__(self, data):
+            super().__init__(data)
+            self._left = [data[i:i + 40] for i in range(0, len(data), 40)]
+
+        def read(self, _n=-1):
+            return self._left.pop(0) if self._left else b""
+
+        def close(self):
+            closed.append(True)
+
+    def opener(url: str):
+        if url.endswith(".sha256sum"):
+            return _Body(f"{digest}  geoip.dat\n".encode())
+        return _Chunks(b"x" * 120)
+
+    with pytest.raises(ValueError, match="exceeded 100 bytes"):
+        install_datasets(lock, tmp_path / "geo", opener)
+    assert closed == [True]  # the response is closed even when the read is cut short
+    assert not list((tmp_path / "geo").iterdir())
+
+
+@pytest.mark.parametrize("name", ["evil.dat", "../geoip.dat", "geoip.dat/"])
+def test_lockfile_refuses_unexpected_dataset_names(tmp_path, name):
+    with pytest.raises(ValueError, match="unexpected dataset name"):
+        load_lock(_lock(tmp_path, name, "ab" * 32))
+
+
+@pytest.mark.parametrize("digest", ["ab" * 31, "zz" * 32, "ab" * 32 + "00"])
+def test_lockfile_refuses_a_malformed_digest(tmp_path, digest):
+    with pytest.raises(ValueError, match="64 hex"):
+        load_lock(_lock(tmp_path, "geoip.dat", digest))
+
+
+@pytest.mark.parametrize("body", ['{"datasets": []}', "[]", '{"datasets": [{"name": "geoip.dat"}]}'])
+def test_lockfile_refuses_empty_or_incomplete_files(tmp_path, body):
+    path = tmp_path / "geo.lock.json"
+    path.write_text(body, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_lock(path)
+
+
+def test_lockfile_digest_is_lowercased(tmp_path):
+    assert load_lock(_lock(tmp_path, "geoip.dat", "AB" * 32))[0]["sha256"] == "ab" * 32
+
+
+def test_official_checksum_text_without_a_digest_is_refused():
+    with pytest.raises(ValueError, match="no SHA-256"):
+        parse_sha256sum("404: Not Found")
+
+
+def test_fetch_main_reports_failures_with_exit_code_one(tmp_path, monkeypatch, capsys):
+    import zerkalo.geo_fetch as gf
+
+    lock = _lock(tmp_path, "geoip.dat", "cd" * 32)
+    monkeypatch.setattr(gf, "default_paths", lambda: (lock, tmp_path / "geo"))
+
+    def mismatch(url: str):
+        return _Body(f"{'ab' * 32}  geoip.dat\n".encode())
+
+    monkeypatch.setattr(gf, "default_opener", mismatch)
+    monkeypatch.setattr(gf.install_datasets, "__defaults__", (mismatch,))
+    assert gf.main() == 1
+    assert "checksum mismatch for geoip.dat" in capsys.readouterr().err
+
+    def offline(url: str):
+        raise OSError("network unreachable")
+
+    monkeypatch.setattr(gf.install_datasets, "__defaults__", (offline,))
+    assert gf.main() == 1
+    assert "geo fetch failed: network unreachable" in capsys.readouterr().err
+
+    payload = b"ok"
+    good = sha256_bytes(payload)
+    lock.write_text(lock.read_text(encoding="utf-8").replace("cd" * 32, good), encoding="utf-8")
+
+    def ok(url: str):
+        return _Body(f"{good}  geoip.dat\n".encode() if url.endswith(".sha256sum") else payload)
+
+    monkeypatch.setattr(gf.install_datasets, "__defaults__", (ok,))
+    assert gf.main() == 0
+    out = capsys.readouterr().out
+    assert f"geoip.dat sha256 {good} ok" in out and "data directory:" in out
+
+
+def test_install_names_a_file_in_the_way_of_the_data_folder(tmp_path):
+    from zerkalo import geo_fetch
+    blocker = tmp_path / "geo"
+    blocker.write_text("not a folder", encoding="utf-8")
+    with pytest.raises(NotADirectoryError, match="a file is in the way"):
+        geo_fetch.install_datasets(tmp_path / "lock.json", blocker / "sub")

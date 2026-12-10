@@ -202,6 +202,8 @@ def _choice_text(out: dict) -> str:
         raise ZerkaloLLMError(f"model server returned no choices: {str(out)[:200]}")
     msg = choices[0].get("message")
     content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, list):  # content-parts form: [{"type": "text", "text": "..."}], not its repr
+        content = "".join(p["text"] for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
     if content is None:
         raise ZerkaloLLMError(f"model server returned no message content: {str(out)[:200]}")
     return str(content)
@@ -265,9 +267,9 @@ class OpenWeightsLLM:
 
     @staticmethod
     def _answer(text: Any) -> str:
-        import re
+        from .google_ai import strip_thoughts  # also drops leading <thought> blocks and an unclosed one
 
-        return re.sub(r"<think>[\s\S]*?</think>", "", "" if text is None else str(text)).strip()
+        return strip_thoughts("" if text is None else str(text))
 
     async def structured(self, system, prompt, schema, *, role, hint=None):
         model = self._cfg(role)
@@ -291,7 +293,10 @@ class OpenWeightsLLM:
         model = self._cfg(role)
         out = await self._chat(model, [{"role": "system", "content": system}, *messages])
         self.usage.add(_usage(out))
-        return self._answer(_choice_text(out))
+        answer = self._answer(_choice_text(out))
+        if not answer:  # e.g. a reasoning model that spent its budget inside <think>: an error, as with Claude
+            raise ZerkaloLLMError("open-weight model returned an empty answer")
+        return answer
 
 
 def _usage(out: dict) -> Any:
@@ -429,4 +434,14 @@ def make_llm(models: Models, mock: bool, seed: int = 7) -> LLM:
     if explicit not in ("", "google"):
         return base
     use_google = google_enabled()
+    if use_google:
+        from .google_ai import api_key
+        from .provider_config import _latin1
+
+        if not _latin1(api_key()):  # no HTTP header can carry it: every Google call failed over silently
+            import sys
+
+            print("zerkalo: GEMINI_API_KEY/GOOGLE_API_KEY has characters an HTTP header cannot carry; "
+                  "Google skipped", file=sys.stderr)
+            use_google = False
     return build_chain(base, models, load_specs(), (lambda nxt: GoogleLLM(models, nxt)) if use_google else None)

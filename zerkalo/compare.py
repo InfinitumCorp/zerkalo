@@ -7,6 +7,7 @@ Every variant runs in the same world, with the same agents, graph and random str
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 
 from .config import Scenario
@@ -26,8 +27,9 @@ MAX_LABEL = 64
 
 
 def _folder_key(label: str) -> str:
-    """How a case-insensitive filesystem (Windows, macOS) sees the folder name."""
-    return label.casefold()
+    """How a case-insensitive filesystem (Windows, macOS) sees the folder name. macOS also ignores
+    Unicode normalization: a composed "é" and "e" + combining accent open the same folder."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", label).casefold())
 
 
 def variant_dir(out_dir: Path, label: str) -> Path:

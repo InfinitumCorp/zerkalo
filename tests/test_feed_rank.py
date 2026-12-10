@@ -119,3 +119,15 @@ def test_bad_ranking_settings_fail_clearly():
     # A numeric string still works, as for weights and predictions.
     ranked = score_candidates(drafts, oon_weight="0.5")
     assert [r["author"] for r in ranked] == ["b", "a"]
+
+
+def test_candidates_must_be_a_list():
+    import pytest
+
+    for bad in (None, 5, "draft", {"author": "a", "predictions": {"favorite": 0.5}}):
+        with pytest.raises(ValueError, match="candidates must be a list"):
+            score_candidates(bad)
+    # Any iterable of drafts still works, and an empty list ranks nothing.
+    assert score_candidates([]) == []
+    gen = ({"author": a, "predictions": {"favorite": 0.5}} for a in "ab")
+    assert len(score_candidates(gen)) == 2

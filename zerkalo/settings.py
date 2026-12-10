@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .rundata import write_text_atomic
+from .rundata import ensure_dir, write_text_atomic
 
 log = logging.getLogger("zerkalo.settings")
 
@@ -45,6 +45,10 @@ def set_cli_geo_override(value: bool | None) -> None:
 def load_settings(*, strict: bool = False) -> Settings:
     path = settings_path()
     if not path.is_file():
+        if path.is_dir():  # `zerkalo settings` used to report "off" and point at a folder
+            if strict:
+                raise GeoSettingsError(f"cannot read settings {path}: it is a folder, not a file")
+            log.warning("cyber geo-routing settings path %s is a folder; staying off", path)
         return Settings()
     try:
         raw = path.read_text(encoding="utf-8-sig")  # hand-edited on Windows: PowerShell 5 writes a BOM
@@ -59,7 +63,7 @@ def load_settings(*, strict: bool = False) -> Settings:
         if not isinstance(value, bool):
             raise ValueError("geo_routing must be true or false")
         return Settings(geo_routing=value)
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:  # RecursionError: JSON nested thousands deep
         if strict:
             raise GeoSettingsError(f"cannot read settings {path}: {exc}") from exc
         log.warning("cyber geo-routing settings unreadable (%s); staying off", exc)
@@ -68,7 +72,7 @@ def load_settings(*, strict: bool = False) -> Settings:
 
 def save_settings(settings: Settings) -> Path:
     path = settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_dir(path.parent)
     # Swapped in whole via a unique temp file: an interrupted save never leaves a half-written
     # file, and two `zerkalo settings` processes cannot write into each other's temp file.
     write_text_atomic(path, json.dumps({"geo_routing": settings.geo_routing}, indent=2) + "\n")

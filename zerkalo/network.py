@@ -39,7 +39,7 @@ def build_graph(agents: list[Agent], seed: int, follows: int = 8, homophily: flo
         for t in targets:
             g.add_edge(a.id, t)
             indeg[t] += 1
-    top = max(indeg.values())
+    top = max(indeg.values(), default=1.0)  # an empty public is an empty graph, not a crash
     for a in agents:
         a.influence = round((indeg[a.id] - 1) / max(top - 1, 1), 4)
     return g
