@@ -477,7 +477,8 @@ def cmd_check(a) -> int:
     print(f"  models     agent {sc.models.agent} ({sc.models.agent_effort}), "
           f"analyst {sc.models.analyst} ({sc.models.analyst_effort})")
     print(f"  seed text  {len(sc.seed_files)} file(s), {seed_chars:,} characters")
-    print(f"  premises   {', '.join(p.label for p in premises) or '(none: only a baseline can be run)'}")
+    named = [p.label + (f" (to {', '.join(p.audience)})" if p.audience else "") for p in premises]
+    print(f"  premises   {', '.join(named) or '(none: only a baseline can be run)'}")
     note = f" on {a.seeds} seeds" if a.seeds > 1 else ""
     print(f"Estimated model calls{note}:")
     print(f"  run                ~{e.run(a.seeds):,}")

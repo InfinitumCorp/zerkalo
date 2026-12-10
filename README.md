@@ -120,6 +120,8 @@ premise:
   stance: 0.8                  # direction it pushes (-1 … +1)
   reach: 0.15                  # share of the public the source reaches directly
   inject_round: 2
+  # audience: [Drivers & commuters]   # aim the source at some segments; reach is then a share of them.
+                                      # Needs `segments`. Omit to reach into the whole public.
 variants: [ … ]                # more premises for `zerkalo compare`
 models:
   agent: claude-opus-5-5

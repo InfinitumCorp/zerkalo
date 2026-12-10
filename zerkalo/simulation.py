@@ -21,7 +21,7 @@ from typing import Callable
 
 import networkx as nx
 
-from .config import Premise, Scenario
+from .config import Premise, Scenario, segment_key
 from .geo import maybe_annotate
 from .llm import LLM, ZerkaloLLMError, premise_strength
 from .network import build_graph
@@ -239,8 +239,12 @@ class Simulation:
 
         pr = self.premise
         if pr:
-            n = round(pr.reach * len(self.agents))
-            ranked = sorted(self.agents, key=lambda a: a.influence, reverse=True)
+            public = self.agents
+            if pr.audience:  # a targeted source: `reach` is a share of the segments it is aimed at
+                wanted = {segment_key(x) for x in pr.audience}
+                public = [a for a in self.agents if segment_key(a.segment) in wanted]
+            n = round(pr.reach * len(public))
+            ranked = sorted(public, key=lambda a: a.influence, reverse=True)
             top = [a.id for a in ranked[: n // 2]]
             rest = [a.id for a in ranked[n // 2:]]
             # separate stream, so variants keep the same activity/decision randomness (common random numbers)

@@ -198,6 +198,8 @@ def table(sc: Scenario, results: list[RunResult]) -> str:
         s = r.summary()
         label = _label(r)
         text = (r.premise.text[:70] + "…") if r.premise and len(r.premise.text) > 70 else (r.premise.text if r.premise else "—")
+        if r.premise and r.premise.audience:
+            text = f"(to {', '.join(r.premise.audience)}) {text}"
         cells = [str(i), label, f"{mean_support(r):.0%}"]
         if seeds > 1:
             cells.append(f"{min(supports(r)):.0%}–{max(supports(r)):.0%}")
