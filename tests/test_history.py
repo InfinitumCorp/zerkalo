@@ -1,0 +1,64 @@
+"""zerkalo runs: one line per run, comparison and sweep."""
+
+import json
+
+from zerkalo.cli import main
+from zerkalo.history import list_runs
+
+YAML = """name: x
+proposition: Close the ring road
+n_agents: 20
+n_llm_agents: 3
+rounds: 3
+premise: {label: a, text: first message, inject_round: 1}
+variants:
+  - {label: b, text: second message, inject_round: 1}
+"""
+
+
+def test_lists_each_kind_newest_first(tmp_path, capsys):
+    f = tmp_path / "s.yaml"
+    f.write_text(YAML, encoding="utf-8")
+    out = tmp_path / "runs"
+    assert main(["run", str(f), "--mock", "--seeds", "2", "--out", str(out)]) == 0
+    assert main(["compare", str(f), "--mock", "--out", str(out)]) == 0
+    assert main(["sweep", str(f), "--mock", "--param", "reach", "--values", "0.1,0.2", "--out", str(out)]) == 0
+
+    entries = list_runs(out)
+    assert [e["name"] for e in entries] == sorted((d.name for d in out.iterdir()), reverse=True)
+    by_kind = {e["kind"]: e for e in entries}
+    assert set(by_kind) == {"run", "compare", "sweep"}
+    assert by_kind["run"]["about"].startswith("a: support ") and "of 2 seeds" in by_kind["run"]["about"]
+    assert by_kind["compare"]["about"].startswith("3 variants, best ")
+    assert by_kind["sweep"]["about"].startswith("reach over 2 value(s), best ")
+    assert all(e["mock"] for e in entries)
+
+    capsys.readouterr()
+    assert main(["runs", str(out), "--limit", "2"]) == 0
+    shown = capsys.readouterr().out
+    assert "[mock]" in shown and "2 of 3 shown" in shown
+
+
+def test_damaged_stopped_and_foreign_folders(tmp_path):
+    (tmp_path / "damaged").mkdir()
+    (tmp_path / "damaged" / "summary.json").write_text("{", encoding="utf-8")
+    (tmp_path / "stopped" / "baseline").mkdir(parents=True)
+    (tmp_path / "stopped" / "baseline" / "summary.json").write_text(json.dumps({"final_support": 0.5}), encoding="utf-8")
+    (tmp_path / "half").mkdir()
+    (tmp_path / "half" / "comparison.md").write_text("x", encoding="utf-8")
+    (tmp_path / "photos").mkdir()
+    (tmp_path / "notes.txt").write_text("x", encoding="utf-8")
+
+    found = {e["name"]: e for e in list_runs(tmp_path)}
+    assert set(found) == {"damaged", "stopped", "half"}
+    assert "damaged" in found["damaged"]["about"]
+    assert found["stopped"]["kind"] == "unfinished" and "baseline" in found["stopped"]["about"]
+    assert "missing or damaged" in found["half"]["about"]
+    assert not any(e["mock"] for e in found.values())
+
+
+def test_missing_and_empty_folders(tmp_path, capsys):
+    assert main(["runs", str(tmp_path / "nowhere")]) == 2
+    assert "no runs folder" in capsys.readouterr().err
+    assert main(["runs", str(tmp_path)]) == 0
+    assert "no runs in" in capsys.readouterr().out

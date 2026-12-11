@@ -1,4 +1,4 @@
-"""Command line: zerkalo run | compare | sweep | check | report | diff | agents | interview | export | init | settings"""
+"""Command line: zerkalo run | compare | sweep | check | report | runs | diff | agents | interview | export | init | settings"""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decis
 from .estimate import estimate
 from .export import export_run
 from .geo import announce, annotate_saved_run
+from .history import format_runs, list_runs
 from .interview import ask, load_agent, load_proposition
 from .llm import MockLLM, ZerkaloLLMError, make_llm
 from .public import load_public
@@ -636,6 +637,22 @@ def cmd_settings(a) -> int:
     return 0
 
 
+def cmd_runs(a) -> int:
+    path = Path(a.folder)
+    if not a.folder.strip() or not path.is_dir():
+        print(f"no runs folder at {a.folder!r} (run something first, or name the folder you gave --out)",
+              file=sys.stderr)
+        return 2
+    entries = list_runs(path)
+    if not entries:
+        print(f"no runs in {path}")
+        return 0
+    print(format_runs(entries[:a.limit]))
+    if len(entries) > a.limit:
+        print(f"\n{a.limit} of {len(entries)} shown; --limit N shows more")
+    return 0
+
+
 def cmd_agents(a) -> int:
     path = Path(a.run)
     if _run_dir_problem(path):
@@ -836,6 +853,10 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--ask", help="ask a single question and exit")
     i.add_argument("--mock", action="store_true")
 
+    ls = sub.add_parser("runs", help="list the runs, comparisons and sweeps in a folder, newest first")
+    ls.add_argument("folder", nargs="?", default="runs")
+    ls.add_argument("--limit", type=_positive_int, default=20)
+
     g = sub.add_parser("agents", help="list the people in a finished run, to pick one to interview")
     g.add_argument("run")
     g.add_argument("--sort", choices=SORTS, default="moved",
@@ -864,6 +885,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_init(a)
         if a.cmd == "check":
             return cmd_check(a)
+        if a.cmd == "runs":
+            return cmd_runs(a)
         if a.cmd == "agents":
             return cmd_agents(a)
         if a.cmd == "export":
