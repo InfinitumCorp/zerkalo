@@ -115,8 +115,14 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
         short = 0  # batches of 10 until n are filled; a model that keeps coming back short gets MAX_TOP_UPS tries
         while len(out) < n and short < MAX_TOP_UPS:
             k = min(10, n - len(out))
+            ask = prompt.replace(f"Write {n}", f"Write {k}")
+            if out:
+                # Every batch used to be the identical request, so a segment of 30 came back as the
+                # same 10 people three times (exactly so with --mock). Name who already exists.
+                seen = "; ".join(f"{_cut(p.name, MAX_SHORT)} ({_cut(p.occupation, MAX_SHORT)})" for p in out[-30:])
+                ask += f"\nThese people already exist in this segment; write {k} different ones: {seen}"
             try:
-                batch = await llm.structured(SYSTEM, prompt.replace(f"Write {n}", f"Write {k}"), PersonaBatch, role="analyst",
+                batch = await llm.structured(SYSTEM, ask, PersonaBatch, role="analyst",
                                              hint={"n": k, "baseline_stance": seg.baseline_stance})
             except ZerkaloLLMError:
                 # Setup must survive a rate-limited / refusing backend: the procedural

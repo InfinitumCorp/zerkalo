@@ -188,3 +188,27 @@ def test_huge_model_shares_do_not_overflow_to_an_empty_public():
     assert [s.share for s in w.segments] == [0.5, 0.5]
     agents = run(build_population(scenario(50, 0), w, MockLLM()))
     assert len(agents) == 50
+
+
+def test_later_persona_batches_ask_for_different_people_not_the_same_request():
+    """A segment needing 25 LLM personas is asked in batches of 10; each later batch names the people
+    who already exist, instead of resending the identical request (3 copies of the same 10 people)."""
+    prompts: list[str] = []
+
+    class Recording(MockLLM):
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            if schema is PersonaBatch:
+                prompts.append(prompt)
+            return await super().structured(system, prompt, schema, role=role, hint=hint)
+
+    w = world()
+    w.segments = w.segments[:1]
+    w.segments[0].share = 1.0
+    agents = run(build_population(scenario(30, 25), w, Recording()))
+    assert len(prompts) == 3 and len(set(prompts)) == 3
+    assert "Write 10 personas" in prompts[0] and "already exist" not in prompts[0]
+    assert "Write 5 personas" in prompts[2] and "write 5 different ones" in prompts[2]
+    first_names = {a.name for a in agents[:10]}
+    assert all(name in prompts[1] for name in first_names)
+    llm = [(a.name, a.age, a.occupation) for a in agents if a.is_llm]
+    assert len(llm) == 25 and len(set(llm)) > 10  # the mock answers each distinct request differently
