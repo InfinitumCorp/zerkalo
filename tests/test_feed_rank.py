@@ -174,3 +174,12 @@ def test_huge_ranking_settings_are_refused_not_overflowed():
     oon = [{"author": "a", "in_network": False, "predictions": {"favorite": 1e10}}]
     with pytest.raises(ValueError, match="overflowed"):
         score_candidates(oon, oon_weight=1e300)
+
+
+def test_integer_too_large_for_a_float_is_refused_not_a_crash():
+    # float(10**400) raises OverflowError, which escaped as a bare crash instead of the ValueError.
+    same = [{"author": "a", "predictions": {"favorite": 1.0}} for _ in range(3)]
+    with pytest.raises(ValueError, match="diversity_decay"):
+        score_candidates(same, author_diversity=True, diversity_decay=10 ** 400)
+    with pytest.raises(ValueError):
+        score_candidates([{"author": "a", "predictions": {"favorite": 10 ** 400}}])

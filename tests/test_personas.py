@@ -236,3 +236,17 @@ def test_batch_size_does_not_rewrite_the_proposition_or_world_text():
     for p in prompts:
         assert "Parliament should Write 25 laws a year" in p and "Deputies want to Write 25 laws a year." in p
     assert "Write 10 personas" in prompts[0] and "Write 5 personas" in prompts[2]
+
+
+def test_list_item_too_large_for_a_float_is_a_validation_error():
+    # A model's 10**400 in a values list made math.isfinite raise OverflowError, which is not a
+    # ValueError: it escaped the LLM error handling instead of failing the batch cleanly.
+    import pytest
+    from pydantic import ValidationError
+
+    p = {"name": "a", "age": 30, "occupation": "o", "city": "c", "bio": "b", "values": [10 ** 400, 7],
+         "media_diet": [], "stance": 0, "certainty": 0.5, "voice": "v"}
+    with pytest.raises(ValidationError):
+        PersonaBatch.model_validate({"personas": [p]})
+    p["values"] = [7]
+    assert PersonaBatch.model_validate({"personas": [p]}).personas[0].values == ["7"]

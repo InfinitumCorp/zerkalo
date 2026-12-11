@@ -82,8 +82,13 @@ def _listify(data: Any, keys: tuple[str, ...]) -> Any:
 
 def _textnum(v: Any) -> Any:
     """A bare finite number becomes its text; anything else (booleans included) is returned unchanged."""
-    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
-        return str(v)
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        try:
+            finite = math.isfinite(v)
+        except OverflowError:  # an int too large for a float: raised past the schema check as a crash
+            return v
+        if finite:
+            return str(v)
     return v
 
 

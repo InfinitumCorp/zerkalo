@@ -704,3 +704,11 @@ def test_provider_name_must_be_text_not_null_or_boolean():
         assert parse_specs(json.dumps([{**OPENAI, "name": bad}]), warns.append) == []
     assert len(warns) == 4 and all("name is required" in w for w in warns)
     assert [s.name for s in parse_specs(json.dumps([{**OPENAI, "name": 7}]), warns.append)] == ["7"]
+
+
+def test_priority_too_large_for_a_float_skips_the_entry():
+    # float(10**400) raised OverflowError past parse_specs' per-entry ValueError handler: a traceback.
+    warnings = []
+    text = '[{"name":"x","kind":"openai","baseUrl":"https://a.b/v1","smart":["m"],"priority":1%s}]' % ("0" * 400)
+    assert parse_specs(text, warnings.append) == []
+    assert "priority must be a number" in warnings[0]

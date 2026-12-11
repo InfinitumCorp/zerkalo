@@ -73,7 +73,7 @@ def _num(value, kind, name):
         raise ValueError(f"{kind} {name!r} must be a number, got {value!r}")
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: an int too large for a float
         raise ValueError(f"{kind} {name!r} must be a number, got {value!r}") from None
     if not math.isfinite(out):
         raise ValueError(f"{kind} {name!r} must be finite, got {value!r}")
