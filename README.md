@@ -46,7 +46,7 @@ server wants a bearer token, set `ZERKALO_OPEN_WEIGHTS_KEY`.
 ## Use
 
 ```bash
-# scaffold a scenario
+# scaffold a scenario (the folder itself can then stand in for its scenario.yaml in every command)
 zerkalo init scenarios/my-campaign
 
 # before spending anything: validate the scenario and estimate the model calls (--seeds N, --rounds N).

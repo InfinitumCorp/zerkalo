@@ -218,8 +218,12 @@ def _unknown_keys(data: dict) -> list[tuple[str, list[str]]]:
 
 def load_scenario(path: str | Path) -> Scenario:
     path = Path(path)
-    if path.is_dir():  # Windows reports a folder as "Permission denied", which sends people the wrong way
-        raise ScenarioError(f"scenario path is a folder, not a YAML file: {path}")
+    if path.is_dir():
+        # `zerkalo init DIR` makes DIR/scenario.yaml, so the folder itself names that scenario.
+        if (path / "scenario.yaml").is_file():
+            path = path / "scenario.yaml"
+        else:  # Windows reports a folder as "Permission denied", which sends people the wrong way
+            raise ScenarioError(f"scenario path is a folder with no scenario.yaml in it: {path}")
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError as e:

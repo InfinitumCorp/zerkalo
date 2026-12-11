@@ -148,6 +148,17 @@ def test_empty_scenario_file_and_folder_path_have_clear_errors(tmp_path):
         load_scenario(tmp_path / "dir.yaml")
 
 
+def test_a_scenario_folder_means_its_scenario_yaml():
+    from pathlib import Path
+
+    from zerkalo.config import load_scenario
+
+    folder = Path(__file__).resolve().parents[1] / "examples" / "weekend-pedestrian"
+    sc = load_scenario(folder)
+    assert sc.base_dir == folder  # seed files resolve next to the YAML, as with the file path
+    assert sc.model_dump() == load_scenario(folder / "scenario.yaml").model_dump()
+
+
 def test_scenario_upper_bounds_catch_typos(tmp_path, capsys):
     """rounds: 100000 (for 10) would mean millions of paid model calls; refuse it at load and on the CLI."""
     from zerkalo.cli import main
