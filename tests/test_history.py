@@ -93,3 +93,15 @@ def test_json_lists_the_same_entries(tmp_path, capsys):
     (tmp_path / "empty").mkdir()
     assert main(["runs", str(tmp_path / "empty"), "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == []
+
+
+def test_a_run_says_how_many_people_were_interviewed(tmp_path):
+    run = tmp_path / "20261212-000000-x"
+    run.mkdir()
+    (run / "summary.json").write_text(json.dumps({"baseline_support": 0.3, "final_support": 0.4}), encoding="utf-8")
+    assert "interviewed" not in list_runs(tmp_path)[0]["about"]
+    lines = [{"agent": 4, "question": "q", "answer": "a"}, {"agent": 4, "question": "q", "answer": "b"},
+             {"agent": 9, "question": "q", "answer": "c"}]
+    (run / "interviews.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines) + "{torn",
+                                          encoding="utf-8")
+    assert list_runs(tmp_path)[0]["about"].endswith("· 2 interviewed")

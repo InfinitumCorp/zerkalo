@@ -102,8 +102,8 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml --public runs/<run-dir>
 # --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
 zerkalo report runs/<run-dir>
 
-# what have I run? newest first, with each one's result (--limit N; --json for scripts;
-# a folder other than runs/ as the argument)
+# what have I run? newest first, with each one's result and how many people were interviewed
+# (--limit N; --json for scripts; a folder other than runs/ as the argument)
 zerkalo runs
 
 # two finished runs side by side: support, exposure, each segment, and (when both used the same

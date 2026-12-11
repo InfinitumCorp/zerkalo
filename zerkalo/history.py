@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .roster import interview_counts
 from .rundata import RunDataError, read_json
 
 
@@ -29,6 +30,12 @@ def _run(folder: Path) -> dict:
         about += f" (mean {_percent(s['ensemble'].get('final_support_mean'))} of {s['ensemble'].get('seeds')} seeds)"
     if isinstance(stopped := s.get("stopped_early"), dict):
         about += f" · stopped after round {s.get('rounds')} of {stopped.get('planned_rounds')}"
+    try:
+        asked = len(interview_counts(folder)[0])
+    except RunDataError:
+        asked = 0
+    if asked:
+        about += f" · {asked} interviewed"
     return {"kind": "run", "about": about, "mock": s.get("mock") is True}
 
 
