@@ -569,3 +569,25 @@ def test_random_bytes_only_ever_raise_value_error():
                 parse(data)
             except ValueError:
                 pass
+
+
+@pytest.mark.parametrize("body, strict_error", [
+    ("[true]", "must be a JSON object"),
+    ('{"geo_routing": "yes"}', "must be true or false"),
+    ('{"other": 1}', None),
+    ("  \n", None),
+])
+def test_settings_file_shapes(body, strict_error, tmp_path, monkeypatch):
+    """A list or a quoted switch is refused (strict, as `zerkalo settings` reads it) and means off
+    elsewhere; a file without the switch, or a blank one, is simply the default (off)."""
+    from zerkalo.settings import GeoSettingsError, load_settings
+
+    path = tmp_path / "settings.json"
+    monkeypatch.setenv("ZERKALO_SETTINGS_PATH", str(path))
+    path.write_text(body, encoding="utf-8")
+    assert load_settings().geo_routing is False
+    if strict_error:
+        with pytest.raises(GeoSettingsError, match=strict_error):
+            load_settings(strict=True)
+    else:
+        assert load_settings(strict=True).geo_routing is False

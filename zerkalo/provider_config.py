@@ -100,7 +100,9 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
         raise ValueError("enabled must be true or false (not in quotes)")
     if enabled is False:
         return None
-    name, kind = str(raw.get("name", "")).strip(), raw.get("kind")
+    # Text only: str(None) made `"name": null` a provider called "None" (warnings and dedup named it so).
+    name, kind = raw.get("name"), raw.get("kind")
+    name = name.strip() if isinstance(name, str) else str(name) if isinstance(name, int) and not isinstance(name, bool) else ""
     if not name or not re.fullmatch(r"[\w.\-]+", name):
         raise ValueError("name is required (letters, digits, . _ -)")
     if kind not in KINDS:

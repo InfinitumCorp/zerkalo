@@ -696,3 +696,11 @@ def test_claude_sdk_status_and_connection_errors_are_named_and_structured_refusa
     cut = SimpleNamespace(stop_reason="max_tokens", stop_details=None, parsed_output=None, usage=usage)
     with pytest.raises(ZerkaloLLMError, match="no structured output .*max_tokens"):
         asyncio.run(llm(cut).structured("s", "p", Out, role="agent"))
+
+
+def test_provider_name_must_be_text_not_null_or_boolean():
+    warns = []
+    for bad in (None, True, [], {"a": 1}):
+        assert parse_specs(json.dumps([{**OPENAI, "name": bad}]), warns.append) == []
+    assert len(warns) == 4 and all("name is required" in w for w in warns)
+    assert [s.name for s in parse_specs(json.dumps([{**OPENAI, "name": 7}]), warns.append)] == ["7"]
