@@ -119,6 +119,9 @@ zerkalo agents runs/<run-dir>
 # been interviewed (into the run folder, or --out DIR).
 # Text that a spreadsheet would run as a formula gets a leading apostrophe.
 zerkalo export runs/<run-dir>
+# a compare or sweep folder becomes one table, comparison.csv or sweep.csv: a row per variant or
+# value (segment shifts and spread as columns); variants a stopped command never finished say so
+zerkalo export runs/<compare-or-sweep-dir>
 
 # question an agent from a finished run (--ask for one question instead of a chat)
 zerkalo interview runs/<run-dir> --agent 3

@@ -1,5 +1,6 @@
 """A finished run as spreadsheets: timeline.csv, agents.csv and posts.csv (and interviews.csv once anyone
-in it has been interviewed)."""
+in it has been interviewed). A comparison or sweep folder becomes one table, comparison.csv or sweep.csv,
+with a row per variant or value."""
 
 from __future__ import annotations
 
@@ -18,6 +19,13 @@ AGENT_COLUMNS = ("id", "name", "segment", "age", "occupation", "city", "is_llm",
 INTERVIEW_COLUMNS = ("at", "session", "agent", "name", "segment", "stance", "question", "answer", "mock")
 POST_COLUMNS = ("id", "round", "author", "author_name", "kind", "stance", "parent", "root", "premise", "likes",
                 "reposts", "comments", "text")
+
+COMPARISON_COLUMNS = ("rank", "label", "status", "premise", "support_mean", "support_min", "support_max",
+                      "support_delta", "vs_baseline", "wins", "oppose", "exposure", "polarization", "llm_failures",
+                      "sharers", "shares", "comments", "likes", "depth")
+SWEEP_COLUMNS = ("run", "status", "best", "support_mean", "support_min", "support_max", "vs_baseline", "wins",
+                 "seeds", "oppose", "exposure", "sharers", "shares", "depth", "llm_decisions", "llm_failures")
+SPREAD_KEYS = ("sharers", "shares", "comments", "likes", "depth")
 
 # Excel and friends run a cell that starts like this as a formula, and names and posts are written by a model.
 _FORMULA = ("=", "+", "-", "@", "\t", "\r")
@@ -113,3 +121,70 @@ def export_run(run_path: Path, out_dir: Path | None = None, skipped: list[int] |
     for name, text in texts.items():
         write_text_atomic(out / name, text)
     return [out / name for name in texts]
+
+
+def _rows(data: dict, key: str, path: Path) -> list[dict]:
+    rows = data.get(key)
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise RunDataError(f"{path}: {key} must be a list of JSON objects")
+    return rows
+
+
+def _missing(data: dict, path: Path) -> list:
+    missing = data.get("missing", [])
+    if not isinstance(missing, list):
+        raise RunDataError(f"{path}: missing must be a list")
+    return missing
+
+
+def _comparison(folder: Path):
+    path = folder / "comparison.json"
+    data = scrub(read_json(path, dict))
+    segments: dict[str, None] = {}
+    rows = []
+    for v in _rows(data, "variants", path):
+        row = {**v, "status": "finished"}
+        spread = v.get("spread") if isinstance(v.get("spread"), dict) else {}
+        row |= {k: spread[k] for k in SPREAD_KEYS if k in spread}
+        shifts = v.get("segment_shifts") if isinstance(v.get("segment_shifts"), dict) else {}
+        for name, shift in shifts.items():
+            segments[f"shift: {name}"] = None
+            row[f"shift: {name}"] = shift
+        rows.append(row)
+    rows += [{"label": m, "status": "not finished"} for m in _missing(data, path)]
+    return (*COMPARISON_COLUMNS, *segments), rows
+
+
+def _sweep(folder: Path):
+    path = folder / "sweep.json"
+    data = scrub(read_json(path, dict))
+    param = data.get("param")
+    if not isinstance(param, str) or not param:
+        raise RunDataError(f"{path}: param must be the name of the setting that was varied")
+    best = data.get("best_value")
+    rows = [{**p, param: p.get("value"), "status": "finished", "best": "yes" if p.get("value") == best else ""}
+            for p in _rows(data, "points", path)]
+    rows += [{param: m, "status": "not finished"} for m in _missing(data, path)]
+    return (param, *SWEEP_COLUMNS), rows
+
+
+def summary_kind(folder: Path) -> str | None:
+    """"comparison" or "sweep" for a folder that `compare`/`sweep` wrote its table into, else None."""
+    folder = Path(folder)
+    for kind in ("comparison", "sweep"):
+        if (folder / f"{kind}.json").is_file():
+            return kind
+    return None
+
+
+def export_summary(folder: Path, out_dir: Path | None = None) -> Path:
+    """comparison.csv or sweep.csv for a compare or sweep folder (into ``out_dir``, the folder by default).
+    Variants or values a stopped command never finished are rows with status "not finished"."""
+    folder = Path(folder)
+    kind = summary_kind(folder)
+    if kind is None:
+        raise FileNotFoundError(2, "no comparison.json or sweep.json", str(folder / "comparison.json"))
+    text = to_csv(*(_comparison(folder) if kind == "comparison" else _sweep(folder)))
+    out = ensure_dir(Path(out_dir) if out_dir else folder) / f"{kind}.csv"
+    write_text_atomic(out, text)
+    return out

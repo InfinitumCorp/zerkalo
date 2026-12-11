@@ -16,7 +16,7 @@ from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .diff import diff, format_diff, load_run
 from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decisions, total_failures
 from .estimate import estimate
-from .export import export_run
+from .export import export_run, export_summary, summary_kind
 from .geo import announce, annotate_saved_run
 from .history import format_runs, list_runs
 from .interview import ask, earlier, load_agent, load_proposition, record
@@ -769,6 +769,10 @@ def cmd_export(a) -> int:
     if a.out is not None and not a.out.strip():  # a blank argument from a script is a mistake
         print("--out needs a folder name", file=sys.stderr)
         return 2
+    if not (path / "summary.json").is_file() and summary_kind(path):
+        # A compare or sweep folder: its table, one row per variant (each variant run exports on its own).
+        print(export_summary(path, a.out))
+        return 0
     skipped: list[int] = []
     try:
         written = export_run(path, a.out, skipped)
