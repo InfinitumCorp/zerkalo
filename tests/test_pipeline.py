@@ -1190,3 +1190,41 @@ def test_interview_prompt_is_bounded_for_an_oversized_saved_agent():
     assert len(huge) < 15_000
     assert "line 2999" in huge and "line 2989" not in huge  # the last 10 lines are kept
     assert "None" not in system_for({**base, "bio": None}, "p")
+
+
+def test_cli_run_notes_fallbacks_init_twice_compare_nothing_and_ctrl_c(tmp_path, capsys, monkeypatch):
+    """CLI branches with no other test: `run`'s rule-model fallback note, `init` on an existing
+    scenario (kept, exit 1), `compare` with nothing to compare (exit 2, no folder) and Ctrl-C (130)."""
+    from zerkalo import cli
+    from zerkalo.llm import ZerkaloLLMError
+    from zerkalo.schemas import AgentAction
+
+    class Flaky(MockLLM):
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            if schema is AgentAction:
+                raise ZerkaloLLMError("simulated outage")
+            return await super().structured(system, prompt, schema, role=role, hint=hint)
+
+    scen = tmp_path / "s.yaml"
+    scen.write_text("name: x\nproposition: y\nn_agents: 30\nn_llm_agents: 5\nrounds: 2\n", encoding="utf-8")
+    with monkeypatch.context() as m:
+        m.setattr(cli, "make_llm", lambda *a, **k: Flaky())
+        assert main(["run", str(scen), "--mock", "--out", str(tmp_path / "o")]) == 0
+    assert "agent decisions fell back to the rule model" in capsys.readouterr().err
+
+    assert main(["compare", str(scen), "--mock", "--out", str(tmp_path / "c")]) == 2
+    assert "no premise or variants to compare" in capsys.readouterr().err
+    assert not (tmp_path / "c").exists()
+
+    assert main(["init", str(tmp_path / "new")]) == 0
+    f = tmp_path / "new" / "scenario.yaml"
+    f.write_text("name: mine\nproposition: kept\n", encoding="utf-8")
+    assert main(["init", str(tmp_path / "new")]) == 1
+    assert "already exists" in capsys.readouterr().err and f.read_text(encoding="utf-8") == "name: mine\nproposition: kept\n"
+
+    async def interrupted(a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "cmd_run", interrupted)
+    assert main(["run", str(scen), "--mock", "--out", str(tmp_path / "o")]) == 130
+    assert "interrupted" in capsys.readouterr().err
