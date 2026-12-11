@@ -1315,3 +1315,30 @@ def test_every_cli_argument_has_help(monkeypatch):
     assert len(args) > 15  # every command's arguments were seen
     bare = [(prog, a.dest) for prog, a in seen if not isinstance(a, argparse._HelpAction) and not a.help]
     assert not bare, f"arguments without help: {bare}"
+
+
+def test_interview_drops_terminal_control_sequences(tmp_path, monkeypatch, capsys):
+    # A model reply or a hand-damaged agents.json must not reach the terminal with ESC/CSI codes.
+    from zerkalo import cli
+
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+    ag = json.loads((out / "agents.json").read_text(encoding="utf-8"))
+    ag[0]["name"] = "Ann\x1b]0;pwned\x07 Lee"
+    (out / "agents.json").write_text(json.dumps(ag), encoding="utf-8")
+
+    async def reply(*a, **k):
+        return "yes\x1b[2J\x9b31m and\tno\r\nmore"
+
+    monkeypatch.setattr(cli, "ask", reply)
+    assert main(["interview", str(out), "--agent", "0", "--ask", "hi", "--mock"]) == 0
+    printed = capsys.readouterr().out
+    assert not any(c in printed for c in "\x1b\x07\x9b\r")
+    assert "Interviewing Ann]0;pwned Lee" in printed
+    assert "ann]0;pwned › yes[2J31m and\tno\nmore" in printed
+
+
+def test_term_keeps_ordinary_text():
+    from zerkalo.cli import _term
+
+    s = "Support rises — «да» 支持 ✓\n\tnext"
+    assert _term(s) == s

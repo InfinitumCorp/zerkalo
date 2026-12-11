@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -29,6 +30,16 @@ from .settings import (
 from .simulation import Simulation, run_dir
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
+
+# C0/C1 control characters except newline and tab. Model replies, forecast headlines and names
+# read back from a run folder are printed to the terminal; an ESC or CSI sequence in them could
+# rewrite the screen, retitle the window or hide earlier lines, so they are dropped before printing.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def _term(text) -> str:
+    """Text from a model or a run file, made safe to print to a terminal."""
+    return _CONTROL.sub("", str(text))
 
 SCENARIO_TEMPLATE = """# Zerkalo scenario
 name: {name}
@@ -127,7 +138,7 @@ async def cmd_run(a) -> int:
     geo_routing_enabled(sc)
     _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
-    print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {sc.name}")
+    print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {_term(sc.name)}")
     sim = Simulation(sc, llm)
     print("· mirroring the world …", flush=True)
     await sim.setup()
@@ -145,7 +156,7 @@ async def cmd_run(a) -> int:
               f"retry the report with: zerkalo report {out}", file=sys.stderr)
         return 1
     s = res.summary()
-    print(f"\n{fc.headline}\nSupport {s['baseline_support']:.0%} → {s['final_support']:.0%} "
+    print(f"\n{_term(fc.headline)}\nSupport {s['baseline_support']:.0%} → {s['final_support']:.0%} "
           f"({s['support_delta']:+.0%}) · confidence {fc.confidence}\nReport: {out / 'report.html'}")
     if res.failures:
         print(f"note: {res.failures} agent decisions fell back to the rule model after LLM errors", file=sys.stderr)
@@ -179,7 +190,7 @@ async def cmd_compare(a) -> int:
             pass
         raise
     best = rank(sc, results)[0]
-    print((out / "comparison.md").read_text(encoding="utf-8"))
+    print(_term((out / "comparison.md").read_text(encoding="utf-8")))
     failed: list[Path] = []
     if a.report:
         for r in results:
@@ -261,7 +272,7 @@ async def cmd_report(a) -> int:
     saved = _saved_scenario_name(path)
     if sc and saved is not None and saved != sc.name:
         # --scenario only adds models/geo context, but a wrong file mislabels the report.
-        print(f"warning: --scenario is '{sc.name}' but this run was made from '{saved}'", file=sys.stderr)
+        print(f"warning: --scenario is '{sc.name}' but this run was made from '{_term(saved)}'", file=sys.stderr)
     geo_routing_enabled(sc)
     llm = make_llm(sc.models if sc else _saved_models(path), a.mock)
     try:
@@ -271,7 +282,7 @@ async def cmd_report(a) -> int:
         return 2
     annotate_saved_run(path, sc)
     announce(path, sc)
-    print(f"{fc.headline}\n{path / 'report.html'}")
+    print(f"{_term(fc.headline)}\n{path / 'report.html'}")
     return 0
 
 
@@ -299,7 +310,7 @@ async def cmd_interview(a) -> int:
     except KeyError as e:
         print(e.args[0], file=sys.stderr)
         return 2
-    print(f"Interviewing {agent['name']} ({agent['segment']}, stance {agent['stance']:+.2f}). Empty line to quit.")
+    print(f"Interviewing {_term(agent['name'])} ({_term(agent['segment'])}, stance {agent['stance']:+.2f}). Empty line to quit.")
     history: list[dict] = []
     one_shot = a.ask is not None  # `--ask ""` must not fall into the interactive prompt
     questions = [a.ask.strip()] if one_shot else None
@@ -325,7 +336,7 @@ async def cmd_interview(a) -> int:
             print(f"LLM error: {e}\n(ask again, or an empty line to quit)", file=sys.stderr)
             continue
         history.append({"role": "assistant", "content": reply})
-        print(f"{agent['name'].split()[0].lower()} › {reply}\n")
+        print(f"{_term(agent['name'].split()[0].lower())} › {_term(reply)}\n")
         if one_shot:
             break
     return 0
