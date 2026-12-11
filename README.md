@@ -49,7 +49,8 @@ server wants a bearer token, set `ZERKALO_OPEN_WEIGHTS_KEY`.
 # scaffold a scenario
 zerkalo init scenarios/my-campaign
 
-# before spending anything: validate the scenario and estimate the model calls (--seeds N, --rounds N)
+# before spending anything: validate the scenario and estimate the model calls (--seeds N, --rounds N).
+# It also names the backends that would be asked when that is more than Claude alone
 zerkalo check examples/weekend-pedestrian/scenario.yaml
 # or set a ceiling: run, compare and sweep don't start if they expect more model calls than this
 # (with --resume only the missing runs count). Each command ends by saying what it used

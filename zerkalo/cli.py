@@ -19,7 +19,7 @@ from .export import export_run
 from .geo import announce, annotate_saved_run
 from .history import format_runs, list_runs
 from .interview import ask, load_agent, load_proposition
-from .llm import MockLLM, ZerkaloLLMError, make_llm
+from .llm import MockLLM, ZerkaloLLMError, backend_order, make_llm
 from .public import load_public
 from .report import generate
 from .resume import is_finished, load_finished
@@ -733,6 +733,9 @@ def cmd_check(a) -> int:
     print(f"  public     {n:,} agents ({n_llm:,} LLM-driven){' reused' if public else ''}, {sc.rounds} rounds")
     print(f"  models     agent {sc.models.agent} ({sc.models.agent_effort}), "
           f"analyst {sc.models.analyst} ({sc.models.analyst_effort})")
+    backends = backend_order()
+    if backends != ["claude"]:
+        print(f"  backends   {', then '.join(backends)} (the models above are what {backends[-1]} is asked for)")
     print(f"  seed text  {len(sc.seed_files)} file(s), {seed_chars:,} characters")
     named = [p.label + (f" (to {', '.join(p.audience)})" if p.audience else "") for p in premises]
     print(f"  premises   {', '.join(named) or '(none: only a baseline can be run)'}")

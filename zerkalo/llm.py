@@ -419,21 +419,45 @@ class MockLLM:
         return f"[mock {name}] You asked: “{last[:80]}”. {view}."
 
 
-def make_llm(models: Models, mock: bool, seed: int = 7) -> LLM:
-    """The offline mock with --mock; otherwise the keyless open-weight server when its
-    URL is set (or ZERKALO_LLM=open-weights forces it), else Claude. With no Claude
-    credentials the first call raises a ZerkaloLLMError explaining the options."""
+def _chosen_backend() -> tuple[str, bool]:
+    """(what ZERKALO_LLM pins, or "", whether the backend at the end of the chain is open-weights)."""
     import os
 
-    if mock:
-        return MockLLM(seed=seed)
     # Normalised and checked: "Open-Weights" or a pasted trailing newline used to fall
     # through to Claude silently — the paid backend the user was trying to avoid.
     explicit = (os.environ.get("ZERKALO_LLM") or "").strip().lower()
     if explicit not in ("", "google", "open-weights", "claude"):
         raise ZerkaloLLMError(f"ZERKALO_LLM must be google, open-weights or claude (got {explicit[:40]!r})")
     open_weights = explicit == "open-weights" or (
-        explicit != "claude" and (os.environ.get("ZERKALO_OPEN_WEIGHTS_URL") or "").strip())
+        explicit != "claude" and bool((os.environ.get("ZERKALO_OPEN_WEIGHTS_URL") or "").strip()))
+    return explicit, open_weights
+
+
+def backend_order() -> list[str]:
+    """Who a run would ask, first to last, as the environment is set up now: ``make_llm``'s chain by
+    name, worked out without building any client (``zerkalo check`` needs no credentials)."""
+    from .google_ai import api_key, google_enabled
+    from .provider_config import GOOGLE_PRIORITY, _latin1, load_specs
+
+    explicit, open_weights = _chosen_backend()
+    base = "open-weights" if open_weights else "claude"
+    if explicit not in ("", "google"):
+        return [base]
+    ahead = [(GOOGLE_PRIORITY, 0, "google")] if google_enabled() and _latin1(api_key()) else []
+    for i, s in enumerate(load_specs()):
+        if (s.api_key_env and not s.key) or not _latin1(s.key):
+            continue
+        ahead.append((s.priority, i + 1, "google" if s.kind == "gemini" else s.name))
+    return [name for _, _, name in sorted(ahead)] + [base]
+
+
+def make_llm(models: Models, mock: bool, seed: int = 7) -> LLM:
+    """The offline mock with --mock; otherwise the keyless open-weight server when its
+    URL is set (or ZERKALO_LLM=open-weights forces it), else Claude. With no Claude
+    credentials the first call raises a ZerkaloLLMError explaining the options."""
+    if mock:
+        return MockLLM(seed=seed)
+    explicit, open_weights = _chosen_backend()
     base: LLM = OpenWeightsLLM(models) if open_weights else ClaudeLLM(models)
     # Google's free Gemini tier goes first whenever a key is set (ZERKALO_LLM pins
     # an explicit backend and wins); configured providers (AI_PROVIDERS_JSON /
