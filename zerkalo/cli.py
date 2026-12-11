@@ -152,7 +152,7 @@ async def cmd_run(a) -> int:
         fc = await generate(out, llm)
     except ZerkaloLLMError as e:
         # The simulation itself is saved; only the analyst's write-up failed. Say how to retry it.
-        print(f"LLM error while writing the forecast: {e}\nThe run is saved in {out}; "
+        print(f"LLM error while writing the forecast: {_term(e)}\nThe run is saved in {out}; "
               f"retry the report with: zerkalo report {out}", file=sys.stderr)
         return 1
     s = res.summary()
@@ -198,7 +198,7 @@ async def cmd_compare(a) -> int:
             try:
                 await generate(run_path, llm)
             except ZerkaloLLMError as e:  # keep writing the other variants' reports
-                print(f"LLM error while writing the report for {run_path.name}: {e}", file=sys.stderr)
+                print(f"LLM error while writing the report for {run_path.name}: {_term(e)}", file=sys.stderr)
                 failed.append(run_path)
     announce(out, sc)
     print(f"Best: {best.premise.label if best.premise else 'baseline'}  ·  {out}")
@@ -333,7 +333,7 @@ async def cmd_interview(a) -> int:
             if one_shot:
                 raise
             # One rate limit or network blip must not end an interactive interview.
-            print(f"LLM error: {e}\n(ask again, or an empty line to quit)", file=sys.stderr)
+            print(f"LLM error: {_term(e)}\n(ask again, or an empty line to quit)", file=sys.stderr)
             continue
         history.append({"role": "assistant", "content": reply})
         print(f"{_term(agent['name'].split()[0].lower())} › {_term(reply)}\n")
@@ -439,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_settings(a)
         return asyncio.run({"run": cmd_run, "compare": cmd_compare, "report": cmd_report, "interview": cmd_interview}[a.cmd](a))
     except ZerkaloLLMError as e:
-        print(f"LLM error: {e}", file=sys.stderr)
+        print(f"LLM error: {_term(e)}", file=sys.stderr)
         return 1
     except GeoSettingsError as e:
         print(str(e), file=sys.stderr)

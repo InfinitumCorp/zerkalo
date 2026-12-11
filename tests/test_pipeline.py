@@ -7,7 +7,7 @@ import pytest
 from zerkalo.cli import main
 from zerkalo.compare import compare, rank
 from zerkalo.config import Premise, load_scenario
-from zerkalo.llm import MockLLM
+from zerkalo.llm import MockLLM, ZerkaloLLMError
 from zerkalo.personas import _allocate
 from zerkalo.report import generate
 from zerkalo.simulation import Simulation
@@ -1335,6 +1335,22 @@ def test_interview_drops_terminal_control_sequences(tmp_path, monkeypatch, capsy
     assert not any(c in printed for c in "\x1b\x07\x9b\r")
     assert "Interviewing Ann]0;pwned Lee" in printed
     assert "ann]0;pwned › yes[2J31m and\tno\nmore" in printed
+
+
+def test_llm_error_text_drops_terminal_control_sequences(tmp_path, monkeypatch, capsys):
+    # A model server's error body is quoted in ZerkaloLLMError; it must not reach the terminal raw.
+    from zerkalo import cli
+
+    out = run(Simulation(small(), MockLLM()).run()).save(tmp_path / "r1")
+
+    async def boom(*a, **k):
+        raise ZerkaloLLMError("server said \x1b]0;pwned\x07\x1b[2J bye")
+
+    monkeypatch.setattr(cli, "ask", boom)
+    assert main(["interview", str(out), "--agent", "0", "--ask", "hi", "--mock"]) == 1
+    err = capsys.readouterr().err
+    assert "LLM error: server said ]0;pwned[2J bye" in err
+    assert not any(c in err for c in "\x1b\x07")
 
 
 def test_term_keeps_ordinary_text():
