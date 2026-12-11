@@ -38,6 +38,11 @@ class Estimate:
     def sweep(self, values: int, seeds: int = 1) -> int:
         return self.setup + (values + 1) * seeds * self.agent_per_run
 
+    def remaining(self, planned: list[str], seeds_done: dict[str, int], seeds: int, reports: int = 0) -> int:
+        """Calls left in a resumed compare or sweep: the runs and seeds it is missing, no setup."""
+        missing = sum(max(seeds - seeds_done.get(label, 0), 0) for label in planned)
+        return missing * self.agent_per_run + reports * self.report
+
 
 def estimate(sc: Scenario, public: Public | None = None) -> Estimate:
     """``public``: a reused one (--public). It costs no setup calls and its own people are counted."""

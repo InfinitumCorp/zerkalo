@@ -33,7 +33,7 @@ from .settings import (
     set_cli_geo_override,
     settings_path,
 )
-from .simulation import Simulation, run_dir
+from .simulation import Simulation, chain_usage, run_dir
 from .spread import format_spread
 from .sweep import PARAMS, check_sweep, format_value, parse_values, resolve_audiences, sweep
 from .sweep import plan as plan_sweep
@@ -153,6 +153,30 @@ def _check_out(base: str) -> None:
         pass
 
 
+def _add_budget_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--max-calls", type=_positive_int, metavar="N",
+                        help="don't start if this is expected to make more than N model calls (see `zerkalo check`)")
+
+
+def _over_budget(a, expected: int) -> bool:
+    """True, with the reason printed, when --max-calls rules the command out. Called before any model call."""
+    if a.max_calls is None or expected <= a.max_calls:
+        return False
+    print(f"not started: this is expected to make about {expected:,} model calls, over --max-calls {a.max_calls:,}. "
+          "Nothing was spent. Lower n_llm_agents, rounds or --seeds, or raise the limit.", file=sys.stderr)
+    return True
+
+
+def _usage_line(llm) -> str:
+    """What the command really cost, counted by the backends that answered."""
+    u = chain_usage(llm)
+    tokens = ""
+    if u.get("input_tokens") or u.get("output_tokens"):
+        tokens = f" ({u.get('input_tokens', 0):,} input and {u.get('output_tokens', 0):,} output tokens)"
+    calls = u.get("calls", 0)
+    return f"Used {calls:,} model call{'' if calls == 1 else 's'}{tokens}"
+
+
 def _add_public_flag(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--public", metavar="RUN_DIR",
                         help="reuse the world and people of a finished run (no setup calls; the scenario's "
@@ -221,6 +245,8 @@ async def cmd_run(a) -> int:
               "without any premise. Use `zerkalo compare` to test the variants.", file=sys.stderr)
     geo_routing_enabled(sc)
     public = _public(a, sc)
+    if _over_budget(a, estimate(sc, public).run(a.seeds)):
+        return 2
     _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {sc.name}")
@@ -261,6 +287,7 @@ async def cmd_run(a) -> int:
     if res.spread:
         print(format_spread(res.spread))
     print(f"Report: {out / 'report.html'}")
+    print(_usage_line(llm))
     if note := fallback_note(total_failures(res), total_decisions(res), res.last_error):
         print(note, file=sys.stderr)
     return 0
@@ -286,9 +313,17 @@ async def cmd_compare(a) -> int:
     if a.resume is not None:
         out, done, public = _resume(a, sc, plan(sc), "comparison.md", "sweep.md")
         unchanged = {label for label, res in done.items() if len(supports(res)) >= a.seeds}
+        labels = [label for label, _ in plan(sc)]
+        reports = sum(a.report and not (label in unchanged and (out / label / "forecast.json").is_file())
+                      for label in labels)
+        seeds_done = {label: len(supports(res)) for label, res in done.items()}
+        if _over_budget(a, estimate(sc, public).remaining(labels, seeds_done, a.seeds, reports)):
+            return 2
         llm = make_llm(sc.models, a.mock, sc.random_seed)
     else:
         public = _public(a, sc)
+        if _over_budget(a, estimate(sc, public).compare(len(sc.all_premises()), a.seeds, reports=a.report)):
+            return 2
         _check_out(a.out)
         llm = make_llm(sc.models, a.mock, sc.random_seed)
         out = run_dir(a.out, sc, "compare")
@@ -316,6 +351,7 @@ async def cmd_compare(a) -> int:
                 failed.append(run_path)
     announce(out, sc)
     print(f"Best: {best.premise.label if best.premise else 'baseline'}  ·  {out}")
+    print(_usage_line(llm))
     for r in results:  # like `run`: a variant whose agents fell back to the rule model is less comparable
         if note := fallback_note(total_failures(r), total_decisions(r), r.last_error):
             kind, _, text = note.partition(": ")
@@ -356,10 +392,16 @@ async def cmd_sweep(a) -> int:
           f"{premise.label!r} over {len(values)} value(s) + baseline")
     done = {}
     if a.resume is not None:
-        out, done, public = _resume(a, sc, plan_sweep(sc, a.param, values, a.premise), "sweep.md", "comparison.md")
+        planned = plan_sweep(sc, a.param, values, a.premise)
+        out, done, public = _resume(a, sc, planned, "sweep.md", "comparison.md")
+        seeds_done = {label: len(supports(res)) for label, res in done.items()}
+        if _over_budget(a, estimate(sc, public).remaining([label for label, _ in planned], seeds_done, a.seeds)):
+            return 2
         llm = make_llm(sc.models, a.mock, sc.random_seed)
     else:
         public = _public(a, sc)
+        if _over_budget(a, estimate(sc, public).sweep(len(values), a.seeds)):
+            return 2
         _check_out(a.out)
         llm = make_llm(sc.models, a.mock, sc.random_seed)
         out = run_dir(a.out, sc, "sweep")
@@ -374,6 +416,7 @@ async def cmd_sweep(a) -> int:
     print((out / "sweep.md").read_text(encoding="utf-8"))
     announce(out, sc)
     print(f"Best {a.param}: {format_value(result['best_value'])}  ·  {out}")
+    print(_usage_line(llm))
     points = result["points"]
     if note := fallback_note(sum(p["llm_failures"] for p in points), sum(p["llm_decisions"] for p in points)):
         print(note, file=sys.stderr)
@@ -709,6 +752,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
     _add_seeds_flag(r)
     _add_public_flag(r)
+    _add_budget_flag(r)
     _add_geo_flag(r)
 
     c = sub.add_parser("compare", help="A/B test premise variants on the same public")
@@ -719,6 +763,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--mock", action="store_true")
     _add_seeds_flag(c)
     _add_public_or_resume_flags(c, "comparison.md")
+    _add_budget_flag(c)
     _add_geo_flag(c)
 
     w = sub.add_parser("sweep", help="vary one setting of a premise and chart the outcome")
@@ -733,6 +778,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--mock", action="store_true")
     _add_seeds_flag(w)
     _add_public_or_resume_flags(w, "sweep.md")
+    _add_budget_flag(w)
     _add_geo_flag(w)
 
     k = sub.add_parser("check", help="validate a scenario and estimate its model calls (spends nothing)")

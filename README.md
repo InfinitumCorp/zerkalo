@@ -51,6 +51,9 @@ zerkalo init scenarios/my-campaign
 
 # before spending anything: validate the scenario and estimate the model calls (--seeds N, --rounds N)
 zerkalo check examples/weekend-pedestrian/scenario.yaml
+# or set a ceiling: run, compare and sweep don't start if they expect more model calls than this
+# (with --resume only the missing runs count). Each command ends by saying what it used
+zerkalo run examples/weekend-pedestrian/scenario.yaml --max-calls 150
 
 # offline dry run: no API calls, deterministic synthetic numbers
 zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
