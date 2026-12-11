@@ -62,6 +62,10 @@ def write_text_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:  # same newlines as write_text
             f.write(text)
+            f.flush()
+            # Without this a crash or power cut can keep the rename but not the data, leaving a
+            # blank file where a paid-for result (or the previous good one) was.
+            os.fsync(f.fileno())
         # mkstemp creates the file owner-only (0600); give it the mode write_text would (0666 minus
         # the umask) so reports stay readable by whoever could read them before.
         os.chmod(tmp, 0o666 & ~_umask())

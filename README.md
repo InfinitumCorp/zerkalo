@@ -51,8 +51,12 @@ zerkalo init scenarios/my-campaign
 
 # before spending anything: validate the scenario and estimate the model calls (--seeds N, --rounds N)
 zerkalo check examples/weekend-pedestrian/scenario.yaml
+# or set a ceiling: run, compare and sweep don't start if they expect more model calls than this
+# (with --resume only the missing runs count). Each command ends by saying what it used
+zerkalo run examples/weekend-pedestrian/scenario.yaml --max-calls 150
 
-# offline dry run: no API calls, deterministic synthetic numbers
+# offline dry run: no API calls, deterministic synthetic numbers. The run is marked "mock" in summary.json:
+# its people can't be reused (--public) or its runs resumed for real, and diff warns when mixed with a real one
 zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 
 # real run with Claude (run and compare write under runs/; --out DIR puts them elsewhere)
@@ -95,6 +99,13 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml --public runs/<run-dir>
 # --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
 zerkalo report runs/<run-dir>
 
+# what have I run? newest first, with each one's result (--limit N; a folder other than runs/ as the argument)
+zerkalo runs
+
+# two finished runs side by side: support, exposure, each segment, and (when both used the same
+# public) who ends up supporting it after one message but not the other. --json for the numbers
+zerkalo diff runs/<run-a> runs/<run-b>
+
 # who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)
 zerkalo agents runs/<run-dir>
 
@@ -104,6 +115,8 @@ zerkalo export runs/<run-dir>
 
 # question an agent from a finished run (--ask for one question instead of a chat)
 zerkalo interview runs/<run-dir> --agent 3
+# a focus group: the same question to several people, each in their own conversation (up to 20)
+zerkalo interview runs/<run-dir> --agent 3,7,12 --ask "What would change your mind?"
 ```
 
 Each run writes a folder containing `report.html`, `report.md`, `forecast.json` (the analyst's
@@ -112,6 +125,9 @@ forecast), `summary.json`, `timeline.json`, `agents.json` (personas, final stanc
 `summary.json → spread` says how the premise travelled: shares, comments and the longest repost chain, the
 top amplifiers and loudest critics (with agent ids for `zerkalo interview`), and per segment the share of
 people who saw it and who passed it on. A no-premise baseline has no `spread`.
+`summary.json → answered_by` counts the model calls each backend answered (`claude`, `google`,
+`open-weights`, or a configured provider's name): when a Google key or extra providers are set, the
+answers may not come from the models the scenario names.
 With `--seeds N` the folder describes the first seed; `summary.json → ensemble` holds the spread over
 all seeds and `replicates.json` each seed's full summary.
 
