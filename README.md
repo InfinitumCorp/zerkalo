@@ -122,6 +122,9 @@ forecast), `summary.json`, `timeline.json`, `agents.json` (personas, final stanc
 `summary.json → spread` says how the premise travelled: shares, comments and the longest repost chain, the
 top amplifiers and loudest critics (with agent ids for `zerkalo interview`), and per segment the share of
 people who saw it and who passed it on. A no-premise baseline has no `spread`.
+`summary.json → answered_by` counts the model calls each backend answered (`claude`, `google`,
+`open-weights`, or a configured provider's name): when a Google key or extra providers are set, the
+answers may not come from the models the scenario names.
 With `--seeds N` the folder describes the first seed; `summary.json → ensemble` holds the spread over
 all seeds and `replicates.json` each seed's full summary.
 

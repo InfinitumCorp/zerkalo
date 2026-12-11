@@ -102,6 +102,7 @@ class RunResult:
     spread: dict | None = None  # how the premise travelled; None for a no-premise baseline
     graph_seed: int | None = None  # what the follow graph was built from, when not the scenario's random_seed
     mock: bool = False  # made with the offline mock: the numbers are synthetic, whatever they look like
+    answered_by: dict[str, int] = field(default_factory=dict)  # model calls per backend, like ``usage``
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -147,6 +148,7 @@ class RunResult:
             "llm_failures": self.failures,
             "usage": self.usage,
             **({"mock": True} if self.mock else {}),
+            **({"answered_by": self.answered_by} if self.answered_by else {}),
             **({"spread": self.spread} if self.spread else {}),
             **({"ensemble": self.ensemble()} if self.replicates else {}),
         }
@@ -208,15 +210,17 @@ class Simulation:
         # Tokens the world and persona calls cost; counted in this simulation's own run, not in forks
         # (compare's variants share one setup, which would otherwise be counted once per variant).
         self.setup_usage: dict[str, int] = {}
+        self.setup_answers: dict[str, int] = {}
         self.calls = AgentCalls()
 
     async def setup(self) -> None:
-        before = chain_usage(self.llm)
+        before, answers = chain_usage(self.llm), chain_answers(self.llm)
         self.world = await build_world(self.sc, self.llm)
         self.agents = await build_population(self.sc, self.world, self.llm)
         self.graph_seed = self.sc.random_seed
         self.graph = build_graph(self.agents, self.graph_seed)
         self.setup_usage = {k: v - before.get(k, 0) for k, v in chain_usage(self.llm).items()}
+        self.setup_answers = {k: v - answers.get(k, 0) for k, v in chain_answers(self.llm).items()}
 
     async def prepare(self, public: "Public | None" = None) -> None:
         """Build the world and the people, or take over those of an earlier run (no model calls)."""
@@ -243,7 +247,7 @@ class Simulation:
         if self.world is None:
             await self.setup()
         # This run's tokens (plus its own setup's): compare forks share one LLM, whose counters keep running.
-        before = chain_usage(self.llm)
+        before, answers = chain_usage(self.llm), chain_answers(self.llm)
         sc, g = self.sc, self.graph
         seed = sc.random_seed if run_seed is None else run_seed
         rng = random.Random(seed * 7919 + 1)
@@ -318,10 +322,13 @@ class Simulation:
 
         after = chain_usage(self.llm)
         usage = {k: v - before.get(k, 0) + self.setup_usage.get(k, 0) for k, v in after.items()}
+        answered = {k: v - answers.get(k, 0) + self.setup_answers.get(k, 0)
+                    for k, v in chain_answers(self.llm).items()}
         spread = premise_spread(posts, self.agents, exposed, g, pr.stance) if pr else None
         return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures,
                          decisions=decisions_asked, last_error=last_error, seed=seed, spread=spread,
-                         graph_seed=self.graph_seed, mock=isinstance(self.llm, MockLLM))
+                         graph_seed=self.graph_seed, mock=isinstance(self.llm, MockLLM),
+                         answered_by={k: v for k, v in answered.items() if v})
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post]) -> list[Post]:
@@ -494,6 +501,29 @@ def chain_usage(llm) -> dict[str, int]:
                 total[k] = total.get(k, 0) + v
         llm = getattr(llm, "fallback", None)
     return total
+
+
+def chain_answers(llm) -> dict[str, int]:
+    """Calls answered per backend of a provider chain. The scenario names the models for the backend
+    at the end of the chain; Google or a configured provider ahead of it answers with its own."""
+    counts: dict[str, int] = {}
+    seen: set[int] = set()
+    while llm is not None and id(llm) not in seen:
+        seen.add(id(llm))
+        calls = getattr(getattr(llm, "usage", None), "calls", 0)
+        if calls:
+            name = backend_name(llm)
+            counts[name] = counts.get(name, 0) + calls
+        llm = getattr(llm, "fallback", None)
+    return counts
+
+
+def backend_name(llm) -> str:
+    spec = getattr(llm, "spec", None)  # a provider from AI_PROVIDERS_JSON goes by its configured name
+    if spec is not None:
+        return str(spec.name)
+    kinds = {"ClaudeLLM": "claude", "OpenWeightsLLM": "open-weights", "GoogleLLM": "google", "MockLLM": "mock"}
+    return kinds.get(type(llm).__name__, type(llm).__name__)
 
 
 def run_dir(base: str | Path, scenario: Scenario, label: str = "") -> Path:

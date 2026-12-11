@@ -33,7 +33,7 @@ from .settings import (
     set_cli_geo_override,
     settings_path,
 )
-from .simulation import Simulation, chain_usage, run_dir
+from .simulation import Simulation, chain_answers, chain_usage, run_dir
 from .spread import format_spread
 from .sweep import PARAMS, check_sweep, format_value, parse_values, resolve_audiences, sweep
 from .sweep import plan as plan_sweep
@@ -174,7 +174,11 @@ def _usage_line(llm) -> str:
     if u.get("input_tokens") or u.get("output_tokens"):
         tokens = f" ({u.get('input_tokens', 0):,} input and {u.get('output_tokens', 0):,} output tokens)"
     calls = u.get("calls", 0)
-    return f"Used {calls:,} model call{'' if calls == 1 else 's'}{tokens}"
+    line = f"Used {calls:,} model call{'' if calls == 1 else 's'}{tokens}"
+    answers = chain_answers(llm)
+    if set(answers) - {"claude", "mock"}:  # something other than the scenario's Claude models answered
+        line += ", answered by " + ", ".join(f"{name} ({n:,})" for name, n in answers.items())
+    return line
 
 
 def _add_public_flag(parser: argparse.ArgumentParser) -> None:
