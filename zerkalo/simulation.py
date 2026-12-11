@@ -80,8 +80,13 @@ class RunResult:
         tl = self.timeline
         base, final = tl[0], tl[-1]
         sign = 1 if self.scenario.goal == "increase" else -1
-        deltas = [(tl[i]["support"] - tl[i - 1]["support"]) * sign for i in range(1, len(tl))]
-        tip = (deltas.index(max(deltas)) + 1) if deltas and max(deltas) > 0 else None
+        # The round the premise moved support most in the goal's direction. Rounds before it was
+        # injected are noise, not its effect: a +0.3% wobble in round 1 was reported as the tipping
+        # round of a premise that entered in round 2 and lost support from then on.
+        first = self.premise.inject_round if self.premise else 1
+        deltas = {i: (tl[i]["support"] - tl[i - 1]["support"]) * sign for i in range(max(first, 1), len(tl))}
+        best = max(deltas, key=lambda i: (deltas[i], -i)) if deltas else None
+        tip = best if best is not None and deltas[best] > 0 else None
         segs = {}
         for a in self.agents:
             s = segs.setdefault(a.segment, {"n": 0, "initial": 0.0, "final": 0.0})
@@ -148,6 +153,7 @@ class Simulation:
         # Tokens the world and persona calls cost; counted in this simulation's own run, not in forks
         # (compare's variants share one setup, which would otherwise be counted once per variant).
         self.setup_usage: dict[str, int] = {}
+        self._posts: list[Post] = []  # the running round's posts, set by run()
 
     async def setup(self) -> None:
         before = chain_usage(self.llm)
@@ -174,6 +180,7 @@ class Simulation:
         sc, g = self.sc, self.graph
         rng = random.Random(sc.random_seed * 7919 + 1)
         posts: list[Post] = []
+        self._posts = posts  # a repost in a feed shows its original's counts (see _llm_decide)
         by_id = {a.id: a for a in self.agents}
         source_followers: set[int] = set()
         exposed: set[int] = set()
@@ -274,7 +281,7 @@ class Simulation:
     async def _llm_decide(self, a: Agent, feed: list[Post], pr: Premise | None, strength: float) -> AgentAction:
         lines = "\n".join(
             f"[{p.id}] {p.author_name}{' (reposted)' if p.kind == 'repost' else ''}: {p.text}  "
-            f"({p.likes} likes, {p.reposts} reposts)" for p in feed
+            f"({c.likes} likes, {c.reposts} reposts)" for p, c in ((p, self._counted(p)) for p in feed)
         ) or "(your feed is quiet)"
         memory = "\n".join(f"- {m}" for m in a.memory[-6:]) or "- (nothing yet)"
         prompt = f"""You are {a.name}, {a.age}, {a.occupation} from {a.city}. Segment: {a.segment}.
@@ -299,6 +306,13 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
                 "feed_ids": [p.id for p in feed], "premise_in_feed": any(p.premise for p in feed),
                 "premise_strength": strength, "premise_stance": pr.stance if pr else 0.0}
         return await self.llm.structured(AGENT_SYSTEM, prompt, AgentAction, role="agent", hint=hint)
+
+    def _counted(self, p: Post) -> Post:
+        """The post whose likes and reposts ``p`` shows: a repost's original, where they are credited."""
+        posts = self._posts
+        if p.kind == "repost" and p.parent is not None and 0 <= p.parent < len(posts):
+            return posts[p.parent]
+        return p
 
     @staticmethod
     def _sanitise(act: AgentAction, feed: list[Post]) -> AgentAction:
@@ -338,6 +352,12 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
         # A non-finite stance from a model is noise, not a signal: keep the current view.
         a.stance = clamp(act.new_stance) if math.isfinite(act.new_stance) else old
         target = posts[act.target_post_id] if act.target_post_id is not None and 0 <= act.target_post_id < len(posts) else None
+        if target is not None and target.kind == "repost" and target.parent is not None and 0 <= target.parent < len(posts):
+            # A repost carries someone else's post (its parent; never itself a repost, by this rule):
+            # liking, reposting or answering it acts on that original, as on X. Crediting the repost
+            # instead hid the engagement (top posts and the summary skip reposts) and left an original
+            # reposted 32 times down the chain showing 6.
+            target = posts[target.parent]
         done = act.action
         if act.action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))

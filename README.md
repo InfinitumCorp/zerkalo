@@ -115,7 +115,8 @@ To catch typos before they turn into a huge bill, a scenario is capped at 1,000 
 
 Stance runs from −1 (strongly against) to +1 (strongly for). *Support* is the share of agents above
 +0.2 and *oppose* the share below −0.2. *Exposure* is the share of agents who saw the premise or a
-repost of it. A forecast describes a synthetic public: use it as directional evidence and to compare
+repost of it. The *tipping round* is the round, from the premise's injection on, in which support
+moved most toward the goal (none if it never did). A forecast describes a synthetic public: use it as directional evidence and to compare
 messages, not as a poll. `--mock` output is synthetic and only exercises the pipeline.
 
 ## Cyber geo-routing

@@ -867,6 +867,58 @@ def test_memory_does_not_claim_an_action_that_did_not_happen():
     assert a.memory == ["round 3: you ignore; stance +0.10 → +0.50 (r)"]
 
 
+def test_engagement_on_a_repost_is_credited_to_the_original():
+    from zerkalo.schemas import AgentAction
+    from zerkalo.simulation import Post
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    a, b, c = sim.agents[:3]
+    posts = [Post(0, 1, 99, "Ivan", "post", "hello", 0.5, root=0)]
+    act = lambda kind, tgt, text=None: AgentAction(action=kind, target_post_id=tgt, text=text, new_stance=0.1, reasoning="")
+    sim._apply(a, act("repost", 0), posts, 2, {})
+    sim._apply(b, act("repost", 1), posts, 3, {})  # a repost of the repost reposts the original
+    assert posts[2].parent == 0 and posts[2].text == "hello"
+    sim._apply(c, act("like", 2), posts, 3, {})
+    sim._apply(c, act("comment", 1, "no"), posts, 3, {})
+    assert (posts[0].reposts, posts[0].likes, posts[0].comments) == (2, 1, 1)
+    assert posts[1].engagement == posts[2].engagement == 0 and posts[3].parent == 0
+    assert "you like post [0] by Ivan" in c.memory[-2]
+
+
+def test_llm_feed_shows_a_repost_with_its_originals_counts():
+    from zerkalo.simulation import Post
+
+    class Capture(MockLLM):
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            self.prompt = prompt
+            return await super().structured(system, prompt, schema, role=role, hint=hint)
+
+    llm = Capture()
+    sim = Simulation(small(), llm)
+    run(sim.setup())
+    sim._posts = [Post(0, 1, 99, "Ivan", "post", "hello", 0.5, root=0, likes=4, reposts=3),
+                  Post(1, 2, 98, "Olga", "repost", "hello", 0.5, parent=0, root=0)]
+    run(sim._llm_decide(sim.agents[0], [sim._posts[1]], None, 0.0))
+    assert "[1] Olga (reposted): hello  (4 likes, 3 reposts)" in llm.prompt
+
+
+def test_tipping_round_is_never_before_the_premise_entered():
+    sc = small()
+    res = run(Simulation(sc, MockLLM()).run())
+    pr = res.premise
+    assert pr is not None
+    # Support wobbles up before the premise exists, then only falls: no round tipped toward the goal.
+    tl = [{"support": s} for s in (0.30, 0.34, 0.34, 0.33, 0.31)]
+    res.timeline = [dict(res.timeline[0], **tl[0])] + [dict(res.timeline[-1], **t) for t in tl[1:]]
+    res.premise = pr.model_copy(update={"inject_round": 2})
+    assert res.summary()["tipping_round"] is None
+    res.timeline[3]["support"] = 0.36  # round 3 gains +2 points after round 2's injection
+    assert res.summary()["tipping_round"] == 3
+    res.premise = None  # a baseline still reports its biggest organic gain
+    assert res.summary()["tipping_round"] == 1
+
+
 def test_compare_rejects_label_comparison_md_before_running(tmp_path):
     sc = small()
     sc.n_agents, sc.rounds = 12, 1
