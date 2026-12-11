@@ -190,7 +190,11 @@ def combine(weights, pred, **flags):
 
 
 def diversity_multiplier(decay, floor, seen):
-    return (1.0 - floor) * (decay ** seen) + floor
+    try:
+        return (1.0 - floor) * (decay ** seen) + floor
+    except OverflowError:
+        # 1e300 ** 2 raised a bare OverflowError from deep inside the ranking.
+        raise ValueError(f"setting 'diversity_decay' {decay!r} is too large") from None
 
 
 def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_network_replies=False,
@@ -261,6 +265,9 @@ def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_net
         scored = dict(candidate)
         scored["weighted"] = weighted
         scored["score"] = weighted * multiplier
+        if not math.isfinite(scored["score"]):
+            # A huge oon_weight or diversity setting turned a finite score into inf/NaN.
+            raise ValueError("candidate score overflowed; oon_weight and diversity settings must be ordinary sizes")
         ranked.append(scored)
     ranked.sort(key=lambda item: item["score"], reverse=True)
     return ranked

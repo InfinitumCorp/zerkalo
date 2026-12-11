@@ -165,3 +165,12 @@ def test_overflowing_score_and_quoted_unexplored_switch_are_refused():
     off = score_candidates(cand, {"post_unexplored": 1.0, "unexplored_out_of_network": False})[0]["score"]
     on = score_candidates(cand, {"post_unexplored": 1.0, "unexplored_out_of_network": 1})[0]["score"]
     assert on > off
+
+
+def test_huge_ranking_settings_are_refused_not_overflowed():
+    same = [{"author": "a", "predictions": {"favorite": 1.0}} for _ in range(3)]
+    with pytest.raises(ValueError, match="diversity_decay"):
+        score_candidates(same, author_diversity=True, diversity_decay=1e300)
+    oon = [{"author": "a", "in_network": False, "predictions": {"favorite": 1e10}}]
+    with pytest.raises(ValueError, match="overflowed"):
+        score_candidates(oon, oon_weight=1e300)
