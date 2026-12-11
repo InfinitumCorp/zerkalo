@@ -62,3 +62,21 @@ def test_missing_and_empty_folders(tmp_path, capsys):
     assert "no runs folder" in capsys.readouterr().err
     assert main(["runs", str(tmp_path)]) == 0
     assert "no runs in" in capsys.readouterr().out
+
+
+def test_wrongly_typed_tables_are_reported_not_crashed_on(tmp_path):
+    for name, table, data in (("c", "comparison", {"variants": 5, "missing": 3}),
+                              ("s", "sweep", {"points": "x", "missing": True})):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / f"{table}.md").write_text("x", encoding="utf-8")
+        (tmp_path / name / f"{table}.json").write_text(json.dumps(data), encoding="utf-8")
+    assert [e["about"] for e in list_runs(tmp_path)] == ["sweep.json is missing or damaged",
+                                                         "comparison.json is missing or damaged"]
+
+
+def test_an_incomplete_table_says_how_many_runs_are_missing(tmp_path):
+    (tmp_path / "c").mkdir()
+    (tmp_path / "c" / "comparison.md").write_text("x", encoding="utf-8")
+    (tmp_path / "c" / "comparison.json").write_text(
+        json.dumps({"variants": [{"label": "a", "support_mean": 0.4}], "missing": ["b", "c"]}), encoding="utf-8")
+    assert list_runs(tmp_path)[0]["about"] == "1 variants, best a: support 40% · incomplete, 2 not run"

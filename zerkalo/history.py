@@ -34,17 +34,20 @@ def _variant_runs(folder: Path) -> list[Path]:
     return sorted(d for d in folder.iterdir() if (d / "summary.json").is_file())
 
 
+def _incomplete(data: dict) -> str:
+    missing = data.get("missing")
+    return f" · incomplete, {len(missing)} not run" if isinstance(missing, list) and missing else ""
+
+
 def _comparison(folder: Path) -> dict:
     data = _read(folder / "comparison.json") or {}
-    variants = [v for v in data.get("variants") or [] if isinstance(v, dict)]
-    if variants:
+    variants = data.get("variants")
+    if isinstance(variants, list) and variants and isinstance(variants[0], dict):
         best = variants[0]
         about = f"{len(variants)} variants, best {best.get('label')}: support {_percent(best.get('support_mean'))}"
     else:
         about = "comparison.json is missing or damaged"
-    if data.get("missing"):
-        about += f" · incomplete, {len(data['missing'])} not run"
-    return {"kind": "compare", "about": about}
+    return {"kind": "compare", "about": about + _incomplete(data)}
 
 
 def _sweep(folder: Path) -> dict:
@@ -54,9 +57,7 @@ def _sweep(folder: Path) -> dict:
         about = f"{data.get('param')} over {len(points)} value(s), best {data.get('best_value')}"
     else:
         about = "sweep.json is missing or damaged"
-    if data.get("missing"):
-        about += f" · incomplete, {len(data['missing'])} not run"
-    return {"kind": "sweep", "about": about}
+    return {"kind": "sweep", "about": about + _incomplete(data)}
 
 
 def describe(folder: Path) -> dict | None:
