@@ -1292,3 +1292,26 @@ def test_interview_refuses_overlong_question(tmp_path, monkeypatch, capsys):
     assert main(["interview", str(out), "--agent", "0", "--mock"]) == 0
     assert sent == ["Why?"]
     assert "ask a shorter one" in capsys.readouterr().err
+
+
+
+def test_every_cli_argument_has_help(monkeypatch):
+    # `zerkalo <cmd> --help` listed bare "--out OUT" / "--rounds ROUNDS" / "--agent AGENT" / "run"
+    # with no explanation; every argument of every command now says what it is.
+    import argparse
+    from zerkalo import cli
+    seen = []
+    real = argparse._ActionsContainer.add_argument
+
+    def record(self, *args, **kw):
+        action = real(self, *args, **kw)
+        seen.append((getattr(self, "prog", "?"), action))
+        return action
+
+    monkeypatch.setattr(argparse._ActionsContainer, "add_argument", record)
+    with pytest.raises(SystemExit):
+        cli.main(["init", "--help"])
+    args = [(prog, a.dest) for prog, a in seen if not isinstance(a, argparse._HelpAction)]
+    assert len(args) > 15  # every command's arguments were seen
+    bare = [(prog, a.dest) for prog, a in seen if not isinstance(a, argparse._HelpAction) and not a.help]
+    assert not bare, f"arguments without help: {bare}"

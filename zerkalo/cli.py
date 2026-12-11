@@ -381,24 +381,24 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("run", help="simulate one scenario and write a forecast")
-    r.add_argument("scenario")
-    r.add_argument("--out", default="runs")
-    r.add_argument("--rounds", type=_rounds)
+    r.add_argument("scenario", help="scenario YAML file")
+    r.add_argument("--out", default="runs", help="folder the run is written under (default: runs)")
+    r.add_argument("--rounds", type=_rounds, help="number of rounds (overrides the scenario)")
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
     _add_geo_flag(r)
 
     c = sub.add_parser("compare", help="A/B test premise variants on the same public")
-    c.add_argument("scenario")
-    c.add_argument("--out", default="runs")
-    c.add_argument("--rounds", type=_rounds)
+    c.add_argument("scenario", help="scenario YAML file")
+    c.add_argument("--out", default="runs", help="folder the run is written under (default: runs)")
+    c.add_argument("--rounds", type=_rounds, help="number of rounds (overrides the scenario)")
     c.add_argument("--report", action="store_true", help="also write a full report per variant")
-    c.add_argument("--mock", action="store_true")
+    c.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
     _add_geo_flag(c)
 
     rp = sub.add_parser("report", help="(re)write the forecast for a finished run")
-    rp.add_argument("run")
-    rp.add_argument("--scenario")
-    rp.add_argument("--mock", action="store_true")
+    rp.add_argument("run", help="run folder (for a compare folder, one of its variant runs)")
+    rp.add_argument("--scenario", help="use this scenario's models and geo-routing setting instead of the saved ones")
+    rp.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
     _add_geo_flag(rp)
 
     st = sub.add_parser("settings", help="show or save options; cyber geo-routing defaults to off")
@@ -410,13 +410,13 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     i = sub.add_parser("interview", help="question an agent from a finished run")
-    i.add_argument("run")
-    i.add_argument("--agent", type=int, required=True)
+    i.add_argument("run", help="run folder")
+    i.add_argument("--agent", type=int, required=True, help="agent id (the id field in agents.json)")
     i.add_argument("--ask", help="ask a single question and exit")
-    i.add_argument("--mock", action="store_true")
+    i.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
 
     n = sub.add_parser("init", help="scaffold a scenario folder")
-    n.add_argument("dir")
+    n.add_argument("dir", help="folder to create the scenario in")
 
     a = p.parse_args(argv)
     if a.cmd != "settings":
