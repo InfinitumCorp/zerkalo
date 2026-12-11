@@ -1,5 +1,7 @@
 """Parity with the hand-computed test in xai-org/x-algorithm scoring.rs."""
 
+import pytest
+
 from zerkalo.feed_rank import FOR_YOU_WEIGHTS, score_candidates
 
 WEIGHTS = {
