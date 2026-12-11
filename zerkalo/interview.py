@@ -74,3 +74,30 @@ async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM, agen
                            hint={"name": agent["name"], "stance": agent["stance"]})
     # Free text skips the schemas' scrub; a lone surrogate would break the next turn's request.
     return scrub(reply)
+
+
+TRANSCRIPT = "interviews.jsonl"
+
+
+def record(run_path: Path, entries: list[dict]) -> Path:
+    """Append answered questions to the run's interviews.jsonl. Every answer is a paid model call
+    that was otherwise gone once the terminal closed. Appended (one JSON object per line) and
+    flushed to disk at once, so a session stopped later keeps everything answered so far."""
+    import json
+    import os
+
+    path = Path(run_path) / TRANSCRIPT
+    if not entries:
+        return path
+    text = "".join(json.dumps(scrub(e), ensure_ascii=False) + "\n" for e in entries)
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        if f.tell() > 0:
+            # A line torn by a crash mid-write would otherwise swallow the first new entry.
+            with open(path, "rb") as r:
+                r.seek(-1, os.SEEK_END)
+                if r.read(1) != b"\n":
+                    text = "\n" + text
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    return path

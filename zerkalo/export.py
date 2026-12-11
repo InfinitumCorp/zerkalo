@@ -1,4 +1,5 @@
-"""A finished run as spreadsheets: timeline.csv, agents.csv and posts.csv."""
+"""A finished run as spreadsheets: timeline.csv, agents.csv and posts.csv (and interviews.csv once anyone
+in it has been interviewed)."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from .schemas import scrub
 TIMELINE_COLUMNS = ("round", "support", "oppose", "neutral", "mean", "polarization", "exposed", "posts", "reposts")
 AGENT_COLUMNS = ("id", "name", "segment", "age", "occupation", "city", "is_llm", "influence", "certainty",
                  "susceptibility", "activity", "initial_stance", "stance", "change")
+INTERVIEW_COLUMNS = ("at", "session", "agent", "name", "segment", "stance", "question", "answer", "mock")
 POST_COLUMNS = ("id", "round", "author", "author_name", "kind", "stance", "parent", "root", "premise", "likes",
                 "reposts", "comments", "text")
 
@@ -89,11 +91,37 @@ def _posts(run_path: Path):
     return POST_COLUMNS, rows
 
 
-def export_run(run_path: Path, out_dir: Path | None = None) -> list[Path]:
-    """Write the three CSV files into ``out_dir`` (the run folder by default)."""
+def _interviews(run_path: Path, skipped: list[int]):
+    """interviews.jsonl is an append-only log that `interview` adds to; a line torn by a crash
+    is skipped (its number added to ``skipped``) rather than costing the whole export."""
+    path = run_path / "interviews.jsonl"
+    try:
+        lines = path.read_text(encoding="utf-8-sig", errors="replace").split("\n")
+    except OSError as e:
+        raise RunDataError(f"{path} cannot be read: {e.strerror or e}") from e
+    rows = []
+    for n, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (json.JSONDecodeError, RecursionError):
+            row = None
+        if isinstance(row, dict):
+            rows.append(scrub(row))
+        else:
+            skipped.append(n)
+    return INTERVIEW_COLUMNS, rows
+
+
+def export_run(run_path: Path, out_dir: Path | None = None, skipped: list[int] | None = None) -> list[Path]:
+    """Write the CSV files into ``out_dir`` (the run folder by default). ``skipped`` collects the
+    numbers of damaged interviews.jsonl lines that were left out."""
     run_path = Path(run_path)
     # Read everything before writing anything: a damaged file must not leave a partial export.
     tables = {"timeline.csv": _timeline(run_path), "agents.csv": _agents(run_path), "posts.csv": _posts(run_path)}
+    if (run_path / "interviews.jsonl").is_file():
+        tables["interviews.csv"] = _interviews(run_path, skipped if skipped is not None else [])
     texts = {name: to_csv(*table) for name, table in tables.items()}
     out = ensure_dir(Path(out_dir) if out_dir else run_path)
     for name, text in texts.items():

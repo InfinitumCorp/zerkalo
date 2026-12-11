@@ -114,7 +114,8 @@ zerkalo diff runs/<run-a> runs/<run-b>
 # who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)
 zerkalo agents runs/<run-dir>
 
-# the run as spreadsheets: timeline.csv, agents.csv, posts.csv (into the run folder, or --out DIR).
+# the run as spreadsheets: timeline.csv, agents.csv, posts.csv, and interviews.csv once anyone has
+# been interviewed (into the run folder, or --out DIR).
 # Text that a spreadsheet would run as a formula gets a leading apostrophe.
 zerkalo export runs/<run-dir>
 
@@ -122,6 +123,7 @@ zerkalo export runs/<run-dir>
 zerkalo interview runs/<run-dir> --agent 3
 # a focus group: the same question to several people, each in their own conversation (up to 20)
 zerkalo interview runs/<run-dir> --agent 3,7,12 --ask "What would change your mind?"
+# every answer is appended to the run's interviews.jsonl as it arrives (--no-save to skip)
 ```
 
 Each run writes a folder containing `report.html`, `report.md`, `forecast.json` (the analyst's

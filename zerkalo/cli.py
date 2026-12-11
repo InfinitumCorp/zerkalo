@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from . import __version__
@@ -18,7 +19,7 @@ from .estimate import estimate
 from .export import export_run
 from .geo import announce, annotate_saved_run
 from .history import format_runs, list_runs
-from .interview import ask, load_agent, load_proposition
+from .interview import ask, load_agent, load_proposition, record
 from .llm import MockLLM, ZerkaloLLMError, backend_order, make_llm
 from .public import load_public
 from .report import generate
@@ -600,6 +601,26 @@ async def cmd_interview(a) -> int:
     histories: dict[int, list[dict]] = {i: [] for i in people}
     one_shot = a.ask is not None  # `--ask ""` must not fall into the interactive prompt
     questions = [a.ask.strip()] if one_shot else None
+    session = datetime.now().isoformat(timespec="seconds")
+    saved_to: Path | None = None
+    save_failed = False
+
+    def keep(q: str, replies: list) -> None:
+        """Write this question's answers to the run's interviews.jsonl (unless --no-save)."""
+        nonlocal saved_to, save_failed
+        if a.no_save or save_failed:
+            return
+        at = datetime.now().isoformat(timespec="seconds")
+        entries = [{"at": at, "session": session, "agent": i, "name": x["name"], "segment": x["segment"],
+                    "stance": round(x["stance"], 4), "question": q, "answer": r, **({"mock": True} if a.mock else {})}
+                   for (i, x), r in zip(people.items(), replies) if not isinstance(r, ZerkaloLLMError)]
+        try:
+            if entries:
+                saved_to = record(path, entries)
+        except OSError as e:
+            # A read-only run folder must not end the interview: the answers are on screen.
+            save_failed = True
+            print(f"warning: could not save the answers to {path}: {e.strerror or e}", file=sys.stderr)
 
     async def answer(i: int, q: str) -> str | ZerkaloLLMError:
         history = histories[i]
@@ -620,6 +641,7 @@ async def cmd_interview(a) -> int:
         if not q:
             break
         replies = await asyncio.gather(*(answer(i, q) for i in people))
+        keep(q, replies)
         errors = [r for r in replies if isinstance(r, ZerkaloLLMError)]
         for (i, agent), reply in zip(people.items(), replies):
             name = f"{agent['name']} (#{i})" if panel else agent['name'].split()[0].lower()
@@ -634,6 +656,8 @@ async def cmd_interview(a) -> int:
             print(f"LLM error: {errors[0]}\n(ask again, or an empty line to quit)", file=sys.stderr)
         if one_shot:
             break
+    if saved_to:
+        print(f"answers saved to {saved_to}", file=sys.stderr)
     return 0
 
 
@@ -724,13 +748,17 @@ def cmd_export(a) -> int:
     if a.out is not None and not a.out.strip():  # a blank argument from a script is a mistake
         print("--out needs a folder name", file=sys.stderr)
         return 2
+    skipped: list[int] = []
     try:
-        written = export_run(path, a.out)
+        written = export_run(path, a.out, skipped)
     except FileNotFoundError as e:
         _not_found(path, e)
         return 2
     for f in written:
         print(f)
+    if skipped:
+        print(f"note: left out {len(skipped)} damaged line(s) of interviews.jsonl (line {', '.join(map(str, skipped[:5]))}"
+              f"{', …' if len(skipped) > 5 else ''})", file=sys.stderr)
     return 0
 
 
@@ -879,6 +907,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="agent id, or several (3,7,12) to put the same questions to each")
     i.add_argument("--ask", help="ask a single question and exit")
     i.add_argument("--mock", action="store_true")
+    i.add_argument("--no-save", action="store_true",
+                   help="don't add the answers to the run's interviews.jsonl")
 
     ls = sub.add_parser("runs", help="list the runs, comparisons and sweeps in a folder, newest first")
     ls.add_argument("folder", nargs="?", default="runs")
@@ -898,7 +928,7 @@ def main(argv: list[str] | None = None) -> int:
     df.add_argument("run_b")
     df.add_argument("--json", action="store_true", help="print the comparison as JSON")
 
-    x = sub.add_parser("export", help="write a finished run as CSV files (timeline, agents, posts)")
+    x = sub.add_parser("export", help="write a finished run as CSV files (timeline, agents, posts, interviews)")
     x.add_argument("run")
     x.add_argument("--out", help="folder for the CSV files (default: the run folder)")
 
