@@ -546,3 +546,15 @@ def test_install_names_a_file_in_the_way_of_the_data_folder(tmp_path):
     blocker.write_text("not a folder", encoding="utf-8")
     with pytest.raises(NotADirectoryError, match="a file is in the way"):
         geo_fetch.install_datasets(tmp_path / "lock.json", blocker / "sub")
+
+
+def test_saved_run_annotation_reads_a_post_containing_a_line_separator(tmp_path, monkeypatch):
+    """json.dumps leaves U+2028 unescaped; splitlines() tore such a post in two and lost its text."""
+    from zerkalo.geo import annotate_saved_run
+    monkeypatch.setenv("ZERKALO_GEO_DIR", str(FIXTURES))
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    post = json.dumps({"text": "first see www.example.com"}, ensure_ascii=False)
+    (tmp_path / "posts.jsonl").write_text(post + "\r\n", encoding="utf-8")
+    annotate_saved_run(tmp_path)
+    data = json.loads((tmp_path / "geo.json").read_text(encoding="utf-8"))
+    assert [m["value"] for m in data["matches"]] == ["www.example.com"]

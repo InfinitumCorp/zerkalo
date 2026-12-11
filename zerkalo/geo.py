@@ -361,7 +361,8 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
             return ""
 
     if posts_path.is_file():
-        for line in _read(posts_path).splitlines():
+        # split on "\n" only: a post may contain U+2028, which splitlines() would treat as a line end
+        for line in _read(posts_path).split("\n"):
             if not line.strip():
                 continue
             try:
