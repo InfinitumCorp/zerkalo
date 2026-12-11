@@ -460,6 +460,11 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
                 action = "ignore"
             elif done is not None:
                 done.add(key)
+        # An action with nothing to act on (a repost of a post outside the feed, a comment with no words)
+        # did not happen; remembering it as done would tell the agent it did something it never did.
+        if (action == "post" and not act.text) or (action in ("repost", "like") and not target) \
+                or (action == "comment" and not (target and act.text)):
+            action = "ignore"
         if action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))
             posts[-1].root = posts[-1].id
