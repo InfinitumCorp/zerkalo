@@ -213,3 +213,146 @@ def format_diff(d: dict) -> str:
 
 def _number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+# --- Two comparisons (or two sweeps) side by side -------------------------------------------------
+
+def load_table(folder: Path) -> dict:
+    """What a diff needs from a compare or sweep folder: its comparison.json or sweep.json."""
+    folder = Path(folder)
+    kind = "comparison" if (folder / "comparison.json").is_file() else "sweep"
+    path = folder / f"{kind}.json"
+    data = scrub(read_json(path, dict))
+    key = "variants" if kind == "comparison" else "points"
+    rows = data.get(key)
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise RunDataError(f"{path}: {key} must be a list of JSON objects")
+    missing = data.get("missing", [])
+    if not isinstance(missing, list):
+        raise RunDataError(f"{path}: missing must be a list")
+    name = "label" if kind == "comparison" else "value"
+    entries = {}
+    for r in rows:
+        if name not in r or isinstance(r[name], (dict, list)):
+            raise RunDataError(f"{path}: every entry of {key} needs a {name}")
+        entries[_entry_key(r[name])] = r
+    return {"path": str(folder), "kind": kind, "data": data, "entries": entries,
+            "missing": [_entry_key(m) for m in missing if not isinstance(m, (dict, list))],
+            "mock": _any_mock(folder), "agents": _first_roster(folder)}
+
+
+def _first_roster(folder: Path) -> list[dict] | None:
+    """The people of one variant run inside (all variants of a compare or sweep share them)."""
+    try:
+        subs = sorted(d for d in folder.iterdir() if (d / "summary.json").is_file())
+    except OSError:
+        return None
+    for d in subs:
+        try:
+            return scrub(load_roster(d))
+        except (OSError, RunDataError, KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
+def _entry_key(v) -> str:
+    """Variants match by label, sweep points by value (0.3 and 0.30 are the same value)."""
+    if _number(v):
+        return format(float(v), "g")
+    return one_line(str(v))
+
+
+def _any_mock(folder: Path) -> bool:
+    """Whether any variant run inside was made with --mock (comparison.json/sweep.json don't say)."""
+    try:
+        subs = [d for d in folder.iterdir() if d.is_dir()]
+    except OSError:
+        return False
+    for d in subs:
+        try:
+            if read_json(d / "summary.json", dict).get("mock") is True:
+                return True
+        except (OSError, RunDataError):
+            continue
+    return False
+
+
+def diff_tables(a: dict, b: dict) -> dict:
+    """``a`` and ``b`` from ``load_table``, both comparisons or both sweeps of one setting.
+    Each variant (or value) found in either, matched by name; differences are B minus A."""
+    da, db = a["data"], b["data"]
+    kind = a["kind"]
+    warnings = []
+    if " ".join(str(da.get("proposition", "")).split()) != " ".join(str(db.get("proposition", "")).split()):
+        warnings.append("The two debated different propositions.")
+    if da.get("seeds") != db.get("seeds"):
+        warnings.append(f"They used different numbers of seeds ({da.get('seeds')} and {db.get('seeds')}).")
+    if kind == "sweep" and da.get("premise") != db.get("premise"):
+        warnings.append(f"They varied different premises ({one_line(str(da.get('premise')))} and "
+                        f"{one_line(str(db.get('premise')))}).")
+    if a.get("agents") and b.get("agents") and not same_public(a["agents"], b["agents"]):
+        warnings.append("They used different people, so part of the difference is the public, not the messages. "
+                        "Use --public to run both on the same one.")
+    if a["mock"] != b["mock"]:
+        warnings.append(f"{'A' if a['mock'] else 'B'} was made with --mock and the other was not: its numbers are "
+                        "synthetic, so the difference means nothing.")
+    for name, side in (("A", a), ("B", b)):
+        if side["missing"]:
+            warnings.append(f"{name} was stopped before it finished {', '.join(side['missing'])}.")
+
+    rows = []
+    for key in dict.fromkeys([*a["entries"], *b["entries"]]):
+        x, y = a["entries"].get(key), b["entries"].get(key)
+        sx = x.get("support_mean") if x else None
+        sy = y.get("support_mean") if y else None
+        sx, sy = (v if _number(v) else None for v in (sx, sy))
+        row = {"name": key, "a": sx, "b": sy, "difference": None if sx is None or sy is None else round(sy - sx, 4)}
+        if kind == "comparison":
+            row["rank_a"] = x.get("rank") if x else None
+            row["rank_b"] = y.get("rank") if y else None
+        rows.append(row)
+    if kind == "comparison":
+        best = (da.get("best"), db.get("best"))
+    else:
+        best = (da.get("best_value"), db.get("best_value"))
+    out = {"kind": kind, "a": {"path": a["path"], "scenario": da.get("scenario"), "best": best[0]},
+           "b": {"path": b["path"], "scenario": db.get("scenario"), "best": best[1]},
+           "warnings": warnings, "rows": rows}
+    if kind == "sweep":
+        out["param"] = da.get("param")
+        out["a"]["baseline"] = da.get("baseline_support_mean")
+        out["b"]["baseline"] = db.get("baseline_support_mean")
+    return out
+
+
+def format_table_diff(d: dict) -> str:
+    """Two comparisons or sweeps as Markdown, readable in a terminal."""
+    a, b = d["a"], d["b"]
+    sweep = d["kind"] == "sweep"
+    what = f"{one_line(str(d.get('param')))} value" if sweep else "variant"
+    lines = [f"A  {a['path']}", f"B  {b['path']}", ""]
+    for w in d["warnings"]:
+        lines.append(f"warning: {w}")
+    if d["warnings"]:
+        lines.append("")
+    pct = lambda v: "—" if v is None else f"{v:.0%}"
+    if sweep:
+        lines += ["| Value | A | B | B − A |", "|---|---|---|---|"]
+        x, y = (s["baseline"] if _number(s.get("baseline")) else None for s in (a, b))
+        diff_cell = "—" if x is None or y is None else f"{(y - x) * 100:+.1f} points"
+        lines.append(f"| baseline (no premise) | {pct(x)} | {pct(y)} | {diff_cell} |")
+    else:
+        lines += ["| Variant | A | B | B − A | Rank A | Rank B |", "|---|---|---|---|---|---|"]
+    for r in d["rows"]:
+        diff_cell = "—" if r["difference"] is None else f"{r['difference'] * 100:+.1f} points"
+        cells = [md_cell(r["name"]), pct(r["a"]), pct(r["b"]), diff_cell]
+        if not sweep:
+            cells += [str(r["rank_a"]) if r["rank_a"] is not None else "—",
+                      str(r["rank_b"]) if r["rank_b"] is not None else "—"]
+        lines.append("| " + " | ".join(cells) + " |")
+    show = lambda v: "—" if v is None else one_line(str(v))
+    if a["best"] == b["best"]:
+        lines += ["", f"Best {what} in both: {show(a['best'])}"]
+    else:
+        lines += ["", f"Best {what}: {show(a['best'])} in A, {show(b['best'])} in B"]
+    return "\n".join(lines) + "\n"

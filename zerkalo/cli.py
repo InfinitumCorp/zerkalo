@@ -13,7 +13,7 @@ from pathlib import Path
 from . import __version__
 from .compare import check_labels, compare, plan, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
-from .diff import diff, format_diff, load_run
+from .diff import diff, diff_tables, format_diff, format_table_diff, load_run, load_table
 from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decisions, total_failures
 from .estimate import estimate
 from .export import export_run, export_summary, summary_kind
@@ -758,10 +758,15 @@ def cmd_agents(a) -> int:
 
 
 def cmd_diff(a) -> int:
-    runs = []
-    for path in (Path(a.run_a), Path(a.run_b)):
+    paths = (Path(a.run_a), Path(a.run_b))
+    for path in paths:
         if _run_dir_problem(path):
             return 2
+    kinds = [None if (p / "summary.json").is_file() else summary_kind(p) for p in paths]
+    if any(kinds):
+        return _diff_tables(paths, kinds, a.json)
+    runs = []
+    for path in paths:
         try:
             runs.append(load_run(path))
         except FileNotFoundError as e:
@@ -772,6 +777,32 @@ def cmd_diff(a) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(format_diff(result), end="")
+    return 0
+
+
+def _diff_tables(paths, kinds, as_json: bool) -> int:
+    """Two compare folders (or two sweep folders): each variant's support side by side."""
+    if kinds[0] != kinds[1]:
+        name = lambda k: {"comparison": "a compare folder", "sweep": "a sweep folder"}.get(k, "a single run")
+        print(f"cannot diff {name(kinds[0])} with {name(kinds[1])}: pass two runs, two compare folders "
+              "or two sweep folders", file=sys.stderr)
+        if None in kinds:
+            _compare_hint(paths[0] if kinds[0] else paths[1])
+        return 2
+    try:
+        tables = [load_table(p) for p in paths]
+    except (OSError, RunDataError) as e:
+        print(f"zerkalo: {e}", file=sys.stderr)
+        return 2
+    if kinds[0] == "sweep" and tables[0]["data"].get("param") != tables[1]["data"].get("param"):
+        print(f"cannot diff sweeps of different settings ({tables[0]['data'].get('param')} and "
+              f"{tables[1]['data'].get('param')})", file=sys.stderr)
+        return 2
+    result = diff_tables(*tables)
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(format_table_diff(result), end="")
     return 0
 
 
@@ -968,7 +999,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--new", action="store_true",
                    help="only people with no saved answers in the run's interviews.jsonl")
 
-    df = sub.add_parser("diff", help="compare two finished runs: the numbers, the segments and who differs")
+    df = sub.add_parser("diff", help="compare two finished runs (or two compare/sweep folders): the numbers, the segments and who differs")
     df.add_argument("run_a")
     df.add_argument("run_b")
     df.add_argument("--json", action="store_true", help="print the comparison as JSON")
