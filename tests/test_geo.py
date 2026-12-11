@@ -297,3 +297,252 @@ def test_init_template_mentions_the_switch(tmp_path):
     assert "geo_routing: false" in text
     assert load_scenario(tmp_path / "fresh" / "scenario.yaml").geo_routing is False
     assert "geo_routing" not in load_scenario(tmp_path / "fresh" / "scenario.yaml").model_fields_set
+
+
+def test_domain_followed_by_prose_punctuation_is_classified():
+    db = GeoDB.load(FIXTURES)
+    assert db.classify("www.example.com:")["value"] == "www.example.com"
+    assert db.classify("www.example.com-")["categories"] == ["news"]
+    assert db.classify("::1")["kind"] == "ip"
+
+
+def test_cidr_with_omitted_zero_prefix_is_default_route():
+    # GeoIP{country_code="ZZ", cidr=[CIDR{ip=0.0.0.0}]} with prefix 0 omitted, as proto3 encodes it
+    data = bytes.fromhex("0a0c0a025a5a12060a0400000000")
+    assert parse_geoip(data).country("8.8.8.8") == "ZZ"
+
+
+def test_lockfile_refuses_non_https_urls(tmp_path):
+    lock = _lock(tmp_path, "geoip.dat", "ab" * 32)
+    data = json.loads(lock.read_text(encoding="utf-8"))
+    data["datasets"][0]["url"] = "file:///etc/passwd"
+    lock.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="https"):
+        load_lock(lock)
+
+
+def test_saved_run_annotation_skips_undecodable_files(tmp_path, monkeypatch):
+    from zerkalo.geo import annotate_saved_run
+    monkeypatch.setenv("ZERKALO_GEO_DIR", str(FIXTURES))
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    (tmp_path / "posts.jsonl").write_bytes(b"\xff\xfe bad")
+    (tmp_path / "summary.json").write_text('{"note": "see www.example.com"}', encoding="utf-8")
+    annotate_saved_run(tmp_path)
+    data = json.loads((tmp_path / "geo.json").read_text(encoding="utf-8"))
+    assert [m["value"] for m in data["matches"]] == ["www.example.com"]
+
+
+def test_settings_command_repairs_an_unreadable_file(capsys):
+    from zerkalo.settings import settings_path
+
+    path = settings_path()
+    path.write_text("", encoding="utf-8")  # empty file: simply no settings yet
+    assert main(["settings"]) == 0 and "cyber geo-routing: off" in capsys.readouterr().out
+    path.write_text("{broken", encoding="utf-8")
+    assert main(["settings"]) == 2  # viewing still reports the damage
+    capsys.readouterr()
+    assert main(["settings", "--no-geo-routing"]) == 0  # choosing a value rewrites it
+    assert "replacing it" in capsys.readouterr().err
+    assert json.loads(path.read_text(encoding="utf-8")) == {"geo_routing": False}
+    assert not list(path.parent.glob(".*.tmp"))
+
+
+def test_settings_and_geo_dir_env_paths_are_stripped(tmp_path, monkeypatch):
+    from zerkalo.geo import geo_data_dir
+    from zerkalo.settings import settings_path
+
+    monkeypatch.setenv("ZERKALO_SETTINGS_PATH", f"  {tmp_path / 's.json'}\r\n")
+    assert settings_path() == tmp_path / "s.json"
+    monkeypatch.setenv("ZERKALO_GEO_DIR", f"{tmp_path}\n")
+    assert geo_data_dir() == tmp_path
+
+
+def test_fetch_installs_into_zerkalo_geo_dir_when_set(tmp_path, monkeypatch):
+    """The README says to point ZERKALO_GEO_DIR at the lists; the fetch script must write there too,
+    or the simulator never finds what was just downloaded."""
+    from zerkalo.geo import geo_data_dir
+    from zerkalo.geo_fetch import default_paths
+
+    monkeypatch.setenv("ZERKALO_GEO_DIR", f" {tmp_path / 'lists'}\n")
+    lock, dest = default_paths()
+    assert dest == tmp_path / "lists" == geo_data_dir()
+    assert lock.name == "geo.lock.json"
+    monkeypatch.delenv("ZERKALO_GEO_DIR")
+    assert default_paths()[1] == lock.parent / "geo"
+
+
+def test_geo_dir_env_expands_home(tmp_path, monkeypatch):
+    """A quoted '~/geo' in .env is not expanded by the shell; reader and fetch script must agree."""
+    from zerkalo.geo import geo_data_dir
+    from zerkalo.geo_fetch import default_paths
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("ZERKALO_GEO_DIR", "~/geo")
+    assert geo_data_dir() == tmp_path / "geo" == default_paths()[1]
+
+
+def test_saved_run_annotation_reads_json_strings_and_bom(tmp_path, monkeypatch):
+    """Raw JSON spells a newline as backslash-n: 'nwww.example.com' matched nothing; a BOM lost line 1."""
+    from zerkalo.geo import annotate_saved_run
+    monkeypatch.setenv("ZERKALO_GEO_DIR", str(FIXTURES))
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    (tmp_path / "scenario.json").write_text(json.dumps({"context": "line one\nwww.example.com"}), encoding="utf-8")
+    annotate_saved_run(tmp_path)
+    data = json.loads((tmp_path / "geo.json").read_text(encoding="utf-8"))
+    assert [m["value"] for m in data["matches"]] == ["www.example.com"]
+    (tmp_path / "scenario.json").unlink()
+    (tmp_path / "posts.jsonl").write_text(json.dumps({"text": "www.example.com"}) + "\n", encoding="utf-8-sig")
+    annotate_saved_run(tmp_path)
+    data = json.loads((tmp_path / "geo.json").read_text(encoding="utf-8"))
+    assert [m["value"] for m in data["matches"]] == ["www.example.com"]
+
+
+def test_announce_skips_a_damaged_geo_json(tmp_path, monkeypatch, capsys):
+    from zerkalo.geo import announce
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    (tmp_path / "geo.json").write_text("[]", encoding="utf-8")
+    announce(tmp_path)
+    (tmp_path / "geo.json").write_bytes(b"\xff\xfe{")
+    announce(tmp_path)
+    (tmp_path / "geo.json").write_text('{"matches": [1]}', encoding="utf-8-sig")
+    announce(tmp_path)
+    assert "annotated 1 match(es)" in capsys.readouterr().out
+
+
+def test_settings_file_with_bom_and_tilde_path(monkeypatch, tmp_path):
+    from zerkalo.settings import load_settings, settings_path
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("ZERKALO_SETTINGS_PATH", "~/zk.json")
+    assert settings_path() == tmp_path / "zk.json"
+    (tmp_path / "zk.json").write_text('{"geo_routing": true}', encoding="utf-8-sig")  # PowerShell 5 Set-Content
+    assert load_settings(strict=True).geo_routing is True
+
+
+def test_ip_with_trailing_punctuation_or_port_punycode_tld_and_mapped_ipv4():
+    from zerkalo.geo import GeoDB, IPIndex, SiteIndex, _matches
+
+    db = GeoDB(IPIndex(), SiteIndex())
+    db.ips.add(bytes([8, 8, 8, 8]), 32, "US")
+    db.sites.add("cn", 2, "xn--p1ai")
+    for text in ("see 8.8.8.8: blocked", "8.8.8.8-", "host 8.8.8.8:443", "::ffff:8.8.8.8"):
+        found = _matches(db, [text])
+        assert [(f["kind"], f["country"]) for f in found] == [("ip", "US")], text
+    assert _matches(db, ["::1"])[0]["value"] == "::1"  # IPv6 colons are not stripped
+    assert _matches(db, ["site.xn--p1ai"])[0]["categories"] == ["cn"]
+    assert _matches(db, ["xn--"]) == []
+
+
+def test_geosite_regex_keeps_its_published_text_and_matches_any_case():
+    from zerkalo.geo import SiteIndex
+
+    s = SiteIndex()
+    s.add("letters", 1, r"^\D+\.com$")  # lowercased it became ^\d+ and matched digits only
+    s.add("dot", 1, r"example\.")  # stripping the dot left a dangling backslash and the entry was dropped
+    s.add("upper", 1, r"^Mixed\.Org$")
+    assert s.categories("abc.com") == ["letters"]
+    assert s.categories("123.com") == []
+    assert s.categories("www.example.net") == ["dot"]
+    assert s.categories("MIXED.org") == ["upper"]
+
+
+def test_fetch_refuses_an_oversized_download_and_installs_nothing(tmp_path, monkeypatch):
+    import zerkalo.geo_fetch as gf
+
+    monkeypatch.setattr(gf, "MAX_BYTES", 100)  # the 75-byte checksum file still fits
+    digest = sha256_bytes(b"x" * 120)
+    lock = _lock(tmp_path, "geoip.dat", digest)
+    closed = []
+
+    class _Chunks(_Body):
+        def __init__(self, data):
+            super().__init__(data)
+            self._left = [data[i:i + 40] for i in range(0, len(data), 40)]
+
+        def read(self, _n=-1):
+            return self._left.pop(0) if self._left else b""
+
+        def close(self):
+            closed.append(True)
+
+    def opener(url: str):
+        if url.endswith(".sha256sum"):
+            return _Body(f"{digest}  geoip.dat\n".encode())
+        return _Chunks(b"x" * 120)
+
+    with pytest.raises(ValueError, match="exceeded 100 bytes"):
+        install_datasets(lock, tmp_path / "geo", opener)
+    assert closed == [True]  # the response is closed even when the read is cut short
+    assert not list((tmp_path / "geo").iterdir())
+
+
+@pytest.mark.parametrize("name", ["evil.dat", "../geoip.dat", "geoip.dat/"])
+def test_lockfile_refuses_unexpected_dataset_names(tmp_path, name):
+    with pytest.raises(ValueError, match="unexpected dataset name"):
+        load_lock(_lock(tmp_path, name, "ab" * 32))
+
+
+@pytest.mark.parametrize("digest", ["ab" * 31, "zz" * 32, "ab" * 32 + "00"])
+def test_lockfile_refuses_a_malformed_digest(tmp_path, digest):
+    with pytest.raises(ValueError, match="64 hex"):
+        load_lock(_lock(tmp_path, "geoip.dat", digest))
+
+
+@pytest.mark.parametrize("body", ['{"datasets": []}', "[]", '{"datasets": [{"name": "geoip.dat"}]}'])
+def test_lockfile_refuses_empty_or_incomplete_files(tmp_path, body):
+    path = tmp_path / "geo.lock.json"
+    path.write_text(body, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_lock(path)
+
+
+def test_lockfile_digest_is_lowercased(tmp_path):
+    assert load_lock(_lock(tmp_path, "geoip.dat", "AB" * 32))[0]["sha256"] == "ab" * 32
+
+
+def test_official_checksum_text_without_a_digest_is_refused():
+    with pytest.raises(ValueError, match="no SHA-256"):
+        parse_sha256sum("404: Not Found")
+
+
+def test_fetch_main_reports_failures_with_exit_code_one(tmp_path, monkeypatch, capsys):
+    import zerkalo.geo_fetch as gf
+
+    lock = _lock(tmp_path, "geoip.dat", "cd" * 32)
+    monkeypatch.setattr(gf, "default_paths", lambda: (lock, tmp_path / "geo"))
+
+    def mismatch(url: str):
+        return _Body(f"{'ab' * 32}  geoip.dat\n".encode())
+
+    monkeypatch.setattr(gf, "default_opener", mismatch)
+    monkeypatch.setattr(gf.install_datasets, "__defaults__", (mismatch,))
+    assert gf.main() == 1
+    assert "checksum mismatch for geoip.dat" in capsys.readouterr().err
+
+    def offline(url: str):
+        raise OSError("network unreachable")
+
+    monkeypatch.setattr(gf.install_datasets, "__defaults__", (offline,))
+    assert gf.main() == 1
+    assert "geo fetch failed: network unreachable" in capsys.readouterr().err
+
+    payload = b"ok"
+    good = sha256_bytes(payload)
+    lock.write_text(lock.read_text(encoding="utf-8").replace("cd" * 32, good), encoding="utf-8")
+
+    def ok(url: str):
+        return _Body(f"{good}  geoip.dat\n".encode() if url.endswith(".sha256sum") else payload)
+
+    monkeypatch.setattr(gf.install_datasets, "__defaults__", (ok,))
+    assert gf.main() == 0
+    out = capsys.readouterr().out
+    assert f"geoip.dat sha256 {good} ok" in out and "data directory:" in out
+
+
+def test_install_names_a_file_in_the_way_of_the_data_folder(tmp_path):
+    from zerkalo import geo_fetch
+    blocker = tmp_path / "geo"
+    blocker.write_text("not a folder", encoding="utf-8")
+    with pytest.raises(NotADirectoryError, match="a file is in the way"):
+        geo_fetch.install_datasets(tmp_path / "lock.json", blocker / "sub")

@@ -15,12 +15,11 @@ import re
 import time
 from typing import Any
 
-from .google_ai import _EXCLUDE, GoogleAPIError, strip_thoughts
-from .llm import Role, Usage
+from .google_ai import _EXCLUDE, BAD_KEY_COOLDOWN, REJECTED, GoogleAPIError, strip_thoughts
+from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, read_capped, urlopen
 
 CACHE_SECONDS = 6 * 3600
 DEFAULT_COOLDOWN = 60.0
-BAD_KEY_COOLDOWN = 3600.0
 _SMALL = re.compile(r"mini|small|lite|flash|haiku|instant|nano|8b|7b", re.I)
 ANTHROPIC_VERSION = "2023-06-01"
 
@@ -32,15 +31,19 @@ def _request(method: str, url: str, headers: dict, body: dict | None = None) -> 
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=300) as res:
-            return json.loads(res.read())
+        with urlopen(req, timeout=300) as res:
+            return json.loads(read_capped(res))
     except urllib.error.HTTPError as e:
         ra = e.headers.get("Retry-After") if e.headers else None
         try:
             retry = float(ra) if ra else None
         except ValueError:
             retry = None
-        raise GoogleAPIError(e.code, e.read().decode("utf-8", "replace"), retry) from None
+        try:
+            body = e.read(MAX_ERROR_BODY_BYTES).decode("utf-8", "replace")
+        finally:
+            e.close()  # release the socket; a run with many failing calls otherwise leaks one per error
+        raise GoogleAPIError(e.code, body, retry) from None
 
 
 def _cooldown(e: GoogleAPIError) -> float:
@@ -51,7 +54,9 @@ def _cooldown(e: GoogleAPIError) -> float:
 
 def discover(spec: Any, get: Any) -> list[str]:
     """Ids from the provider's GET /models list (both OpenAI and Anthropic shape ``data[].id``)."""
-    data = get(f"{spec.base_url}/models", _auth(spec))
+    # Anthropic pages the list at 20 by default (oldest models could fill it); 1000 is its maximum.
+    query = "?limit=1000" if spec.kind == "anthropic" else ""
+    data = get(f"{spec.base_url}/models{query}", _auth(spec))
     ids = [str(m.get("id", "")) for m in data.get("data", []) if isinstance(m, dict)]
     return [i for i in ids if i and not _EXCLUDE.search(i)]
 
@@ -73,11 +78,15 @@ def to_anthropic(system: str, messages: list[dict]) -> dict:
 
 
 def anthropic_text(out: dict) -> str:
-    return "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text")
+    # A null or odd content list is no answer, not a crash: the crash skipped counting the billed call.
+    blocks = out.get("content")
+    return "".join(b["text"] for b in (blocks if isinstance(blocks, list) else [])
+                   if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
 
 
 def anthropic_usage(out: dict) -> dict:
-    u = out.get("usage", {})
+    u = out.get("usage")
+    u = u if isinstance(u, dict) else {}  # null usage must not discard a good answer
     return {"usage": {"prompt_tokens": u.get("input_tokens", 0), "completion_tokens": u.get("output_tokens", 0)}}
 
 
@@ -89,7 +98,7 @@ def json_from_text(text: str) -> Any:
         t = m.group(1)
     try:
         return json.loads(t)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: a reply nested thousands deep
         pass
     # The text is prose with an object in it. Find the first '{' whose balanced span
     # actually parses — a naive first-{…last-} slice breaks when the prose itself
@@ -99,10 +108,12 @@ def json_from_text(text: str) -> Any:
         if ch != "{":
             continue
         try:
-            obj, _ = dec.raw_decode(t[i:])
+            obj, _ = dec.raw_decode(t, i)  # an index, not t[i:]: no copy of the rest per '{'
             return obj
         except ValueError:
             continue
+        except RecursionError:  # nested thousands deep: every later '{' is inside it, so retrying is
+            break                # only quadratic work that ends the same way
     raise ValueError("no JSON object found")
 
 
@@ -115,12 +126,14 @@ class ConfiguredLLM:
         self._get = get or (lambda url, h: _request("GET", url, h))
         self._clock = clock
         self._cool: dict[str, float] = {}
+        self._rejected: dict[str, float] = {}
         self._found: tuple[float, list[str]] | None = None
         self.sem = asyncio.Semaphore(models.concurrency)
         self.usage = Usage()
 
     def candidates(self, role: Role) -> list[str]:
-        want = self.spec.fast if role == "agent" else self.spec.smart
+        # A provider that lists only one tier serves both roles with it, instead of never answering the other.
+        want = (self.spec.fast or self.spec.smart) if role == "agent" else (self.spec.smart or self.spec.fast)
         if want == "auto":
             want = self._auto(role)
         now = self._clock()
@@ -154,35 +167,45 @@ class ConfiguredLLM:
         choices = out.get("choices", [])
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             return None, out
-        content = choices[0].get("message", {}).get("content")
-        return (str(content) if content else None), out
+        msg = choices[0].get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, list):  # content-parts form: [{"type": "text", "text": "..."}]
+            content = "".join(p.get("text") or "" for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
+        return (content if isinstance(content, str) and content else None), out
 
-    async def _chat(self, role: Role, system: str, messages: list[dict], schema: dict | None) -> str | None:
+    async def _chat(self, role: Role, system: str, messages: list[dict], schema: dict | None,
+                    parse: Any = None) -> Any:
+        """First usable answer from this provider's candidate models, or None. ``parse``
+        turns the text into the result; when it raises (JSON that misses the schema) the
+        model is cooled like a failed call and the next candidate gets the request."""
         from .llm import _usage
 
         for model in self.candidates(role):
             try:
                 async with self.sem:
+                    # Turned down while this call waited for a slot (see GoogleLLM._chat).
+                    if self._rejected.get(model, 0) > self._clock():
+                        continue
                     text, raw = await asyncio.to_thread(self._call, model, system, messages, schema)
+                self.usage.add(_usage(raw))  # a 200 is billed even when unusable (null message, only thoughts, bad JSON)
                 if text is not None:
                     cleaned = strip_thoughts(text)
                     if cleaned:
-                        self.usage.add(_usage(raw))
-                        return cleaned
+                        return parse(cleaned) if parse else cleaned
                 self._cool[model] = self._clock() + DEFAULT_COOLDOWN
             except GoogleAPIError as e:
                 self._cool[model] = self._clock() + _cooldown(e)
+                if e.status in REJECTED:
+                    self._rejected[model] = self._cool[model]
             except Exception:  # noqa: BLE001 - timeout / transport / odd body: next model
                 self._cool[model] = self._clock() + DEFAULT_COOLDOWN
         return None
 
     async def structured(self, system, prompt, schema, *, role, hint=None):
-        text = await self._chat(role, system, [{"role": "user", "content": prompt}], schema.model_json_schema())
-        if text is not None:
-            try:
-                return schema.model_validate(json_from_text(text))
-            except Exception:  # noqa: BLE001 - bad JSON: let the next provider answer
-                pass
+        out = await self._chat(role, system, [{"role": "user", "content": prompt}], schema.model_json_schema(),
+                               parse=lambda text: schema.model_validate(json_from_text(text)))
+        if out is not None:
+            return out
         return await self.fallback.structured(system, prompt, schema, role=role, hint=hint)
 
     async def text(self, system, messages, *, role, hint=None):
@@ -190,13 +213,24 @@ class ConfiguredLLM:
         return text if text is not None else await self.fallback.text(system, messages, role=role, hint=hint)
 
 
-def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = None) -> Any:
+def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = None, warn: Any = None) -> Any:
     """Order providers by priority (Google = 10, ties go to Google) with ``base`` last."""
-    from .google_ai import GoogleLLM, GoogleRouter
-    from .provider_config import GOOGLE_PRIORITY
+    import sys
 
+    from .google_ai import GoogleLLM, GoogleRouter
+    from .provider_config import GOOGLE_PRIORITY, _latin1
+
+    warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
     items: list[tuple[float, int, Any]] = [(GOOGLE_PRIORITY, 0, "google")] if google else []
-    items += [(s.priority, i + 1, s) for i, s in enumerate(specs) if not s.api_key_env or s.key]
+    for i, s in enumerate(specs):
+        if s.api_key_env and not s.key:
+            continue
+        if not _latin1(s.key):
+            # An HTTP header cannot carry it (a smart quote or Cyrillic letter pasted into the key):
+            # every request failed inside the per-model handler and the provider silently never answered.
+            warn(f"provider {s.name!r}: the key in ${s.api_key_env} has characters an HTTP header cannot carry; skipped")
+            continue
+        items.append((s.priority, i + 1, s))
     chain = base
     for _, _, item in sorted(items, key=lambda t: (t[0], t[1]), reverse=True):
         if item == "google":

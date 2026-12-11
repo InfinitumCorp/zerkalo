@@ -15,6 +15,9 @@ takedowns, and the moderation rules. Those are not a marketing score.
 
 from __future__ import annotations
 
+import difflib
+import math
+
 NEGATIVE_SCORES_OFFSET = 0.001
 
 # Published For You weights. Negative actions are stored as negative numbers.
@@ -60,14 +63,53 @@ POSITIVE = (
 NEGATIVE = ("not_interested", "block_author", "mute_author", "report", "not_dwelled")
 
 
+def _num(value, kind, name):
+    """A finite float, or a clear ValueError naming the bad field.
+
+    NaN would silently scramble the ranking (every comparison is False),
+    so non-finite values are refused rather than sorted.
+    """
+    if isinstance(value, bool):
+        raise ValueError(f"{kind} {name!r} must be a number, got {value!r}")
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{kind} {name!r} must be a number, got {value!r}") from None
+    if not math.isfinite(out):
+        raise ValueError(f"{kind} {name!r} must be finite, got {value!r}")
+    return out
+
+
+# Every name weighted_terms reads. Anything else in a weights or predictions mapping is a typo
+# ("like" for "favorite", "favourite"): it used to be ignored, scoring that action as zero.
+WEIGHT_NAMES = frozenset(FOR_YOU_WEIGHTS) | {"reply_boost", "dwell_boost", "unexplored_out_of_network"}
+PREDICTION_NAMES = frozenset(POSITIVE + NEGATIVE) | {
+    "dwell_time", "click_dwell_time", "video_continuation_secs", "profile_visit_secs", "quoted_vqv_eligible",
+}
+
+
+def _check_names(mapping, known, kind):
+    unknown = [k for k in mapping if k not in known]
+    if unknown:
+        hints = []
+        for k in unknown[:5]:
+            close = difflib.get_close_matches(str(k), known, n=1) if isinstance(k, str) else []
+            hints.append(f"{k!r}" + (f" (did you mean {close[0]!r}?)" if close else ""))
+        more = f" and {len(unknown) - 5} more" if len(unknown) > 5 else ""
+        raise ValueError(f"unknown {kind} name(s): {', '.join(hints)}{more}")
+
+
 def _w(weights, name):
-    return float(weights.get(name, 0.0) or 0.0)
+    value = weights.get(name)
+    if value is None:
+        return 0.0
+    return _num(value, "weight", name)
 
 
 def _p(pred, name):
     if not pred or pred.get(name) is None:
         return 0.0
-    return float(pred[name])
+    return _num(pred[name], "prediction", name)
 
 
 def positive_sum(weights):
@@ -101,7 +143,7 @@ def weighted_terms(weights, pred, *, in_network=True, mutual=False, vqv_eligible
         dwell_w += _w(weights, "dwell_boost")
     vqv_w = _w(weights, "vqv") if vqv_eligible else 0.0
     quoted_vqv_w = _w(weights, "quoted_vqv") if pred and pred.get("quoted_vqv_eligible") else 0.0
-    include_unexplored = bool(weights.get("unexplored_out_of_network")) or in_network is True
+    include_unexplored = bool(weights.get("unexplored_out_of_network")) or bool(in_network)
     unexplored_w = _w(weights, "post_unexplored") if include_unexplored else 0.0
     video_cont = _p(pred, "video_open") * _p(pred, "video_continuation_secs")
     profile_secs = _p(pred, "profile_click") * _p(pred, "profile_visit_secs")
@@ -154,34 +196,57 @@ def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_net
     Each candidate is a dict: predictions (action name -> probability or
     seconds), author, in_network, mutual, reply, vqv_eligible.
     Returns the same dicts with `weighted` and `score` set, highest first.
+    A prediction or weight name outside PREDICTION_NAMES / WEIGHT_NAMES raises ValueError.
     The existing rehearsal feed is not changed by this.
     """
     weights = FOR_YOU_WEIGHTS if weights is None else weights
+    if not isinstance(weights, dict):
+        raise ValueError("weights must be a mapping of action name to number")
+    _check_names(weights, WEIGHT_NAMES, "weight")
+    # NaN here would make every later score NaN and scramble the order; text raised a bare TypeError.
+    oon_weight = _num(oon_weight, "setting", "oon_weight")
+    diversity_decay = _num(diversity_decay, "setting", "diversity_decay")
+    diversity_floor = _num(diversity_floor, "setting", "diversity_floor")
+    # A single draft dict used to be iterated as its keys ("got str"); None/a number raised a bare TypeError.
+    if isinstance(candidates, (dict, str, bytes)) or not hasattr(candidates, "__iter__"):
+        raise ValueError(f"candidates must be a list of drafts, got {type(candidates).__name__}")
     prepared = []
     for candidate in candidates:
+        if not isinstance(candidate, dict):
+            raise ValueError(f"each candidate must be a mapping, got {type(candidate).__name__}")
         pred = candidate.get("predictions") or {}
+        if not isinstance(pred, dict):
+            raise ValueError("candidate predictions must be a mapping of action name to number")
+        _check_names(pred, PREDICTION_NAMES, "prediction")
+        author = candidate.get("author")
+        try:
+            hash(author)
+        except TypeError:
+            raise ValueError(f"candidate author must be a name or id, got {type(author).__name__}") from None
+        # One truthiness rule for both the unexplored bonus and the out-of-network weight: 1/0/None
+        # used to count as neither in- nor out-of-network.
+        in_network = bool(candidate.get("in_network", True))
         net = combine(
             weights,
             pred,
-            in_network=candidate.get("in_network", True),
+            in_network=in_network,
             mutual=bool(candidate.get("mutual")),
             vqv_eligible=bool(candidate.get("vqv_eligible")),
         )
         weighted = offset_score(net, weights)
-        prepared.append((candidate, weighted))
+        prepared.append((candidate, weighted, author, in_network))
 
     order = sorted(range(len(prepared)), key=lambda i: prepared[i][1], reverse=True)
     seen = {}
     ranked = []
     for index in order:
-        candidate, weighted = prepared[index]
-        author = candidate.get("author")
-        k = seen.get(author, 0)
-        seen[author] = k + 1
+        candidate, weighted, author, in_network = prepared[index]
         multiplier = 1.0
-        if author_diversity:
+        if author_diversity and author is not None:  # unknown authors are not one prolific author
+            k = seen.get(author, 0)
+            seen[author] = k + 1
             multiplier *= diversity_multiplier(diversity_decay, diversity_floor, k)
-        out_of_network = candidate.get("in_network") is False
+        out_of_network = not in_network
         reply_or_repost = bool(candidate.get("reply") or candidate.get("repost"))
         if oon_weight != 1.0 and (out_of_network or (rescore_in_network_replies and reply_or_repost)):
             multiplier *= oon_weight

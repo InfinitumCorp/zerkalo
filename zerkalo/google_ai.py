@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import time
 from typing import Any
 
-from .llm import Role, Usage, ZerkaloLLMError, _usage
+from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, ZerkaloLLMError, _usage, read_capped, urlopen
 
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 CHAT_URL = f"{BASE}/openai/chat/completions"
@@ -30,8 +31,11 @@ MODELS_URL = f"{BASE}/models"
 STATIC_FALLBACK = ["gemini-flash-latest", "gemini-flash-lite-latest"]
 CACHE_SECONDS = 6 * 3600
 DEFAULT_COOLDOWN = 60.0
+BAD_KEY_COOLDOWN = 3600.0
 GEO_COOLDOWN = 3600.0
 NO_QUOTA_COOLDOWN = 24 * 3600.0
+# Answers that will be the same for the next request too: bad key, no such model, out of quota.
+REJECTED = frozenset({401, 403, 404, 429})
 # Models that list but must never be chosen for chat.
 _EXCLUDE = re.compile(
     r"embed|tts|image|imagen|nano-banana|lyria|omni|transcribe|audio|live|robotics|computer-use"
@@ -60,16 +64,24 @@ class GoogleAPIError(RuntimeError):
         """24 h for a zero-quota 429; else Retry-After; else ~60 s (503 "high demand")."""
         if self.no_quota:
             return NO_QUOTA_COOLDOWN
-        return self.retry_after or DEFAULT_COOLDOWN
+        ra = self.retry_after
+        # A Retry-After of nan/negative would never cool the model (hammering it);
+        # inf or absurd values would bench it for good. Keep it within sane bounds (≤ 24 h).
+        if ra is None or not math.isfinite(ra) or ra <= 0:
+            return DEFAULT_COOLDOWN
+        return min(ra, NO_QUOTA_COOLDOWN)
 
 
 _THOUGHT = re.compile(r"^\s*<(thought|think)>[\s\S]*?</\1>\s*", re.I)
+_OPEN_THOUGHT = re.compile(r"^\s*<(thought|think)>", re.I)
 
 
 def strip_thoughts(text: str) -> str:
     """Drop leading <thought>/<think> blocks (Gemma 4 emits one first); then any <think> block."""
     while (m := _THOUGHT.match(text)):
         text = text[m.end():]
+    if _OPEN_THOUGHT.match(text):  # never closed: the budget ran out mid-thought, so there is no answer
+        return ""
     return re.sub(r"<think>[\s\S]*?</think>", "", text).strip()
 
 
@@ -103,7 +115,7 @@ class ThoughtStream:
 
 
 def api_key() -> str:
-    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+    return (os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GOOGLE_API_KEY", "").strip())  # pasted keys often end in a newline
 
 
 def _version(model_id: str) -> tuple[float, ...]:
@@ -143,7 +155,9 @@ def fam_match(model_id: str, fam: str) -> bool:
 def rank_models(listing: list[dict], tier: str) -> list[str]:
     ids = []
     for m in listing:
-        if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+        methods = m.get("supportedGenerationMethods")
+        # A number or null here raised TypeError outside any handler; only a real list counts.
+        if not isinstance(methods, list) or "generateContent" not in methods:
             continue
         mid = str(m.get("name", "")).removeprefix("models/")
         if mid and not _EXCLUDE.search(mid):
@@ -164,9 +178,11 @@ class GoogleRouter:
         self._clock = clock
         self._cache: tuple[float, list[dict]] | None = None
         self._cool: dict[str, float] = {}
+        self._rejected: dict[str, float] = {}
 
     def candidates(self, tier: str) -> list[str]:
-        pin = os.environ.get("GEMINI_FAST_MODEL" if tier == "fast" else "GEMINI_SMART_MODEL")
+        # Stripped like the keys: a pasted trailing newline would pin a model id that never exists.
+        pin = (os.environ.get("GEMINI_FAST_MODEL" if tier == "fast" else "GEMINI_SMART_MODEL") or "").strip()
         listing = self._listing()
         ranked = rank_models(listing, tier) if listing else self._static()
         order = ([pin] if pin else []) + [m for m in ranked if m != pin]
@@ -178,8 +194,10 @@ class GoogleRouter:
         if raw:
             try:
                 v = json.loads(raw)
-                if isinstance(v, list) and all(isinstance(x, str) for x in v) and v:
-                    return v
+                if isinstance(v, list) and all(isinstance(x, str) for x in v):
+                    ids = [x.strip() for x in v if x.strip()]
+                    if ids:
+                        return ids
             except ValueError:
                 pass
         return list(STATIC_FALLBACK)
@@ -190,28 +208,39 @@ class GoogleRouter:
             return self._cache[1]
         try:
             data = self._get(MODELS_URL, {"x-goog-api-key": self.key})
-            models = list(data.get("models", []))
+            raw = data.get("models") if isinstance(data, dict) else None
+            # Only model objects: a stray string or null in the list crashed ranking outside any handler.
+            models = [m for m in raw if isinstance(m, dict)] if isinstance(raw, list) else []
         except Exception:  # noqa: BLE001 - list failure is non-fatal; use static fallback
             models = []
-        if models:
-            self._cache = (now, models)
+        # A failed or empty listing is cached for a minute too: otherwise every call where Google is
+        # unreachable repeats a blocking GET (up to its timeout) before falling back to the static list.
+        self._cache = (now, models) if models else (now - CACHE_SECONDS + DEFAULT_COOLDOWN, [])
         return models
 
     def cool(self, model: str, seconds: float) -> None:
         self._cool[model] = self._clock() + seconds
 
+    def reject(self, model: str, seconds: float) -> None:
+        """Cool a model the API turned down, so calls already waiting their turn skip it too."""
+        self.cool(model, seconds)
+        self._rejected[model] = self._cool[model]
+
+    def rejected(self, model: str) -> bool:
+        return self._rejected.get(model, 0) > self._clock()
+
     def cool_all(self, seconds: float) -> None:
         for fam in ("fast", "smart"):
             for m in self.candidates(fam):
-                self.cool(m, seconds)
+                self.reject(m, seconds)
 
 
 def _http_get(url: str, headers: dict) -> dict:
     import urllib.request
 
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as res:
-        return json.loads(res.read())
+    with urlopen(req, timeout=20) as res:
+        return json.loads(read_capped(res))
 
 
 def _http_post(url: str, headers: dict, body: dict) -> dict:
@@ -220,15 +249,19 @@ def _http_post(url: str, headers: dict, body: dict) -> dict:
 
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"content-type": "application/json", **headers}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=300) as res:
-            return json.loads(res.read())
+        with urlopen(req, timeout=300) as res:
+            return json.loads(read_capped(res))
     except urllib.error.HTTPError as e:
         ra = e.headers.get("Retry-After") if e.headers else None
         try:
             retry = float(ra) if ra else None
         except ValueError:
             retry = None
-        raise GoogleAPIError(e.code, e.read().decode("utf-8", "replace"), retry) from None
+        try:
+            body = e.read(MAX_ERROR_BODY_BYTES).decode("utf-8", "replace")
+        finally:
+            e.close()  # release the socket; a run with many failing calls otherwise leaks one per error
+        raise GoogleAPIError(e.code, body, retry) from None
 
 
 class GoogleLLM:
@@ -246,8 +279,10 @@ class GoogleLLM:
     def _tier(role: Role) -> str:
         return "fast" if role == "agent" else "smart"
 
-    async def _chat(self, role: Role, messages: list[dict], response_format: dict | None) -> dict | None:
-        """Try ranked Google models; None means every Google model failed over."""
+    async def _chat(self, role: Role, messages: list[dict], response_format: dict | None, parse: Any = None) -> Any:
+        """Try ranked Google models; None means every Google model failed over. A 200 with
+        no usable content, or one ``parse`` rejects (JSON that misses the schema), cools
+        that model and moves on to the next one, like a failed call."""
         headers = {"authorization": f"Bearer {self.router.key}"}
         for model in self.router.candidates(self._tier(role)):
             body: dict[str, Any] = {"model": model, "messages": messages}
@@ -255,12 +290,24 @@ class GoogleLLM:
                 body["response_format"] = response_format
             try:
                 async with self.sem:
-                    return await asyncio.to_thread(self._post, CHAT_URL, headers, body)
+                    # The list was taken before waiting for a slot; an earlier call may have been
+                    # turned down since, and every queued agent would repeat that request.
+                    if self.router.rejected(model):
+                        continue
+                    out = await asyncio.to_thread(self._post, CHAT_URL, headers, body)
+                if isinstance(out, dict):
+                    self.usage.add(_usage(out))  # spent even if the answer is unusable
+                    text = self._content(out)
+                    if text:
+                        return parse(text) if parse else text
+                self.router.cool(model, DEFAULT_COOLDOWN)  # not a JSON object / no content: next model
             except GoogleAPIError as e:
                 if e.geo_blocked:
                     self.router.cool_all(GEO_COOLDOWN)
                     return None
-                self.router.cool(model, e.cooldown)
+                # A rejected key (401/403) will not fix itself in a minute: bench for an hour, as providers.py does.
+                bench = self.router.reject if e.status in REJECTED else self.router.cool
+                bench(model, BAD_KEY_COOLDOWN if e.status in (401, 403) else e.cooldown)
             except Exception:  # noqa: BLE001 - timeout / transport: next model
                 self.router.cool(model, DEFAULT_COOLDOWN)
         return None
@@ -274,33 +321,26 @@ class GoogleLLM:
             return None
         msg = choices[0].get("message")
         text = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(text, list):  # content-parts form: [{"type": "text", "text": "..."}], not its repr
+            text = "".join(p["text"] for p in text if isinstance(p, dict) and isinstance(p.get("text"), str))
         return None if text is None else strip_thoughts(str(text))
 
     async def structured(self, system, prompt, schema, *, role, hint=None):
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         fmt = {"type": "json_schema", "json_schema": {"name": "output", "schema": schema.model_json_schema()}}
-        out = await self._chat(role, messages, fmt)
-        if out is not None:
-            self.usage.add(_usage(out))
-            text = self._content(out)
-            if text is not None:
-                try:
-                    # json_from_text also accepts fenced/wrapped JSON; free models often
-                    # answer inside a ```json fence even with response_format set.
-                    from .providers import json_from_text
+        from .providers import json_from_text
 
-                    return schema.model_validate(json_from_text(text))
-                except Exception:  # noqa: BLE001 - bad JSON from the free model: let the fallback answer
-                    pass
+        # json_from_text also accepts fenced/wrapped JSON; free models often
+        # answer inside a ```json fence even with response_format set.
+        out = await self._chat(role, messages, fmt, parse=lambda text: schema.model_validate(json_from_text(text)))
+        if out is not None:
+            return out
         return await self.fallback.structured(system, prompt, schema, role=role, hint=hint)
 
     async def text(self, system, messages, *, role, hint=None):
         out = await self._chat(role, [{"role": "system", "content": system}, *messages], None)
         if out is not None:
-            self.usage.add(_usage(out))
-            text = self._content(out)
-            if text is not None:
-                return text
+            return out
         return await self.fallback.text(system, messages, role=role, hint=hint)
 
 

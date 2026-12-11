@@ -6,18 +6,33 @@ from pathlib import Path
 
 from . import inf5
 from .llm import LLM
+from .rundata import AGENT_KEYS, RunDataError, _is_number, read_json, require_keys
+from .schemas import scrub
 
 
 def load_agent(run_path: Path, agent_id: int) -> dict:
-    agents = inf5.open_run_json(run_path / "agents.json")
+    path = run_path / "agents.json"
+    agents = read_json(path, list)
     for a in agents:
-        if a["id"] == agent_id:
+        # A damaged file's "id": true would otherwise match --agent 1 (True == 1 in Python).
+        if isinstance(a, dict) and not isinstance(a.get("id"), bool) and a.get("id") == agent_id:
+            where = f"{path} agent {agent_id}"
+            require_keys(a, AGENT_KEYS, where)
+            for k in ("initial_stance", "stance"):
+                if not _is_number(a[k]):
+                    raise RunDataError(f"{where}: {k} must be a number")
+            if not isinstance(a["name"], str) or not a["name"].strip():
+                a["name"] = f"Respondent {agent_id}"
             return a
-    raise KeyError(f"no agent {agent_id} in {run_path}")
+    ids = sorted({a["id"] for a in agents if isinstance(a, dict) and type(a.get("id")) is int})
+    hint = f" (agent ids run {ids[0]}–{ids[-1]})" if ids else " (the run has no agents)"
+    raise KeyError(f"no agent {agent_id} in {run_path}{hint}")
 
 
 def system_for(agent: dict, proposition: str) -> str:
-    memory = "\n".join(f"- {m}" for m in agent.get("memory", [])) or "- (no notable activity)"
+    mem = agent.get("memory")
+    mem = [mem] if isinstance(mem, str) else mem if isinstance(mem, list) else []  # damaged run files
+    memory = "\n".join(f"- {m}" for m in mem) or "- (no notable activity)"
     return (
         f"You are {agent['name']}, {agent['age']}, {agent['occupation']} from {agent['city']} "
         f"({agent['segment']}). {agent.get('bio', '')}\n"
@@ -30,8 +45,33 @@ def system_for(agent: dict, proposition: str) -> str:
     )
 
 
-async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM) -> str:
-    agent = load_agent(run_path, agent_id)
-    sc = inf5.open_run_json(run_path / "scenario.json")
-    return await llm.text(system_for(agent, sc["proposition"]), history, role="analyst",
-                          hint={"name": agent["name"], "stance": agent["stance"]})
+MAX_EXCHANGES = 20
+
+
+def load_proposition(run_path: Path) -> str:
+    """The debated proposition from the run's scenario.json (needed for every answer)."""
+    path = run_path / "scenario.json"
+    sc = read_json(path, dict)
+    if not isinstance(sc.get("proposition"), str) or not sc["proposition"].strip():
+        raise RunDataError(f"{path} is missing: proposition")
+    return sc["proposition"]
+
+
+async def ask(run_path: Path, agent_id: int, history: list[dict], llm: LLM, agent: dict | None = None,
+              proposition: str | None = None) -> str:
+    # An interactive session passes the agent it already loaded: agents.json for a large
+    # public is tens of MB and would otherwise be parsed again for every question.
+    if agent is None:
+        agent = load_agent(run_path, agent_id)
+    if proposition is None:
+        proposition = load_proposition(run_path)
+    # A long interactive session would resend every earlier exchange each turn; keep the
+    # last MAX_EXCHANGES. History alternates user/assistant and ends on the new question,
+    # so an odd-length tail still starts with a user turn.
+    # Scrubbed: a terminal that could not decode a pasted byte hands input() a lone surrogate
+    # (surrogateescape), which no UTF-8 request body can carry; every later turn would fail too.
+    recent = scrub(history[-(2 * MAX_EXCHANGES - 1):])
+    reply = await llm.text(scrub(system_for(agent, proposition)), recent, role="analyst",
+                           hint={"name": agent["name"], "stance": agent["stance"]})
+    # Free text skips the schemas' scrub; a lone surrogate would break the next turn's request.
+    return scrub(reply)

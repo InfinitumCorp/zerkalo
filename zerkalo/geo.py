@@ -15,7 +15,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import inf5
+from .rundata import read_text, write_artifact
 from .settings import geo_routing_enabled
 
 log = logging.getLogger("zerkalo.geo")
@@ -25,9 +25,9 @@ _TOKEN = re.compile(r"[A-Za-z0-9:.-]{2,}")
 
 
 def geo_data_dir() -> Path:
-    override = os.environ.get("ZERKALO_GEO_DIR")
+    override = (os.environ.get("ZERKALO_GEO_DIR") or "").strip()
     if override:
-        return Path(override)
+        return Path(override).expanduser()  # "~/geo" from a quoted .env value is not a folder named "~"
     repo = Path(__file__).resolve().parents[1] / "data" / "geo"
     cwd = Path.cwd() / "data" / "geo"
     if (cwd / "geoip.dat").is_file() and (cwd / "geosite.dat").is_file():
@@ -99,6 +99,8 @@ class IPIndex:
 
     def country(self, ip: str) -> str | None:
         addr = ipaddress.ip_address(ip)
+        if getattr(addr, "ipv4_mapped", None) is not None:  # ::ffff:8.8.8.8 is the IPv4 host
+            addr = addr.ipv4_mapped
         bits = addr.max_prefixlen
         ip_i = int(addr)
         buckets = self._buckets[addr.version]
@@ -127,6 +129,17 @@ class SiteIndex:
         self.regex: list[tuple[re.Pattern[str], str]] = []
 
     def add(self, category: str, typ: int, value: str) -> None:
+        if typ == 1:
+            # a pattern keeps its published text: lowercasing turns \D \S \W into \d \s \w,
+            # and stripping a trailing dot leaves "example\." as a dangling backslash
+            pattern = value.strip()
+            if not category or not pattern:
+                return
+            try:
+                self.regex.append((re.compile(pattern, re.IGNORECASE), category))
+            except re.error:
+                log.warning("skipping invalid geosite regex in %s", category)
+            return
         value = value.strip().lower().rstrip(".")
         if not category or not value:
             return
@@ -134,11 +147,6 @@ class SiteIndex:
             self.full.setdefault(value, set()).add(category)
         elif typ == 2:
             self.suffix.setdefault(value, set()).add(category)
-        elif typ == 1:
-            try:
-                self.regex.append((re.compile(value), category))
-            except re.error:
-                log.warning("skipping invalid geosite regex in %s", category)
         else:
             self.plain.append((value, category))
 
@@ -172,13 +180,13 @@ def parse_geoip(data: bytes) -> IPIndex:
                 country = inner.decode("utf-8", "replace").strip()
             elif sub == 2 and isinstance(inner, (bytes, bytearray)):
                 raw = b""
-                prefix = None
+                prefix = 0  # proto3 omits a zero value, so a missing prefix is /0
                 for leaf, item in _iter_fields(inner):
                     if leaf == 1 and isinstance(item, (bytes, bytearray)):
                         raw = bytes(item)
                     elif leaf == 2 and isinstance(item, int):
                         prefix = item
-                if raw and prefix is not None:
+                if raw:
                     cidrs.append((raw, prefix))
             elif sub == 3 and isinstance(inner, int):
                 reverse = bool(inner)
@@ -242,23 +250,41 @@ class GeoDB:
         token = value.strip().strip(".")
         if not token:
             return None
-        try:
-            ipaddress.ip_address(token)
-        except ValueError:
+        ip = _as_ip(token)
+        if ip is None:
+            # prose punctuation such as "see example.com:" or "example.com-" is not part of a host
+            token = token.strip(":-.")
             if not _looks_like_domain(token):
                 return None
             categories = self.categories(token)
             if not categories:
                 return None
             return {"kind": "domain", "value": token.lower().rstrip("."), "country": None, "categories": categories}
-        return {"kind": "ip", "value": token, "country": self.country(token), "categories": []}
+        return {"kind": "ip", "value": ip, "country": self.country(ip), "categories": []}
+
+
+def _as_ip(token: str) -> str | None:
+    """The IP a token names: as written ("::1"), with prose punctuation after it ("8.8.8.8:" or
+    "8.8.8.8-"), or an IPv4 address with a port ("8.8.8.8:443"). None when it is not an IP."""
+    candidates = [token, token.rstrip(":-.")]
+    host, sep, port = token.rpartition(":")
+    if sep and port.isdigit() and "." in host and ":" not in host:
+        candidates.append(host)
+    for c in candidates:
+        try:
+            ipaddress.ip_address(c)
+        except ValueError:
+            continue
+        return c
+    return None
 
 
 def _looks_like_domain(token: str) -> bool:
     if ":" in token or token.count(".") < 1 or len(token) > 253:
         return False
     labels = token.split(".")
-    if not labels[-1].isalpha():
+    tld = labels[-1]
+    if not (tld.isalpha() or (tld.lower().startswith("xn--") and len(tld) > 4)):  # punycode TLD: xn--p1ai (.рф)
         return False
     for label in labels:
         if not label or len(label) > 63 or label.startswith("-") or label.endswith("-"):
@@ -309,12 +335,7 @@ def _write(out_dir: Path, texts: list[str]) -> None:
         payload = {"enabled": True, "policy": POLICY, "error": str(exc)}
         note = None
         log.warning("cyber geo-routing unavailable: %s", exc)
-    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-    store = inf5.at_rest()
-    if store is None:
-        path.write_text(text, encoding="utf-8")
-    else:
-        store.write_bytes(path, text.encode("utf-8"))
+    write_artifact(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     if note:
         log.info("cyber geo-routing %s", note)
 
@@ -332,29 +353,43 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
     out_dir = Path(out_dir)
     texts: list[str] = []
     posts_path = out_dir / "posts.jsonl"
-    if posts_path.is_file():
+    def _read(path: Path) -> str:
         try:
-            posts_raw = inf5.read_run_text(posts_path)
+            return read_text(path)
         except (OSError, ValueError) as exc:
-            log.warning("could not read %s for annotation: %s", posts_path, exc)
-            posts_raw = ""
-        for line in posts_raw.splitlines():
+            log.warning("cyber geo-routing skipped unreadable %s: %s", path, exc)
+            return ""
+
+    if posts_path.is_file():
+        for line in _read(posts_path).splitlines():
             if not line.strip():
                 continue
             try:
                 item = json.loads(line)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(item, dict):
                 texts.append(str(item.get("text") or ""))
     for name in ("scenario.json", "summary.json", "world.json"):
         path = out_dir / name
         if path.is_file():
-            try:
-                texts.append(inf5.read_run_text(path))
-            except (OSError, ValueError) as exc:
-                log.warning("could not read %s for annotation: %s", path, exc)
+            raw = _read(path)
+            try:  # scan the decoded strings: in raw JSON a newline is a backslash and "n", which glues an "n" onto the next domain
+                texts.extend(_strings(json.loads(raw)))
+            except (ValueError, RecursionError):  # RecursionError: JSON nested thousands deep
+                texts.append(raw)
     _write(out_dir, texts)
+
+
+def _strings(value) -> list[str]:
+    """Every string (keys too) inside parsed JSON, in order."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for k, v in value.items() for s in (*_strings(k), *_strings(v))]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
 
 
 def announce(out: Path, scenario=None) -> None:
@@ -371,8 +406,10 @@ def announce(out: Path, scenario=None) -> None:
         paths = []
     for path in paths:
         try:
-            data = json.loads(inf5.read_run_text(path))
-        except (OSError, ValueError):
+            data = json.loads(read_text(path))
+        except (OSError, ValueError, RecursionError):  # bad JSON, not UTF-8, or nested thousands deep
+            continue
+        if not isinstance(data, dict):
             continue
         label = path.parent.name if path.parent != out else ""
         prefix = f"cyber geo-routing ({label}): " if label else "cyber geo-routing: "

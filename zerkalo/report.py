@@ -8,7 +8,8 @@ from pathlib import Path
 
 from . import inf5
 from .llm import LLM
-from .schemas import ForecastReport
+from .rundata import check_summary, check_timeline, read_json, write_artifact
+from .schemas import ForecastReport, scrub
 
 SYSTEM = (
     "You are the lead analyst for Zerkalo, a public-opinion simulation engine. You turn simulation "
@@ -19,11 +20,15 @@ SYSTEM = (
 
 
 async def write_forecast(summary: dict, timeline: list[dict], world: dict, llm: LLM) -> ForecastReport:
+    # world.json is context for the analyst, not metrics: tolerate a damaged one rather than abort the report.
+    lines = world.get("fault_lines")
+    fault_lines = "; ".join(str(x) for x in lines if x is not None) if isinstance(lines, list) else str(lines or "")
+    world_summary = world.get("summary") if isinstance(world.get("summary"), str) else ""
     curve = ", ".join(f"r{t['round']}: {t['support']:.0%}/{t['oppose']:.0%}" for t in timeline)
     prompt = f"""Write the forecast for this run.
 
-World: {world.get('summary', '')}
-Fault lines: {'; '.join(world.get('fault_lines', []))}
+World: {world_summary}
+Fault lines: {fault_lines}
 
 Proposition: {summary['proposition']}  (client goal: {summary['goal']} support)
 Premise tested: {json.dumps(summary['premise'], ensure_ascii=False)}
@@ -37,24 +42,39 @@ Fill every field. narrative: 3-6 short paragraphs of Markdown explaining how opi
     return await llm.structured(SYSTEM, prompt, ForecastReport, role="analyst", hint={"metrics": summary})
 
 
+def one_line(value) -> str:
+    """Text for a Markdown heading or line: a newline in a scenario name must not end the heading."""
+    return " ".join(str(value).split())
+
+
+def md_cell(value) -> str:
+    """Text safe inside one Markdown table cell: no row-breaking newlines or column-splitting pipes."""
+    return " ".join(str(value).split()).replace("|", r"\|")
+
+
 def to_markdown(summary: dict, fc: ForecastReport) -> str:
-    bl = lambda xs: "\n".join(f"- {x}" for x in xs) or "- —"
-    segs = "\n".join(f"| {k} | {v['n']} | {v['initial']:+.2f} | {v['final']:+.2f} | {v['final'] - v['initial']:+.2f} |"
+    # Model-written lines: a newline inside one would end the bold headline or split a bullet.
+    bl = lambda xs: "\n".join(f"- {one_line(x)}" for x in xs) or "- —"
+    segs = "\n".join(f"| {md_cell(k)} | {v['n']} | {v['initial']:+.2f} | {v['final']:+.2f} | {v['final'] - v['initial']:+.2f} |"
                      for k, v in summary["segments"].items())
     pr = summary["premise"] or {}
-    return f"""# Zerkalo™ forecast — {summary['scenario']}
+    en = summary.get("ensemble")
+    ens = (f"| Ensemble ({en['seeds']} seeds) | support mean {en['final_support_mean']:.0%}, "
+           f"range {en['final_support_min']:.0%}–{en['final_support_max']:.0%}, sd {en['final_support_stdev']:.1%} |\n"
+           if en else "")
+    return f"""# Zerkalo™ forecast — {one_line(summary['scenario'])}
 
-**{fc.headline}**
+**{one_line(fc.headline)}**
 
 | | |
 |---|---|
-| Proposition | {summary['proposition']} |
-| Premise ({pr.get('label', '—')}) | {pr.get('text', '— (baseline, no premise)')} |
+| Proposition | {md_cell(summary['proposition'])} |
+| Premise ({md_cell(pr.get('label', '—'))}) | {md_cell(pr.get('text', '— (baseline, no premise)'))} |
 | Support | {summary['baseline_support']:.0%} → **{summary['final_support']:.0%}** ({summary['support_delta']:+.0%}) |
 | Oppose (final) | {summary['final_oppose']:.0%} |
 | Exposure to premise | {summary['exposure']:.0%} |
 | Tipping round | {summary['tipping_round'] or '—'} |
-| Confidence | {fc.confidence} |
+{ens}| Confidence | {fc.confidence} |
 | Public | {summary['agents']} agents ({summary['llm_agents']} LLM-driven), {summary['rounds']} rounds |
 
 ## Predicted outcome
@@ -151,17 +171,21 @@ ul{{padding-left:18px}}.posts li{{margin-bottom:12px}}.m{{color:var(--m);font-si
 
 
 async def generate(run_path: Path, llm: LLM) -> ForecastReport:
-    summary = inf5.open_run_json(run_path / "summary.json")
-    timeline = inf5.open_run_json(run_path / "timeline.json")
-    world = inf5.open_run_json(run_path / "world.json")
+    # Scrubbed: a "\ud800" escape in a hand-edited run file decodes to a lone surrogate, which
+    # cannot be sent in a prompt or written as UTF-8 (the report crashed on its final write).
+    summary = scrub(read_json(run_path / "summary.json", dict))
+    check_summary(summary, str(run_path / "summary.json"))
+    timeline = scrub(read_json(run_path / "timeline.json", list))
+    check_timeline(timeline, str(run_path / "timeline.json"))
+    world = scrub(read_json(run_path / "world.json", dict))
     fc = await write_forecast(summary, timeline, world, llm)
-    store = inf5.at_rest()
-    if store is None:
-        (run_path / "forecast.json").write_text(fc.model_dump_json(indent=2), encoding="utf-8")
-        (run_path / "report.md").write_text(to_markdown(summary, fc), encoding="utf-8")
-        (run_path / "report.html").write_text(to_html(summary, fc, timeline), encoding="utf-8")
-    else:
-        store.write_json(run_path / "forecast.json", json.loads(fc.model_dump_json()))
-        store.write_bytes(run_path / "report.md", to_markdown(summary, fc).encode("utf-8"))
-        store.write_bytes(run_path / "report.html", to_html(summary, fc, timeline).encode("utf-8"))
+    # Render everything before touching disk, then swap each file in whole: a rendering error or an
+    # interrupted re-run never leaves a half-written report or a forecast.json that disagrees with it.
+    outputs = {
+        "forecast.json": fc.model_dump_json(indent=2),
+        "report.md": to_markdown(summary, fc),
+        "report.html": to_html(summary, fc, timeline),
+    }
+    for name, text in outputs.items():
+        write_artifact(run_path / name, text)
     return fc
