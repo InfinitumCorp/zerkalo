@@ -112,6 +112,7 @@ zerkalo runs
 zerkalo diff runs/<run-a> runs/<run-b>
 
 # who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)
+# once anyone has been interviewed an `asked` column counts their saved answers; --new skips them
 zerkalo agents runs/<run-dir>
 
 # the run as spreadsheets: timeline.csv, agents.csv, posts.csv, and interviews.csv once anyone has

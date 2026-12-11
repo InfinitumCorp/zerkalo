@@ -24,7 +24,7 @@ from .llm import MockLLM, ZerkaloLLMError, backend_order, make_llm
 from .public import load_public
 from .report import generate
 from .resume import is_finished, load_finished
-from .roster import SORTS, format_roster, load_roster, select
+from .roster import SORTS, format_roster, interview_counts, load_roster, select
 from .rundata import RunDataError, ensure_dir
 from .settings import (
     GeoSettingsError,
@@ -720,16 +720,27 @@ def cmd_agents(a) -> int:
     except FileNotFoundError as e:
         _not_found(path, e)
         return 2
+    asked, damaged = interview_counts(path)
+    known = {x["id"] for x in everyone}
+    asked = {i: n for i, n in asked.items() if i in known}
+    if damaged:
+        print(f"note: left out {len(damaged)} damaged line(s) of interviews.jsonl", file=sys.stderr)
+    pool = [x for x in everyone if not asked.get(x["id"])] if a.new else everyone
     try:
-        chosen = select(everyone, a.sort, a.segment, a.llm_only, a.limit)
+        chosen = select(pool, a.sort, a.segment, a.llm_only, a.limit)
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
     if not chosen:
-        print("no agents match")
+        print("no agents match" + (" who have not been interviewed yet" if a.new and asked else ""))
         return 0
-    print(format_roster(chosen))
-    print(f"\n{len(chosen)} of {len(everyone)} agents. Interview one: zerkalo interview {path} --agent {chosen[0]['id']}")
+    # The column only appears once someone has been interviewed: a fresh run's list stays as it was.
+    print(format_roster(chosen, asked if asked else None))
+    first = chosen[0]["id"]
+    again = " --continue" if asked.get(first) else ""
+    print(f"\n{len(chosen)} of {len(everyone)} agents. Interview one: zerkalo interview {path} --agent {first}{again}")
+    if asked and not a.new:
+        print(f"{len(asked)} already interviewed (asked: saved answers); --new lists only the others")
     return 0
 
 
@@ -935,6 +946,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--segment", help="only this audience segment (name or part of it)")
     g.add_argument("--llm-only", action="store_true", help="only agents with an LLM-written persona")
     g.add_argument("--limit", type=_positive_int, default=15)
+    g.add_argument("--new", action="store_true",
+                   help="only people with no saved answers in the run's interviews.jsonl")
 
     df = sub.add_parser("diff", help="compare two finished runs: the numbers, the segments and who differs")
     df.add_argument("run_a")

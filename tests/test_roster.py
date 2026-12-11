@@ -88,3 +88,39 @@ def test_works_on_a_real_run(tmp_path, capsys):
     capsys.readouterr()
     assert main(["agents", str(folder), "--llm-only", "--limit", "5"]) == 0
     assert capsys.readouterr().out.count(" LLM") == 5
+
+
+def log(tmp_path, *entries):
+    with open(tmp_path / "interviews.jsonl", "w", encoding="utf-8") as f:
+        for e in entries:
+            f.write((e if isinstance(e, str) else json.dumps(e)) + "\n")
+
+
+def test_agents_marks_who_was_interviewed(tmp_path, capsys):
+    run = write(tmp_path, PEOPLE)
+    log(tmp_path, {"agent": 1, "question": "q", "answer": "a"}, {"agent": 1, "question": "q2", "answer": "b"},
+        {"agent": 2, "question": "q", "answer": "c", "mock": True}, {"agent": 99, "question": "q", "answer": "x"},
+        {"agent": 3, "question": "q", "answer": "  "}, '{"torn')
+    assert main(["agents", run]) == 0
+    captured = capsys.readouterr()
+    lines = captured.out.splitlines()
+    assert lines[0].endswith("asked")
+    row = {int(l.split()[0]): l for l in lines[1:5]}
+    assert row[1].endswith(" 2") and row[2].endswith(" 1") and row[0].endswith("-") and row[3].endswith("-")
+    assert "--agent 1 --continue" in captured.out and "2 already interviewed" in captured.out
+    assert "1 damaged line" in captured.err
+
+    assert main(["agents", run, "--new"]) == 0
+    out = capsys.readouterr().out
+    assert [int(l.split()[0]) for l in out.splitlines()[1:3]] == [0, 3]
+    assert "2 of 4 agents" in out and "--agent 0\n" in out + "\n" and "--continue" not in out
+
+
+def test_agents_without_interviews_keeps_the_plain_list(tmp_path, capsys):
+    run = write(tmp_path, PEOPLE)
+    assert main(["agents", run, "--new"]) == 0
+    out = capsys.readouterr().out
+    assert "asked" not in out and "4 of 4 agents" in out and "already interviewed" not in out
+    log(tmp_path, *({"agent": i, "question": "q", "answer": "a"} for i in range(4)))
+    assert main(["agents", run, "--new"]) == 0
+    assert "no agents match who have not been interviewed yet" in capsys.readouterr().out
