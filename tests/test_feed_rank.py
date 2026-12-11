@@ -147,3 +147,19 @@ def test_unknown_prediction_or_weight_name_is_refused_not_scored_as_zero():
     w = {**FOR_YOU_WEIGHTS, "reply_boost": 1.0, "dwell_boost": 0.5, "unexplored_out_of_network": True}
     pred = {"favorite": 0.5, "video_continuation_secs": 3.0, "profile_visit_secs": 2.0, "quoted_vqv_eligible": True}
     assert score_candidates([{"author": "a", "predictions": pred}], w)[0]["score"] > 0
+
+
+def test_overflowing_score_and_quoted_unexplored_switch_are_refused():
+    # 1e308 * 20 overflows to inf; inf + (-inf) is NaN, which used to be ranked first.
+    with pytest.raises(ValueError, match="overflowed"):
+        score_candidates([
+            {"author": "a", "predictions": {"share_via_copy_link": 1e308, "report": 1e308}},
+            {"author": "b", "predictions": {"favorite": 0.5}},
+        ])
+    # bool("false") is True: a quoted switch used to turn the out-of-network bonus on.
+    cand = [{"author": "a", "in_network": False, "predictions": {"post_unexplored": 1.0}}]
+    with pytest.raises(ValueError, match="unexplored_out_of_network"):
+        score_candidates(cand, {"post_unexplored": 1.0, "unexplored_out_of_network": "false"})
+    off = score_candidates(cand, {"post_unexplored": 1.0, "unexplored_out_of_network": False})[0]["score"]
+    on = score_candidates(cand, {"post_unexplored": 1.0, "unexplored_out_of_network": 1})[0]["score"]
+    assert on > off

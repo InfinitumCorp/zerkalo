@@ -143,7 +143,11 @@ def weighted_terms(weights, pred, *, in_network=True, mutual=False, vqv_eligible
         dwell_w += _w(weights, "dwell_boost")
     vqv_w = _w(weights, "vqv") if vqv_eligible else 0.0
     quoted_vqv_w = _w(weights, "quoted_vqv") if pred and pred.get("quoted_vqv_eligible") else 0.0
-    include_unexplored = bool(weights.get("unexplored_out_of_network")) or bool(in_network)
+    flag = weights.get("unexplored_out_of_network")
+    if flag is not None and (isinstance(flag, str) or not isinstance(flag, (bool, int, float))):
+        # bool("false") is True: a quoted switch silently turned the bonus on.
+        raise ValueError(f"weight 'unexplored_out_of_network' must be true or false, got {flag!r}")
+    include_unexplored = bool(flag) or bool(in_network)
     unexplored_w = _w(weights, "post_unexplored") if include_unexplored else 0.0
     video_cont = _p(pred, "video_open") * _p(pred, "video_continuation_secs")
     profile_secs = _p(pred, "profile_click") * _p(pred, "profile_visit_secs")
@@ -233,6 +237,10 @@ def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_net
             mutual=bool(candidate.get("mutual")),
             vqv_eligible=bool(candidate.get("vqv_eligible")),
         )
+        if not math.isfinite(net):
+            # Finite but huge inputs (1e308 * 20) overflow to inf, and inf - inf is NaN, which put
+            # the draft first in a scrambled order. Refuse instead of ranking it.
+            raise ValueError("candidate score overflowed; predictions and weights must be ordinary sizes")
         weighted = offset_score(net, weights)
         prepared.append((candidate, weighted, author, in_network))
 
