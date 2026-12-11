@@ -365,7 +365,8 @@ async def cmd_compare(a) -> int:
         _after_stop(out, "comparison.md", "comparison")
         raise
     best = rank(sc, results)[0]
-    print((out / "comparison.md").read_text(encoding="utf-8"))
+    from .inf5 import read_run_text
+    print(read_run_text(out / "comparison.md"))
     failed: list[Path] = []
     if a.report:
         for r in results:

@@ -7,7 +7,7 @@ import io
 import json
 from pathlib import Path
 
-from .rundata import AGENT_KEYS, RunDataError, check_timeline, ensure_dir, read_json, require_keys, write_text_atomic
+from .rundata import AGENT_KEYS, RunDataError, check_timeline, ensure_dir, read_json, read_text, require_keys, write_text_atomic
 from .schemas import scrub
 
 TIMELINE_COLUMNS = ("round", "support", "oppose", "neutral", "mean", "polarization", "exposed", "posts", "reposts")
@@ -72,7 +72,7 @@ def _posts(run_path: Path):
     path = run_path / "posts.jsonl"
     try:
         # split on "\n" only: a post may contain U+2028, which splitlines() would treat as a line end
-        lines = path.read_text(encoding="utf-8-sig").split("\n")
+        lines = read_text(path).split("\n")
     except UnicodeDecodeError as e:
         raise RunDataError(f"{path} is not UTF-8 text: {e}") from e
     rows = []

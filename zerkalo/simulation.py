@@ -26,7 +26,7 @@ from .llm import LLM, MockLLM, ZerkaloLLMError, premise_strength
 from .network import build_graph
 from .personas import Agent, build_population
 from .public import Public
-from .rundata import ensure_dir, write_text_atomic
+from .rundata import ensure_dir, write_artifact, write_text_atomic
 from .schemas import AgentAction, WorldModel, clamp
 from .spread import premise_spread
 from .world import build_world
@@ -179,7 +179,8 @@ class RunResult:
         d = ensure_dir(Path(out_dir))
         # Each file is swapped in whole: an interrupted save must not leave a truncated summary.json
         # (or agents.json) that `report` and `interview` later refuse as damaged JSON.
-        dump = lambda name, obj: write_text_atomic(d / name, json.dumps(obj, ensure_ascii=False, indent=2))
+        # inf512-v1 encryption at rest when INF512_MASTER_KEY is set; plaintext otherwise.
+        dump = lambda name, obj: write_artifact(d / name, json.dumps(obj, ensure_ascii=False, indent=2))
         saved = json.loads(self.scenario.model_dump_json(exclude={"base_dir", "geo_routing"}))
         if self.graph_seed is not None and self.graph_seed != self.scenario.random_seed:
             saved["graph_seed"] = self.graph_seed  # a reused public keeps its own graph; `--public` needs it back
@@ -192,9 +193,9 @@ class RunResult:
         # added on --resume) that is interrupted between the two must stay readable.
         if self.replicates:
             first = {k: v for k, v in summary.items() if k != "ensemble"}
-            dump("replicates.json", [first, *self.replicates])
+            write_text_atomic(d / "replicates.json", json.dumps([first, *self.replicates], ensure_ascii=False, indent=2))
         dump("summary.json", summary)
-        write_text_atomic(d / "posts.jsonl", "".join(json.dumps(_post_dict(p), ensure_ascii=False) + "\n" for p in self.posts))
+        write_artifact(d / "posts.jsonl", "".join(json.dumps(_post_dict(p), ensure_ascii=False) + "\n" for p in self.posts))
         maybe_annotate(d, self.scenario, self.posts)
         return d
 

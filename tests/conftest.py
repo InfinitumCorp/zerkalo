@@ -19,11 +19,17 @@ LLM_ENV_VARS = (
     "AI_PROVIDERS_FILE",
 )
 
+# A global INF512_MASTER_KEY would silently encrypt every artifact this suite
+# writes; tests that exercise encryption set it themselves and clean up after.
+monkeypatch_target = "INF512_MASTER_KEY"
+
 
 @pytest.fixture(autouse=True)
 def hermetic_llm_env(monkeypatch):
     for name in LLM_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+    # Suite defaults to no master key (plaintext artifacts); tests opt in locally.
+    monkeypatch.delenv(monkeypatch_target, raising=False)
 
 
 @pytest.fixture(autouse=True)

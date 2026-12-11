@@ -22,7 +22,7 @@ from .ensemble import check_seeds, mean_support, paired, run_seeds, supports, to
 from .llm import LLM
 from .public import Public
 from .report import md_cell, one_line
-from .rundata import write_text_atomic
+from .rundata import write_artifact, write_text_atomic
 from .simulation import RunResult, Simulation
 
 
@@ -129,7 +129,7 @@ def write(sc: Scenario, results: list[RunResult], out_dir: Path, missing: list[s
         names = ", ".join(md_cell(x) for x in missing)
         text = f"{title}\n\n**Incomplete:** the comparison stopped before these variants finished: {names}.\n\n{body}"
         data["missing"] = missing
-    write_text_atomic(out_dir / "comparison.md", text)
+    write_artifact(out_dir / "comparison.md", text)
     write_text_atomic(out_dir / "comparison.json", json.dumps(data, ensure_ascii=False, indent=2))
 
 

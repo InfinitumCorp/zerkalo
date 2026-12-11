@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import inf5
 from .llm import LLM
 from .rundata import AGENT_KEYS, RunDataError, _is_number, read_json, require_keys
 from .schemas import scrub

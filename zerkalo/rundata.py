@@ -9,6 +9,8 @@ import functools
 import os
 from pathlib import Path
 
+from . import inf5
+
 
 class RunDataError(ValueError):
     """A saved run file exists but is not valid JSON or lacks fields the command needs."""
@@ -74,12 +76,34 @@ def write_text_atomic(path: Path, text: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def write_artifact(path: Path, text: str) -> None:
+    """write_text_atomic for a run artifact: sealed with inf512-v1 when INF512_MASTER_KEY is set, plaintext otherwise."""
+    store = inf5.at_rest()
+    if store is None:
+        write_text_atomic(path, text)
+    else:
+        store.write_bytes(Path(path), text.encode("utf-8"))
+
+
+def read_text(path: Path) -> str:
+    """Read a run file as text, whether it is an inf512-v1 envelope or plaintext (UTF-8, BOM allowed).
+    Missing files raise FileNotFoundError; an envelope that will not open raises RunDataError."""
+    path = Path(path)
+    raw = path.read_bytes()
+    if inf5.has_inf5_header(raw):
+        try:
+            return inf5.read_run_text(path)
+        except inf5.Inf5Error as exc:
+            raise RunDataError(f"{path} cannot be decrypted: {exc}") from exc
+    return raw.decode("utf-8-sig")
+
+
 def read_json(path: Path, kind: type):
     """Parse one run file. Missing files raise FileNotFoundError; damaged ones raise RunDataError."""
     path = Path(path)
     try:
         # utf-8-sig: a run file re-saved by an editor or PowerShell often starts with a BOM.
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = json.loads(read_text(path))
     except FileNotFoundError:
         raise
     except OSError as exc:  # a folder where the file should be, or no permission to read it

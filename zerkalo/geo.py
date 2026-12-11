@@ -15,7 +15,7 @@ import re
 import sys
 from pathlib import Path
 
-from .rundata import write_text_atomic
+from .rundata import read_text, write_artifact
 from .settings import geo_routing_enabled
 
 log = logging.getLogger("zerkalo.geo")
@@ -329,15 +329,15 @@ def _write(out_dir: Path, texts: list[str]) -> None:
     path = out_dir / "geo.json"
     try:
         db = GeoDB.load()
-        matches = _matches(db, texts)
+        payload = {"enabled": True, "policy": POLICY, "matches": _matches(db, texts)}
+        note = f"annotated {len(payload['matches'])} match(es) in {out_dir}"
     except (OSError, ValueError) as exc:
         payload = {"enabled": True, "policy": POLICY, "error": str(exc)}
-        write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        note = None
         log.warning("cyber geo-routing unavailable: %s", exc)
-        return
-    payload = {"enabled": True, "policy": POLICY, "matches": matches}
-    write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
-    log.info("cyber geo-routing annotated %s match(es) in %s", len(matches), out_dir)
+    write_artifact(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    if note:
+        log.info("cyber geo-routing %s", note)
 
 
 def maybe_annotate(out_dir: Path, scenario, posts) -> None:
@@ -355,8 +355,8 @@ def annotate_saved_run(out_dir: Path, scenario=None) -> None:
     posts_path = out_dir / "posts.jsonl"
     def _read(path: Path) -> str:
         try:
-            return path.read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeDecodeError) as exc:
+            return read_text(path)
+        except (OSError, ValueError) as exc:
             log.warning("cyber geo-routing skipped unreadable %s: %s", path, exc)
             return ""
 
@@ -406,7 +406,7 @@ def announce(out: Path, scenario=None) -> None:
         paths = []
     for path in paths:
         try:
-            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            data = json.loads(read_text(path))
         except (OSError, ValueError, RecursionError):  # bad JSON, not UTF-8, or nested thousands deep
             continue
         if not isinstance(data, dict):

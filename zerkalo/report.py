@@ -6,8 +6,9 @@ import html
 import json
 from pathlib import Path
 
+from . import inf5
 from .llm import LLM
-from .rundata import check_summary, check_timeline, read_json, write_text_atomic
+from .rundata import check_summary, check_timeline, read_json, write_artifact
 from .schemas import ForecastReport, scrub
 
 SYSTEM = (
@@ -186,5 +187,5 @@ async def generate(run_path: Path, llm: LLM) -> ForecastReport:
         "report.html": to_html(summary, fc, timeline),
     }
     for name, text in outputs.items():
-        write_text_atomic(run_path / name, text)
+        write_artifact(run_path / name, text)
     return fc
