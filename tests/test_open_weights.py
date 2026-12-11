@@ -186,6 +186,24 @@ def test_zerkalo_llm_is_normalised_and_unknown_values_refused(monkeypatch):
     assert isinstance(make_llm(Models(), False), ClaudeLLM)
 
 
+def test_zerkalo_llm_google_without_a_key_is_refused_not_paid_claude(monkeypatch):
+    """Pinned to Google's free tier with no usable key: an error, not a silent switch to Claude."""
+    from zerkalo.google_ai import GoogleLLM
+    from zerkalo.llm import MockLLM
+
+    for var in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "ZERKALO_OPEN_WEIGHTS_URL", "AI_PROVIDERS_JSON", "AI_PROVIDERS_FILE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("ZERKALO_LLM", "Google")
+    with pytest.raises(ZerkaloLLMError, match="ZERKALO_LLM=google needs GEMINI_API_KEY"):
+        make_llm(Models(), False)
+    monkeypatch.setenv("GEMINI_API_KEY", "key\u201d")  # a pasted smart quote: no header can carry it
+    with pytest.raises(ZerkaloLLMError, match="ZERKALO_LLM=google needs"):
+        make_llm(Models(), False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    assert isinstance(make_llm(Models(), False), GoogleLLM)
+    assert isinstance(make_llm(Models(), True), MockLLM)  # --mock never needs a key
+
+
 def test_redirect_to_another_origin_drops_the_api_key():
     """urllib copies every header, the bearer key included, to wherever a 302 points."""
     import http.server

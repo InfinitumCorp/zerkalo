@@ -449,4 +449,9 @@ def make_llm(models: Models, mock: bool, seed: int = 7) -> LLM:
             print("zerkalo: GEMINI_API_KEY/GOOGLE_API_KEY has characters an HTTP header cannot carry; "
                   "Google skipped", file=sys.stderr)
             use_google = False
+    if explicit == "google" and not use_google:
+        # Pinned to the free tier: falling through to the paid backend would be the surprise
+        # ZERKALO_LLM exists to prevent (as a typo there is refused above).
+        raise ZerkaloLLMError("ZERKALO_LLM=google needs GEMINI_API_KEY or GOOGLE_API_KEY set to a valid "
+                              "Google AI Studio key; unset ZERKALO_LLM to use the other backends")
     return build_chain(base, models, load_specs(), (lambda nxt: GoogleLLM(models, nxt)) if use_google else None)
