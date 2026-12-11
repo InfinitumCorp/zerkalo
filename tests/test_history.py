@@ -64,6 +64,20 @@ def test_missing_and_empty_folders(tmp_path, capsys):
     assert "no runs in" in capsys.readouterr().out
 
 
+def test_a_run_folder_given_to_runs_points_at_its_parent(tmp_path, capsys):
+    f = tmp_path / "s.yaml"
+    f.write_text(YAML, encoding="utf-8")
+    out = tmp_path / "runs"
+    assert main(["run", str(f), "--mock", "--rounds", "2", "--out", str(out)]) == 0
+    run = next(out.iterdir())
+    capsys.readouterr()
+    assert main(["runs", str(run)]) == 0
+    captured = capsys.readouterr()
+    assert "no runs in" in captured.out
+    assert "is a run" in captured.err and str(out.resolve()) in captured.err
+    assert main(["runs", str(out)]) == 0 and "hint" not in capsys.readouterr().err
+
+
 def test_wrongly_typed_tables_are_reported_not_crashed_on(tmp_path):
     for name, table, data in (("c", "comparison", {"variants": 5, "missing": 3}),
                               ("s", "sweep", {"points": "x", "missing": True})):

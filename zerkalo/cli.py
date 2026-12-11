@@ -18,7 +18,7 @@ from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decis
 from .estimate import estimate
 from .export import export_run, export_summary, summary_kind
 from .geo import announce, annotate_saved_run
-from .history import format_runs, list_runs, matches_scenario
+from .history import describe, format_runs, list_runs, matches_scenario
 from .interview import ask, earlier, load_agent, load_proposition, record
 from .llm import MockLLM, ZerkaloLLMError, backend_order, make_llm
 from .public import load_public
@@ -710,6 +710,13 @@ def cmd_runs(a) -> int:
     if not entries:
         print(f"no runs of a scenario matching {a.scenario.strip()!r} in {path}" if a.scenario is not None
               else f"no runs in {path}")
+        try:
+            itself = describe(path) if a.scenario is None else None
+        except OSError:
+            itself = None
+        if itself and itself["kind"] == "run":  # the run folder itself, not the folder that holds runs
+            print(f"hint: {path} is a run; list the folder that holds it: zerkalo runs {path.resolve().parent}",
+                  file=sys.stderr)
         return 0
     print(format_runs(entries[:a.limit]))
     if len(entries) > a.limit:
