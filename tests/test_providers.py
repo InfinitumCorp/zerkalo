@@ -635,3 +635,64 @@ def test_auto_model_listing_uses_the_short_listing_timeout(monkeypatch):
     llm = ConfiguredLLM(spec(ANTH, monkeypatch), M, Base())
     assert llm.candidates("agent") == ["claude-haiku-x"]
     assert seen == [("GET", LIST_TIMEOUT)] and LIST_TIMEOUT <= 30
+
+
+def test_claude_sdk_status_and_connection_errors_are_named_and_structured_refusal():
+    """Each SDK failure class becomes a ZerkaloLLMError saying what happened (agents then fall
+    back to the rule model; report/interview print it), on both the structured and text paths."""
+    import asyncio
+    from types import SimpleNamespace
+
+    import anthropic
+    import pytest
+    try:  # anthropic 2.x builds its errors on httpx2
+        import httpx2 as httpx
+    except ImportError:
+        import httpx
+    from pydantic import BaseModel
+
+    from zerkalo.llm import ClaudeLLM, ZerkaloLLMError
+
+    class Out(BaseModel):
+        x: int
+
+    class Beta:
+        def __init__(self, outcome):
+            self.outcome, self.messages = outcome, self
+
+        async def parse(self, **_):
+            if isinstance(self.outcome, BaseException):
+                raise self.outcome
+            return self.outcome
+
+        create = parse
+
+    def llm(outcome):
+        client = type("C", (), {})()
+        client.beta = Beta(outcome)
+        return ClaudeLLM(Models(), client=client)
+
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    status = lambda cls, code: cls("boom", response=httpx.Response(code, request=req), body=None)
+    cases = [
+        (status(anthropic.RateLimitError, 429), "rate limited", "API error 429"),
+        (status(anthropic.BadRequestError, 400), r"bad request \(claude-", "API error 400"),
+        (status(anthropic.InternalServerError, 500), "API error 500", "API error 500"),
+        (anthropic.APIConnectionError(request=req), "connection error", "connection error"),
+    ]
+    for exc, structured_msg, text_msg in cases:
+        with pytest.raises(ZerkaloLLMError, match=structured_msg):
+            asyncio.run(llm(exc).structured("s", "p", Out, role="agent"))
+        with pytest.raises(ZerkaloLLMError, match=text_msg):
+            asyncio.run(llm(exc).text("s", [{"role": "user", "content": "q"}], role="agent"))
+
+    usage = SimpleNamespace(input_tokens=5, output_tokens=1)
+    refused = SimpleNamespace(stop_reason="refusal", stop_details=SimpleNamespace(category="cyber"),
+                              parsed_output=None, usage=usage)
+    c = llm(refused)
+    with pytest.raises(ZerkaloLLMError, match=r"declined \(cyber\)"):
+        asyncio.run(c.structured("s", "p", Out, role="agent"))
+    assert c.usage.calls == 1 and c.usage.input_tokens == 5  # a refused call is still billed and counted
+    cut = SimpleNamespace(stop_reason="max_tokens", stop_details=None, parsed_output=None, usage=usage)
+    with pytest.raises(ZerkaloLLMError, match="no structured output .*max_tokens"):
+        asyncio.run(llm(cut).structured("s", "p", Out, role="agent"))
