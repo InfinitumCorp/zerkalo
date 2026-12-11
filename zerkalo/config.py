@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
 from .schemas import scrub
 
@@ -117,6 +117,11 @@ MAX_AGENTS = 1_000_000
 MAX_LLM_AGENTS = 5000
 
 
+def _from_file(info: ValidationInfo) -> bool:
+    """True when `load_scenario` is validating: the CLI then reports premise problems per command."""
+    return bool((info.context or {}).get("from_file"))
+
+
 class Scenario(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
 
@@ -161,6 +166,44 @@ class Scenario(BaseModel):
                 raise ValueError(f"premise {p.label!r}: audience {', '.join(map(repr, unknown))} is not one of "
                                  f"the segments ({', '.join(s.name for s in self.segments)})")
         return self
+
+    @model_validator(mode="after")
+    def _segments_have_share(self) -> "Scenario":
+        if self.segments and sum(sg.share for sg in self.segments) <= 0:
+            raise ValueError("segment shares must sum to a positive number")
+        return self
+
+    @model_validator(mode="after")
+    def _unique_premise_labels(self, info: ValidationInfo) -> "Scenario":
+        # Each premise label becomes a run folder in `compare`; duplicates would silently overwrite each other.
+        # A scenario file is still loaded for `run` (`compare` and `check` refuse its labels themselves).
+        if _from_file(info):
+            return self
+        seen: set[str] = {"baseline"}
+        for p in self.all_premises():
+            key = p.label.casefold()
+            if key in seen:
+                raise ValueError(f"duplicate or reserved premise label: {p.label!r} (labels must be unique, and not 'baseline')")
+            seen.add(key)
+        return self
+
+    @model_validator(mode="after")
+    def _premises_land_in_run(self, info: ValidationInfo) -> "Scenario":
+        # A premise injected after the last round never reaches anyone: the variant would silently equal baseline.
+        # A scenario *file* is still loaded (the CLI warns about it, and `--rounds` may extend the run).
+        if _from_file(info):
+            return self
+        for p in self.all_premises():
+            if p.inject_round > self.rounds:
+                raise ValueError(f"premise {p.label!r} inject_round {p.inject_round} is after the last round ({self.rounds})")
+        return self
+
+    def with_rounds(self, rounds: int) -> "Scenario":
+        """Copy with a different round count, re-validated (premises must still land inside the run)."""
+        # exclude_unset keeps "geo_routing omitted" meaning "use the saved switch".
+        sc = Scenario.model_validate({**self.model_dump(exclude={"base_dir"}, exclude_unset=True), "rounds": rounds})
+        sc.base_dir = self.base_dir
+        return sc
 
     def seed_text(self) -> str:
         root = self.base_dir.resolve()
@@ -243,7 +286,7 @@ def load_scenario(path: str | Path) -> Scenario:
     for where, unknown in _unknown_keys(data):
         print(f"warning: {path}: unknown {where} field(s) ignored: {', '.join(unknown)}", file=sys.stderr)
     try:
-        sc = Scenario(**data)
+        sc = Scenario.model_validate(data, context={"from_file": True})
     except ValidationError as e:
         # One readable line per problem ("models.agent: model id must not be blank"), not
         # pydantic's raw error dicts with their internal ctx objects and docs URLs.

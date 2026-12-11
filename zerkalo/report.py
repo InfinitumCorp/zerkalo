@@ -57,6 +57,10 @@ def to_markdown(summary: dict, fc: ForecastReport) -> str:
     segs = "\n".join(f"| {md_cell(k)} | {v['n']} | {v['initial']:+.2f} | {v['final']:+.2f} | {v['final'] - v['initial']:+.2f} |"
                      for k, v in summary["segments"].items())
     pr = summary["premise"] or {}
+    en = summary.get("ensemble")
+    ens = (f"| Ensemble ({en['seeds']} seeds) | support mean {en['final_support_mean']:.0%}, "
+           f"range {en['final_support_min']:.0%}–{en['final_support_max']:.0%}, sd {en['final_support_stdev']:.1%} |\n"
+           if en else "")
     return f"""# Zerkalo™ forecast — {one_line(summary['scenario'])}
 
 **{one_line(fc.headline)}**
@@ -69,7 +73,7 @@ def to_markdown(summary: dict, fc: ForecastReport) -> str:
 | Oppose (final) | {summary['final_oppose']:.0%} |
 | Exposure to premise | {summary['exposure']:.0%} |
 | Tipping round | {summary['tipping_round'] or '—'} |
-| Confidence | {fc.confidence} |
+{ens}| Confidence | {fc.confidence} |
 | Public | {summary['agents']} agents ({summary['llm_agents']} LLM-driven), {summary['rounds']} rounds |
 
 ## Predicted outcome

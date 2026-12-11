@@ -9,6 +9,8 @@ import os
 import sys
 from pathlib import Path
 
+import yaml
+
 from . import __version__
 from .compare import check_labels, compare, plan, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
@@ -674,7 +676,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--values", required=True,
                    help="comma-separated values and/or start:stop:step ranges, e.g. 0.05,0.1,0.2 or 0:0.4:0.1; "
                         "for audience: segment names, all, or each (all, then every segment)")
-    w.add_argument("--premise", help="label of the premise to vary (default: the scenario's first)")
+    w.add_argument("--premise", "--label", help="label of the premise to vary (default: the scenario's first)")
     w.add_argument("--out", default="runs")
     w.add_argument("--rounds", type=_rounds)
     w.add_argument("--mock", action="store_true")
@@ -752,10 +754,16 @@ def main(argv: list[str] | None = None) -> int:
     except RunDataError as e:
         print(f"run data error: {e}", file=sys.stderr)
         return 2
+    except FileNotFoundError as e:
+        print(f"error: file not found: {e.filename or e}", file=sys.stderr)
+        return 2
     except OSError as e:  # unwritable --out, a file where a folder should be, disk full …
         where = f": {e.filename}" if e.filename else ""
         print(f"file error{where}: {e.strerror or e}", file=sys.stderr)
         return 1
+    except (ValueError, KeyError, yaml.YAMLError) as e:  # bad scenario / unknown agent / invalid YAML
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return 130

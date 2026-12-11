@@ -464,3 +464,12 @@ def test_open_weights_key_a_header_cannot_carry_is_named(monkeypatch):
     llm = OpenWeightsLLM(Models(), url="http://127.0.0.1:9/v1")
     with pytest.raises(ValueError, match="ZERKALO_OPEN_WEIGHTS_KEY has characters an HTTP header cannot carry"):
         llm._post_json("/chat/completions", {})
+
+
+def test_structured_accepts_fenced_and_prose_wrapped_json():
+    fenced = "Sure!" + chr(10) + "```json" + chr(10) + '{"headline": "a"}' + chr(10) + "```" + chr(10) + "Done."
+    llm = make([], lambda b: {"choices": [{"message": {"content": fenced}}]})
+    assert run(llm.structured("s", "p", Note, role="agent")).headline == "a"
+    prose = 'Here you go: {"headline": "b"} hope it helps'
+    llm = make([], lambda b: {"choices": [{"message": {"content": prose}}]})
+    assert run(llm.structured("s", "p", Note, role="agent")).headline == "b"

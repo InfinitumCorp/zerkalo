@@ -149,7 +149,10 @@ class RunResult:
         }
 
     def ensemble(self) -> dict:
-        """Spread of the final outcome over this run and its replays on further seeds."""
+        """Spread of the final outcome over this run and its replays on further seeds
+        (empty without replays)."""
+        if not self.replicates:
+            return {}
         runs = [{"seed": self.seed, "final_support": self.timeline[-1]["support"],
                  "final_oppose": self.timeline[-1]["oppose"], "llm_failures": self.failures}]
         runs += [{"seed": s["run_seed"], **{k: s[k] for k in ("final_support", "final_oppose", "llm_failures")}}
@@ -160,7 +163,7 @@ class RunResult:
             "final_support_mean": round(statistics.fmean(sup), 4),
             "final_support_min": min(sup),
             "final_support_max": max(sup),
-            "final_support_stdev": round(statistics.stdev(sup), 4) if len(sup) > 1 else 0.0,
+            "final_support_stdev": round(statistics.stdev(sup), 4),
             "final_oppose_mean": round(statistics.fmean(r["final_oppose"] for r in runs), 4),
             "runs": runs,
         }

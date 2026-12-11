@@ -197,6 +197,13 @@ That downloads the pinned v2fly release assets into `data/geo/` and checks them 
 To keep the lists elsewhere, set `ZERKALO_GEO_DIR` (the fetch script then installs there too) to the folder holding `geoip.dat` and
 `geosite.dat`.
 
+## Determinism and scenario rules
+
+Runs with the same scenario and seed are reproducible; when an LLM agent's call fails, the rule-model
+fallback draws from a per-(round, agent) RNG, so completion order never changes results. Premise
+labels must be unique (case-insensitive) and cannot be `baseline`. Segment shares are normalised so
+the population size is exact, and must not sum to zero.
+
 ## Develop
 
 ```bash
