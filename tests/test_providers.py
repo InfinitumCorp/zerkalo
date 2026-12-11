@@ -510,3 +510,64 @@ def test_entry_with_no_models_is_skipped_with_a_warning():
     assert len(warned) == 2 and all("nomodels" in w and "smart or fast" in w for w in warned)
     # one tier is enough (it serves both roles); a gemini entry takes its models from Google's list
     assert [s.name for s in parse_specs(json.dumps([{**base, "fast": ["m"]}, {"name": "g", "kind": "gemini"}]))] == ["nomodels", "g"]
+
+
+def test_claude_llm_through_the_real_sdk_over_a_mock_transport():
+    """ClaudeLLM against the installed anthropic SDK (no network): the request carries each role's
+    model and effort, the fallback beta and the schema; the parsed answer, refusals and an empty
+    answer come back as documented. Catches an SDK upgrade that renames or drops a parameter."""
+    import asyncio
+    import json
+
+    import anthropic
+    import pytest
+    from pydantic import BaseModel
+    try:  # anthropic 2.x builds on httpx2; older releases on httpx
+        import httpx2 as httpx
+    except ImportError:
+        import httpx
+
+    from zerkalo.config import Models
+    from zerkalo.llm import FALLBACK_BETA, ClaudeLLM, ZerkaloLLMError
+
+    class Out(BaseModel):
+        x: int
+
+    seen: list[tuple[dict, dict]] = []
+    reply = {"stop_reason": "end_turn", "text": None}
+
+    def handler(req):
+        body = json.loads(req.content)
+        seen.append((dict(req.headers), body))
+        structured = "format" in body.get("output_config", {})
+        text = reply["text"] if reply["text"] is not None else (json.dumps({"x": 3}) if structured else "hello")
+        return httpx.Response(200, json={
+            "id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
+            "content": [{"type": "text", "text": text}] if text else [],
+            "stop_reason": reply["stop_reason"], "stop_sequence": None,
+            "usage": {"input_tokens": 5, "output_tokens": 2}})
+
+    client = anthropic.AsyncAnthropic(api_key="test-key", max_retries=0,
+                                      http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    models = Models(agent="agent-model", analyst="analyst-model", agent_effort="low", analyst_effort="high")
+    llm = ClaudeLLM(models, client=client)
+
+    assert asyncio.run(llm.structured("s", "p", Out, role="agent")) == Out(x=3)
+    assert asyncio.run(llm.text("s", [{"role": "user", "content": "hi"}], role="analyst")) == "hello"
+    (h1, b1), (h2, b2) = seen
+    assert b1["model"] == "agent-model" and b1["output_config"]["effort"] == "low"
+    assert b1["output_config"]["format"]["schema"]["required"] == ["x"]
+    assert b2["model"] == "analyst-model" and b2["output_config"] == {"effort": "high"}
+    for headers, body in seen:
+        assert FALLBACK_BETA in headers["anthropic-beta"] and body["fallbacks"] == "default"
+    assert (llm.usage.calls, llm.usage.input_tokens, llm.usage.output_tokens) == (2, 10, 4)
+
+    reply.update(stop_reason="refusal", text="")
+    with pytest.raises(ZerkaloLLMError, match="declined"):
+        asyncio.run(llm.text("s", [{"role": "user", "content": "hi"}], role="agent"))
+    reply.update(stop_reason="max_tokens", text="")
+    with pytest.raises(ZerkaloLLMError, match="empty answer"):
+        asyncio.run(llm.text("s", [{"role": "user", "content": "hi"}], role="agent"))
+    reply.update(stop_reason="end_turn", text='{"x": "not a number"}')
+    with pytest.raises(ZerkaloLLMError):
+        asyncio.run(llm.structured("s", "p", Out, role="agent"))
