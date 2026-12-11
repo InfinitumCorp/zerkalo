@@ -30,13 +30,25 @@ def _run(folder: Path) -> dict:
         about += f" (mean {_percent(s['ensemble'].get('final_support_mean'))} of {s['ensemble'].get('seeds')} seeds)"
     if isinstance(stopped := s.get("stopped_early"), dict):
         about += f" · stopped after round {s.get('rounds')} of {stopped.get('planned_rounds')}"
-    try:
-        asked = len(interview_counts(folder)[0])
-    except RunDataError:
-        asked = 0
-    if asked:
+    if asked := _asked(folder):
         about += f" · {asked} interviewed"
     return {"kind": "run", "about": about, "mock": s.get("mock") is True}
+
+
+def _asked(run: Path) -> int:
+    """How many people have saved interview answers in one run folder (0 when the log is unreadable)."""
+    try:
+        return len(interview_counts(run)[0])
+    except (OSError, RunDataError):
+        return 0
+
+
+def _asked_across(runs: list[Path]) -> str:
+    """" · N interviewed in K runs" for a comparison or sweep, or "" when nobody was asked."""
+    per_run = [n for n in (_asked(d) for d in runs) if n]
+    if not per_run:
+        return ""
+    return f" · {sum(per_run)} interviewed in {len(per_run)} run{'s' if len(per_run) > 1 else ''}"
 
 
 def _variant_runs(folder: Path) -> list[Path]:
@@ -82,6 +94,7 @@ def describe(folder: Path) -> dict | None:
         entry = {"kind": "unfinished", "about": f"only {', '.join(d.name for d in inside)} ran; see --resume"}
     else:
         return None
+    entry["about"] += _asked_across(inside)
     entry["mock"] = any((_read(d / "summary.json") or {}).get("mock") is True for d in inside)
     return entry
 

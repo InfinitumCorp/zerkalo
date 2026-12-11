@@ -105,3 +105,22 @@ def test_a_run_says_how_many_people_were_interviewed(tmp_path):
     (run / "interviews.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines) + "{torn",
                                           encoding="utf-8")
     assert list_runs(tmp_path)[0]["about"].endswith("· 2 interviewed")
+
+
+def test_a_comparison_totals_interviews_across_its_variants(tmp_path):
+    comp = tmp_path / "20261212-000000-x-compare"
+    comp.mkdir()
+    (comp / "comparison.md").write_text("x", encoding="utf-8")
+    (comp / "comparison.json").write_text(
+        json.dumps({"variants": [{"label": "a", "support_mean": 0.4}, {"label": "b", "support_mean": 0.3}]}),
+        encoding="utf-8")
+    for name in ("a", "b", "c"):
+        (comp / name).mkdir()
+        (comp / name / "summary.json").write_text(json.dumps({"final_support": 0.4}), encoding="utf-8")
+    assert "interviewed" not in list_runs(tmp_path)[0]["about"]
+    one = {"agent": 1, "question": "q", "answer": "a"}
+    (comp / "a" / "interviews.jsonl").write_text(
+        json.dumps(one) + "\n" + json.dumps({**one, "agent": 2}) + "\n", encoding="utf-8")
+    assert list_runs(tmp_path)[0]["about"].endswith("support 40% · 2 interviewed in 1 run")
+    (comp / "c" / "interviews.jsonl").write_text(json.dumps(one) + "\n", encoding="utf-8")
+    assert list_runs(tmp_path)[0]["about"].endswith(" · 3 interviewed in 2 runs")
