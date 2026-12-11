@@ -1,4 +1,4 @@
-"""Command line: zerkalo run | compare | sweep | check | report | agents | interview | export | init | settings"""
+"""Command line: zerkalo run | compare | sweep | check | report | diff | agents | interview | export | init | settings"""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from pathlib import Path
 from . import __version__
 from .compare import check_labels, compare, plan, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
+from .diff import diff, format_diff, load_run
 from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decisions, total_failures
 from .estimate import estimate
 from .export import export_run
@@ -552,6 +553,24 @@ def cmd_agents(a) -> int:
     return 0
 
 
+def cmd_diff(a) -> int:
+    runs = []
+    for path in (Path(a.run_a), Path(a.run_b)):
+        if _run_dir_problem(path):
+            return 2
+        try:
+            runs.append(load_run(path))
+        except FileNotFoundError as e:
+            _not_found(path, e)
+            return 2
+    result = diff(*runs)
+    if a.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(format_diff(result), end="")
+    return 0
+
+
 def cmd_export(a) -> int:
     path = Path(a.run)
     if _run_dir_problem(path):
@@ -716,6 +735,11 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--llm-only", action="store_true", help="only agents with an LLM-written persona")
     g.add_argument("--limit", type=_positive_int, default=15)
 
+    df = sub.add_parser("diff", help="compare two finished runs: the numbers, the segments and who differs")
+    df.add_argument("run_a")
+    df.add_argument("run_b")
+    df.add_argument("--json", action="store_true", help="print the comparison as JSON")
+
     x = sub.add_parser("export", help="write a finished run as CSV files (timeline, agents, posts)")
     x.add_argument("run")
     x.add_argument("--out", help="folder for the CSV files (default: the run folder)")
@@ -735,6 +759,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_agents(a)
         if a.cmd == "export":
             return cmd_export(a)
+        if a.cmd == "diff":
+            return cmd_diff(a)
         if a.cmd == "settings":
             return cmd_settings(a)
         commands = {"run": cmd_run, "compare": cmd_compare, "sweep": cmd_sweep, "report": cmd_report,
