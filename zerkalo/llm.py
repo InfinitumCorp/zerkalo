@@ -91,6 +91,21 @@ class Usage:
 # ---------------------------------------------------------------------------- Claude
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# These answer 400 to `effort`: every agent call failed and the run stopped as "model unreachable".
+NO_EFFORT = ("claude-haiku-4", "claude-sonnet-4-5", "claude-sonnet-4-0", "claude-sonnet-4-2025",
+             "claude-opus-4-0", "claude-opus-4-1", "claude-opus-4-2025", "claude-3")
+# The models with a server-side retry for a refused request. Asking any other for one risks a 400.
+FALLBACK_MODELS = ("claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5-5")
+
+
+def request_options(model: str, effort: str) -> dict:
+    """The per-model extras of a request: effort, and the server-side retry of a refused one."""
+    options: dict[str, Any] = {}
+    if not model.startswith(NO_EFFORT):
+        options["output_config"] = {"effort": effort}
+    if model.startswith(FALLBACK_MODELS):
+        options |= {"betas": [FALLBACK_BETA], "fallbacks": "default"}
+    return options
 
 
 def _auth_error(e: TypeError) -> Exception:
@@ -137,9 +152,7 @@ class ClaudeLLM:
                     system=system,
                     messages=[{"role": "user", "content": prompt}],
                     output_format=schema,
-                    output_config={"effort": effort},
-                    betas=[FALLBACK_BETA],
-                    fallbacks="default",
+                    **request_options(model, effort),
                 )
             except a.RateLimitError as e:
                 raise ZerkaloLLMError(f"rate limited after retries: {e}") from e
@@ -172,9 +185,7 @@ class ClaudeLLM:
                     max_tokens=16000,
                     system=system,
                     messages=messages,
-                    output_config={"effort": effort},
-                    betas=[FALLBACK_BETA],
-                    fallbacks="default",
+                    **request_options(model, effort),
                 )
             except a.APIStatusError as e:
                 raise ZerkaloLLMError(f"API error {e.status_code}: {e}") from e
