@@ -211,7 +211,7 @@ class GoogleRouter:
                     ids = [x.strip() for x in v if x.strip()]
                     if ids:
                         return ids
-            except ValueError:
+            except (ValueError, RecursionError):  # RecursionError: JSON nested thousands deep
                 pass
         return list(STATIC_FALLBACK)
 

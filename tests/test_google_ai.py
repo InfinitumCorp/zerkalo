@@ -248,6 +248,8 @@ def test_model_pins_and_static_list_are_whitespace_stripped(monkeypatch):
     monkeypatch.setenv("GEMINI_FAST_MODEL", "   ")
     monkeypatch.setenv("GEMINI_MODELS_JSON", '["", " "]')  # nothing usable: built-in list
     assert router.candidates("fast") and "" not in router.candidates("fast")
+    monkeypatch.setenv("GEMINI_MODELS_JSON", "[" * 20_000)  # nested thousands deep: RecursionError, built-in list
+    assert router.candidates("fast") and "" not in router.candidates("fast")
 
 
 def test_failed_listing_is_cached_for_a_minute_and_bad_key_benches_an_hour():

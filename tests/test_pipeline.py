@@ -247,6 +247,34 @@ def test_cli_clean_errors_for_damaged_run_files(tmp_path, capsys):
     assert "missing: name" in capsys.readouterr().err
 
 
+def test_huge_integers_in_run_files_are_bad_data_not_a_crash(tmp_path, capsys):
+    # A 400-digit int made math.isfinite raise OverflowError; one over 4300 digits made json raise a
+    # bare ValueError (not JSONDecodeError). Both escaped report/interview as tracebacks (exit 1).
+    from zerkalo.rundata import RunDataError, _is_number, read_json
+
+    assert not _is_number(10 ** 400) and _is_number(10 ** 300) and not _is_number(True)
+    f = tmp_path / "x.json"
+    f.write_text('{"a": ' + "9" * 5000 + "}", encoding="utf-8")
+    with pytest.raises(RunDataError, match="not valid JSON"):
+        read_json(f, dict)
+
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path / "runs")]) == 0
+    run_path = next((tmp_path / "runs").iterdir())
+    capsys.readouterr()
+    summary = (run_path / "summary.json").read_text(encoding="utf-8")
+    (run_path / "summary.json").write_text(summary.replace('"rounds": 2', '"rounds": 1' + "0" * 400), encoding="utf-8")
+    assert main(["report", str(run_path), "--mock"]) == 2
+    assert "rounds must be a number" in capsys.readouterr().err
+    (run_path / "summary.json").write_text('{"a": ' + "9" * 5000 + "}", encoding="utf-8")
+    assert main(["report", str(run_path), "--mock"]) == 2
+    assert "not valid JSON" in capsys.readouterr().err
+    agents = json.loads((run_path / "agents.json").read_text(encoding="utf-8"))
+    agents[1]["stance"] = 10 ** 400
+    (run_path / "agents.json").write_text(json.dumps(agents), encoding="utf-8")
+    assert main(["interview", str(run_path), "--agent", "1", "--ask", "hi", "--mock"]) == 2
+    assert "run data error" in capsys.readouterr().err
+
+
 def test_compare_rejects_premise_labelled_baseline(tmp_path):
     sc = small()
     sc.n_agents, sc.rounds = 12, 1
