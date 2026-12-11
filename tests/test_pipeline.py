@@ -1358,3 +1358,53 @@ def test_term_keeps_ordinary_text():
 
     s = "Support rises — «да» 支持 ✓\n\tnext"
     assert _term(s) == s
+
+
+def test_rounds_that_are_not_a_whole_number_exit_2(capsys):
+    for bad in ("three", "1.5", ""):
+        with pytest.raises(SystemExit) as e:
+            main(["run", str(EXAMPLE), "--mock", "--rounds", bad])
+        assert e.value.code == 2
+        assert "is not an integer" in capsys.readouterr().err
+
+
+def test_scenario_that_is_a_yaml_list_is_refused(tmp_path):
+    from zerkalo.config import ScenarioError
+    p = tmp_path / "scenario.yaml"
+    p.write_text("- name: a\n- name: b\n", encoding="utf-8")
+    with pytest.raises(ScenarioError, match="YAML mapping of fields, got: list"):
+        load_scenario(p)
+    assert main(["run", str(p), "--mock", "--out", str(tmp_path / "runs")]) == 2
+
+
+@pytest.mark.parametrize("key,value,message", [
+    ("premise", "a premise", "premise must be an object or null"),
+    ("premise", {"label": 3, "text": "x"}, "premise label must be text"),
+    ("segments", [], "segments must be an object"),
+    ("segments", {"young": {"mean": "high"}}, "segment 'young'"),
+    ("top_posts", {}, "top_posts must be a list"),
+    ("biggest_movers", None, "biggest_movers must be a list"),
+    ("top_posts", [{"id": 1}], r"top_posts\[0\]"),
+    ("tipping_round", "3 | x", "tipping_round must be a number or null"),
+])
+def test_damaged_summary_shapes_are_run_data_errors(tmp_path, capsys, key, value, message):
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path)]) == 0
+    run_path = next(tmp_path.iterdir())
+    from zerkalo.rundata import RunDataError, check_summary
+    summary = json.loads((run_path / "summary.json").read_text(encoding="utf-8"))
+    check_summary(summary, "summary.json")  # the saved file itself is valid
+    summary[key] = value
+    with pytest.raises(RunDataError, match=message):
+        check_summary(summary, "summary.json")
+    (run_path / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    capsys.readouterr()
+    assert main(["report", str(run_path), "--mock"]) == 2
+
+
+def test_settings_shows_the_env_override(monkeypatch, capsys):
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", " 1 ")
+    assert main(["settings"]) == 0
+    assert "INFINITUM_GEO_ENABLED: 1" in capsys.readouterr().out
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "  ")
+    assert main(["settings"]) == 0
+    assert "INFINITUM_GEO_ENABLED" not in capsys.readouterr().out

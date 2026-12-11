@@ -614,3 +614,21 @@ def test_load_lock_accepts_a_bom(tmp_path):
     lock = tmp_path / "geo.lock.json"
     lock.write_bytes(b"\xef\xbb\xbf" + Path(LOCK).read_bytes())
     assert load_lock(lock) == load_lock(LOCK)
+
+
+def test_saved_run_annotation_reads_keys_skips_bad_lines_and_falls_back_to_raw_text(tmp_path, monkeypatch):
+    """posts.jsonl blank / non-JSON / non-object lines are skipped; a domain used as a JSON key is
+    scanned; a run file that is not JSON is scanned as raw text; a domain seen twice is listed once."""
+    from zerkalo.geo import annotate_saved_run
+    monkeypatch.setenv("ZERKALO_GEO_DIR", str(FIXTURES))
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    (tmp_path / "posts.jsonl").write_text(
+        "\n   \n{not json\n[\"in.a.list.example.com\"]\n" + json.dumps({"text": "post.example.com"}) + "\n"
+        + json.dumps({"text": None}) + "\n" + "[" * 100_000 + "\n", encoding="utf-8")
+    (tmp_path / "world.json").write_text(json.dumps({"key.example.com": {"x": ["post.example.com", 3]}}),
+                                         encoding="utf-8")
+    (tmp_path / "summary.json").write_text("{damaged raw.example.com", encoding="utf-8")
+    annotate_saved_run(tmp_path)
+    data = json.loads((tmp_path / "geo.json").read_text(encoding="utf-8"))
+    values = [m["value"] for m in data["matches"]]
+    assert sorted(values) == ["key.example.com", "post.example.com", "raw.example.com"]
