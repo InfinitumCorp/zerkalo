@@ -112,7 +112,8 @@ zerkalo runs
 # Warns when the comparison isn't like for like: different people, rounds, seeds or models
 zerkalo diff runs/<run-a> runs/<run-b>
 # two compare folders (or two sweeps of the same setting) line up each variant's support, rank and the
-# winner, e.g. after editing the premises or changing models; warns about different people, seeds or --mock
+# winner, plus for comparisons each segment's stance shift per variant, e.g. after editing the premises or
+# changing models; warns about different people, seeds or --mock
 zerkalo diff runs/<compare-a> runs/<compare-b>
 
 # who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)

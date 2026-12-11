@@ -125,3 +125,36 @@ def test_a_stopped_or_damaged_table(made, tmp_path, capsys):
     edit(other, "comparison.json", lambda d: d.update(variants={"no": 1}))
     assert main(["diff", str(comparison), str(other)]) == 2
     assert "variants must be a list" in capsys.readouterr().err
+
+
+def test_segment_shifts_are_lined_up_per_variant(made, tmp_path, capsys):
+    comparison, _ = made
+    other = tmp_path / "other"
+    shutil.copytree(comparison, other)
+    first = json.loads((comparison / "comparison.json").read_text(encoding="utf-8"))["variants"][0]
+    assert set(first["segment_shifts"]) == {"Students", "Pensioners"}
+
+    def change(d):
+        d["variants"][0]["segment_shifts"]["Students"] += 0.25
+        d["variants"][0]["segment_shifts"]["New"] = 0.1
+        d["variants"][1]["segment_shifts"] = "damaged"
+    edit(other, "comparison.json", change)
+    result = diff_tables(load_table(comparison), load_table(other))
+    row = result["rows"][0]
+    students = next(s for s in row["segment_shifts"] if s["segment"] == "Students")
+    assert students["difference"] == pytest.approx(0.25)
+    new = next(s for s in row["segment_shifts"] if s["segment"] == "New")
+    assert new["a"] is None and new["difference"] is None
+    second = result["rows"][1]
+    assert all(s["b"] is None for s in second["segment_shifts"])
+    assert main(["diff", str(comparison), str(other)]) == 0
+    out = capsys.readouterr().out
+    assert "## By segment" in out and "| Variant | Segment | A | B | B − A |" in out
+    assert f"| {first['label']} | Students |" in out and "+0.25 |" in out
+    assert f"| {first['label']} | New | — | +0.10 | — |" in out
+
+
+def test_sweep_diff_has_no_segment_section(made, capsys):
+    _, swept = made
+    assert main(["diff", str(swept), str(swept)]) == 0
+    assert "By segment" not in capsys.readouterr().out

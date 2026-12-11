@@ -310,6 +310,9 @@ def diff_tables(a: dict, b: dict) -> dict:
         if kind == "comparison":
             row["rank_a"] = x.get("rank") if x else None
             row["rank_b"] = y.get("rank") if y else None
+            shifts = _segment_shift_diff(x, y)
+            if shifts:
+                row["segment_shifts"] = shifts
         rows.append(row)
     if kind == "comparison":
         best = (da.get("best"), db.get("best"))
@@ -323,6 +326,41 @@ def diff_tables(a: dict, b: dict) -> dict:
         out["a"]["baseline"] = da.get("baseline_support_mean")
         out["b"]["baseline"] = db.get("baseline_support_mean")
     return out
+
+
+def _shifts(entry: dict | None) -> dict:
+    """A variant's per-segment stance shifts from comparison.json, numbers only."""
+    raw = entry.get("segment_shifts") if entry else None
+    if not isinstance(raw, dict):
+        return {}
+    return {one_line(str(k)): v for k, v in raw.items() if _number(v)}
+
+
+def _segment_shift_diff(x: dict | None, y: dict | None) -> list[dict]:
+    """Each segment's mean stance shift under one variant in A and in B (segments of either side)."""
+    sx, sy = _shifts(x), _shifts(y)
+    out = []
+    for seg in dict.fromkeys([*sx, *sy]):
+        va, vb = sx.get(seg), sy.get(seg)
+        out.append({"segment": seg, "a": va, "b": vb,
+                    "difference": None if va is None or vb is None else round(vb - va, 4)})
+    return out
+
+
+def _segment_section(rows: list[dict]) -> list[str]:
+    """The "By segment" part of a comparison diff: shifts per variant and segment, A next to B."""
+    shown = [r for r in rows if r.get("segment_shifts")]
+    if not shown:
+        return []
+    num = lambda v: "—" if v is None else f"{v:+.2f}"
+    lines = ["", "## By segment", "",
+             "Change in mean stance (-1 against to +1 for) from the first round to the last, per variant.", "",
+             "| Variant | Segment | A | B | B − A |", "|---|---|---|---|---|"]
+    for r in shown:
+        for s in r["segment_shifts"]:
+            lines.append(f"| {md_cell(r['name'])} | {md_cell(s['segment'])} | {num(s['a'])} | {num(s['b'])} | "
+                         f"{num(s['difference'])} |")
+    return lines
 
 
 def format_table_diff(d: dict) -> str:
@@ -355,4 +393,6 @@ def format_table_diff(d: dict) -> str:
         lines += ["", f"Best {what} in both: {show(a['best'])}"]
     else:
         lines += ["", f"Best {what}: {show(a['best'])} in A, {show(b['best'])} in B"]
+    if not sweep:
+        lines += _segment_section(d["rows"])
     return "\n".join(lines) + "\n"
