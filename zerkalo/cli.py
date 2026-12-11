@@ -665,6 +665,9 @@ def cmd_runs(a) -> int:
               file=sys.stderr)
         return 2
     entries = list_runs(path)
+    if a.json:
+        print(json.dumps(entries[:a.limit], ensure_ascii=False, indent=2))
+        return 0
     if not entries:
         print(f"no runs in {path}")
         return 0
@@ -880,6 +883,7 @@ def main(argv: list[str] | None = None) -> int:
     ls = sub.add_parser("runs", help="list the runs, comparisons and sweeps in a folder, newest first")
     ls.add_argument("folder", nargs="?", default="runs")
     ls.add_argument("--limit", type=_positive_int, default=20)
+    ls.add_argument("--json", action="store_true", help="print the list as JSON, for scripts")
 
     g = sub.add_parser("agents", help="list the people in a finished run, to pick one to interview")
     g.add_argument("run")

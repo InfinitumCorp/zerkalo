@@ -80,3 +80,16 @@ def test_an_incomplete_table_says_how_many_runs_are_missing(tmp_path):
     (tmp_path / "c" / "comparison.json").write_text(
         json.dumps({"variants": [{"label": "a", "support_mean": 0.4}], "missing": ["b", "c"]}), encoding="utf-8")
     assert list_runs(tmp_path)[0]["about"] == "1 variants, best a: support 40% · incomplete, 2 not run"
+
+
+def test_json_lists_the_same_entries(tmp_path, capsys):
+    f = tmp_path / "s.yaml"
+    f.write_text(YAML, encoding="utf-8")
+    out = tmp_path / "runs"
+    assert main(["run", str(f), "--mock", "--out", str(out)]) == 0
+    capsys.readouterr()
+    assert main(["runs", str(out), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == list_runs(out)
+    (tmp_path / "empty").mkdir()
+    assert main(["runs", str(tmp_path / "empty"), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
