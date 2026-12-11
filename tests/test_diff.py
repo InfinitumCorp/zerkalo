@@ -69,6 +69,17 @@ def test_a_run_against_itself_differs_nowhere(compared):
     assert all(s["difference"] == 0 for s in d["segments"])
 
 
+def test_cli_warns_when_a_and_b_are_the_same_folder(compared, capsys):
+    _, folder = compared
+    assert main(["diff", str(folder / "a"), str(folder / "a" / ".")]) == 0
+    assert "same folder" in capsys.readouterr().err
+    assert main(["diff", str(folder), str(folder), "--json"]) == 0  # compare folders too; stdout stays JSON
+    captured = capsys.readouterr()
+    assert "same folder" in captured.err and json.loads(captured.out)["kind"] == "comparison"
+    assert main(["diff", str(folder / "a"), str(folder / "b")]) == 0
+    assert "same folder" not in capsys.readouterr().err
+
+
 def test_cli_prints_tables_and_json(compared, capsys):
     _, folder = compared
     assert main(["diff", str(folder / "baseline"), str(folder / "b")]) == 0

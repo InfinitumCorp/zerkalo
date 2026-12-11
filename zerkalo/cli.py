@@ -769,6 +769,12 @@ def cmd_diff(a) -> int:
     for path in paths:
         if _run_dir_problem(path):
             return 2
+    try:
+        same = paths[0].samefile(paths[1])
+    except OSError:
+        same = False
+    if same:  # a mistyped second path; the all-zero table would read as "no difference"
+        print(f"warning: A and B are the same folder ({paths[0]}), so every difference is zero", file=sys.stderr)
     kinds = [None if (p / "summary.json").is_file() else summary_kind(p) for p in paths]
     if any(kinds):
         return _diff_tables(paths, kinds, a.json)

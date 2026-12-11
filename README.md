@@ -104,12 +104,14 @@ zerkalo report runs/<run-dir>
 
 # what have I run? newest first, with each one's result and how many people were interviewed
 # (a comparison or sweep totals them over its variant runs; --limit N; --json for scripts; a folder other than runs/ as the argument)
-# --scenario TEXT keeps only runs of scenarios whose name contains TEXT, in any case
+# --scenario TEXT keeps only runs of scenarios whose name contains TEXT, in any case.
+# Given a single run folder, it points you at the folder that holds it
 zerkalo runs
 
 # two finished runs side by side: support, exposure, each segment, and (when both used the same
 # public) who ends up supporting it after one message but not the other. --json for the numbers.
-# Warns when the comparison isn't like for like: different people, rounds, seeds or models
+# Warns when the comparison isn't like for like: different people, rounds, seeds or models,
+# or the same folder given twice
 zerkalo diff runs/<run-a> runs/<run-b>
 # two compare folders (or two sweeps of the same setting) line up each variant's support, rank and the
 # winner, plus for comparisons each segment's stance shift per variant, e.g. after editing the premises or
