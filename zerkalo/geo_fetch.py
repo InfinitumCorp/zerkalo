@@ -84,7 +84,7 @@ def _read_limited(resp) -> bytes:
 
 
 def load_lock(path: Path) -> list[dict]:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))  # a lock re-saved by PowerShell 5 starts with a BOM
     datasets = data.get("datasets") if isinstance(data, dict) else None
     if not isinstance(datasets, list) or not datasets:
         raise ValueError(f"{path} has no datasets")

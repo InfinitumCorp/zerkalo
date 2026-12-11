@@ -591,3 +591,10 @@ def test_settings_file_shapes(body, strict_error, tmp_path, monkeypatch):
             load_settings(strict=True)
     else:
         assert load_settings(strict=True).geo_routing is False
+
+
+def test_load_lock_accepts_a_bom(tmp_path):
+    # The lock re-saved by PowerShell 5 / Notepad starts with a BOM; json.loads refused it.
+    lock = tmp_path / "geo.lock.json"
+    lock.write_bytes(b"\xef\xbb\xbf" + Path(LOCK).read_bytes())
+    assert load_lock(lock) == load_lock(LOCK)
