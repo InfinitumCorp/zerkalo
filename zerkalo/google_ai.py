@@ -34,6 +34,22 @@ DEFAULT_COOLDOWN = 60.0
 BAD_KEY_COOLDOWN = 3600.0
 GEO_COOLDOWN = 3600.0
 NO_QUOTA_COOLDOWN = 24 * 3600.0
+# One call fails over through at most this many models and this much request time before the
+# next backend answers. The listing offers ~20 models, each request may wait REQUEST_TIMEOUT:
+# an unreachable or stalling endpoint once held a single call for hours.
+MAX_MODELS_PER_CALL = 8
+CALL_BUDGET_SECONDS = 300.0
+REQUEST_TIMEOUT = 300.0
+MIN_REQUEST_TIMEOUT = 30.0
+
+
+def request_timeout(spent: float) -> float:
+    """Timeout for the next request of a call that has spent ``spent`` seconds in requests."""
+    return min(REQUEST_TIMEOUT, max(MIN_REQUEST_TIMEOUT, CALL_BUDGET_SECONDS - spent))
+
+
+def budget_left(tries: int, spent: float) -> bool:
+    return tries < MAX_MODELS_PER_CALL and spent < CALL_BUDGET_SECONDS
 # Models that list but must never be chosen for chat.
 _EXCLUDE = re.compile(
     r"embed|tts|image|imagen|nano-banana|lyria|omni|transcribe|audio|live|robotics|computer-use"
@@ -232,13 +248,13 @@ def _http_get(url: str, headers: dict) -> dict:
         return json.loads(read_capped(res))
 
 
-def _http_post(url: str, headers: dict, body: dict) -> dict:
+def _http_post(url: str, headers: dict, body: dict, timeout: float = REQUEST_TIMEOUT) -> dict:
     import urllib.error
     import urllib.request
 
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"content-type": "application/json", **headers}, method="POST")
     try:
-        with urlopen(req, timeout=300) as res:
+        with urlopen(req, timeout=timeout) as res:
             return json.loads(read_capped(res))
     except urllib.error.HTTPError as e:
         ra = e.headers.get("Retry-After") if e.headers else None
@@ -261,6 +277,7 @@ class GoogleLLM:
         self.fallback = fallback
         self.router = router or GoogleRouter()
         self._post = post or _http_post
+        self._timed = post is None  # the built-in poster takes the call's remaining budget as its timeout
         self.sem = asyncio.Semaphore(models.concurrency)
         self.usage = Usage()
 
@@ -273,13 +290,23 @@ class GoogleLLM:
         no usable content, or one ``parse`` rejects (JSON that misses the schema), cools
         that model and moves on to the next one, like a failed call."""
         headers = {"authorization": f"Bearer {self.router.key}"}
-        for model in self.router.candidates(self._tier(role)):
+        clock, spent = self.router._clock, 0.0
+        for tries, model in enumerate(self.router.candidates(self._tier(role))):
+            if not budget_left(tries, spent):
+                break  # the next backend answers; the rest of the list is not tried for this call
             body: dict[str, Any] = {"model": model, "messages": messages}
             if response_format:
                 body["response_format"] = response_format
             try:
-                async with self.sem:
-                    out = await asyncio.to_thread(self._post, CHAT_URL, headers, body)
+                async with self.sem:  # time queued here is not request time: only the request counts
+                    t0 = clock()
+                    try:
+                        if self._timed:
+                            out = await asyncio.to_thread(self._post, CHAT_URL, headers, body, request_timeout(spent))
+                        else:
+                            out = await asyncio.to_thread(self._post, CHAT_URL, headers, body)
+                    finally:
+                        spent += max(0.0, clock() - t0)
                 if isinstance(out, dict):
                     self.usage.add(_usage(out))  # spent even if the answer is unusable
                     text = self._content(out)
@@ -332,4 +359,4 @@ def google_enabled() -> bool:
     return bool(api_key())
 
 
-__all__ = ["GoogleLLM", "GoogleRouter", "GoogleAPIError", "ZerkaloLLMError", "google_enabled", "rank_models"]
+__all__ = ["GoogleLLM", "GoogleRouter", "GoogleAPIError", "ZerkaloLLMError", "google_enabled", "rank_models", "MAX_MODELS_PER_CALL", "CALL_BUDGET_SECONDS"]

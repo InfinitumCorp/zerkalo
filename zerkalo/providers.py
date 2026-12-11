@@ -15,7 +15,8 @@ import re
 import time
 from typing import Any
 
-from .google_ai import _EXCLUDE, BAD_KEY_COOLDOWN, GoogleAPIError, strip_thoughts
+from .google_ai import (_EXCLUDE, BAD_KEY_COOLDOWN, REQUEST_TIMEOUT, GoogleAPIError, budget_left, request_timeout,
+                        strip_thoughts)
 from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, read_capped, urlopen
 
 CACHE_SECONDS = 6 * 3600
@@ -24,14 +25,14 @@ _SMALL = re.compile(r"mini|small|lite|flash|haiku|instant|nano|8b|7b", re.I)
 ANTHROPIC_VERSION = "2023-06-01"
 
 
-def _request(method: str, url: str, headers: dict, body: dict | None = None) -> dict:
+def _request(method: str, url: str, headers: dict, body: dict | None = None, timeout: float = REQUEST_TIMEOUT) -> dict:
     import urllib.error
     import urllib.request
 
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json", **headers})
     try:
-        with urlopen(req, timeout=300) as res:
+        with urlopen(req, timeout=timeout) as res:
             return json.loads(read_capped(res))
     except urllib.error.HTTPError as e:
         ra = e.headers.get("Retry-After") if e.headers else None
@@ -122,7 +123,8 @@ class ConfiguredLLM:
 
     def __init__(self, spec: Any, models: Any, fallback: Any, post: Any = None, get: Any = None, clock: Any = time.monotonic):
         self.spec, self.models, self.fallback = spec, models, fallback
-        self._post = post or (lambda url, h, b: _request("POST", url, h, b))
+        self._post = post or (lambda url, h, b, timeout=REQUEST_TIMEOUT: _request("POST", url, h, b, timeout))
+        self._timed = post is None  # the built-in poster takes the call's remaining budget as its timeout
         self._get = get or (lambda url, h: _request("GET", url, h))
         self._clock = clock
         self._cool: dict[str, float] = {}
@@ -149,20 +151,21 @@ class ConfiguredLLM:
         small = [i for i in ids if _SMALL.search(i)]
         return small + [i for i in ids if i not in small] if role == "agent" else [i for i in ids if i not in small] + small
 
-    def _call(self, model: str, system: str, messages: list[dict], schema: dict | None) -> tuple[str | None, dict]:
+    def _call(self, model: str, system: str, messages: list[dict], schema: dict | None,
+              timeout: float = REQUEST_TIMEOUT) -> tuple[str | None, dict]:
         """Post one completion. Returns ``(text, raw)`` where ``text`` is None when the 200
         body carries no usable content (empty choices list, missing message, blank text) so
         the caller fails over to the next model / fallback like ``GoogleLLM`` does."""
         s = self.spec
         if s.kind == "anthropic":
             sys_ = system + (f"\n\nReply with ONLY a JSON object matching this JSON Schema:\n{json.dumps(schema)}" if schema else "")
-            out = self._post(f"{s.base_url}/messages", _auth(s), {"model": model, "max_tokens": 16000, **to_anthropic(sys_, messages)})
+            out = self._send(f"{s.base_url}/messages", _auth(s), {"model": model, "max_tokens": 16000, **to_anthropic(sys_, messages)}, timeout)
             text = anthropic_text(out)
             return (text if text else None), anthropic_usage(out)
         body: dict[str, Any] = {"model": model, "messages": [{"role": "system", "content": system}, *messages]}
         if schema:
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "output", "schema": schema}}
-        out = self._post(f"{s.base_url}/chat/completions", _auth(s), body)
+        out = self._send(f"{s.base_url}/chat/completions", _auth(s), body, timeout)
         choices = out.get("choices", [])
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             return None, out
@@ -172,6 +175,9 @@ class ConfiguredLLM:
             content = "".join(p.get("text") or "" for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
         return (content if isinstance(content, str) and content else None), out
 
+    def _send(self, url: str, headers: dict, body: dict, timeout: float) -> dict:
+        return self._post(url, headers, body, timeout=timeout) if self._timed else self._post(url, headers, body)
+
     async def _chat(self, role: Role, system: str, messages: list[dict], schema: dict | None,
                     parse: Any = None) -> Any:
         """First usable answer from this provider's candidate models, or None. ``parse``
@@ -179,10 +185,17 @@ class ConfiguredLLM:
         model is cooled like a failed call and the next candidate gets the request."""
         from .llm import _usage
 
-        for model in self.candidates(role):
+        spent = 0.0
+        for tries, model in enumerate(self.candidates(role)):
+            if not budget_left(tries, spent):
+                break  # bounded like GoogleLLM: the next provider answers
             try:
-                async with self.sem:
-                    text, raw = await asyncio.to_thread(self._call, model, system, messages, schema)
+                async with self.sem:  # time queued here is not request time: only the request counts
+                    t0 = self._clock()
+                    try:
+                        text, raw = await asyncio.to_thread(self._call, model, system, messages, schema, request_timeout(spent))
+                    finally:
+                        spent += max(0.0, self._clock() - t0)
                 self.usage.add(_usage(raw))  # a 200 is billed even when unusable (null message, only thoughts, bad JSON)
                 if text is not None:
                     cleaned = strip_thoughts(text)

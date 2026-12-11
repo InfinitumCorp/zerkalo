@@ -299,3 +299,85 @@ def test_odd_model_listing_and_content_parts():
     assert r.candidates("fast")  # falls back to the static list
     parts = {"choices": [{"message": {"content": [{"type": "text", "text": "hi "}, {"type": "text", "text": "there"}]}}]}
     assert GoogleLLM._content(parts) == "hi there"  # not the Python repr of the list
+
+
+def _many_models(n):
+    return [{"name": f"models/gemini-2.{i}-flash", "supportedGenerationMethods": GEN} for i in range(n)]
+
+
+def test_one_call_fails_over_through_a_bounded_number_of_models():
+    """~20 listed models each failing used to be tried one by one before the fallback answered."""
+    from zerkalo.google_ai import MAX_MODELS_PER_CALL
+
+    tried = []
+
+    def post(url, h, body):
+        tried.append(body["model"])
+        raise GoogleAPIError(503, "high demand")
+
+    fb = Fallback()
+    g = GoogleLLM(Models(), fb, GoogleRouter(key="k", get=lambda u, h: {"models": _many_models(20)}), post)
+    assert run(g.text("s", [{"role": "user", "content": "q"}], role="analyst")) == "fallback"
+    assert len(tried) == MAX_MODELS_PER_CALL and fb.calls == 1
+
+
+def test_one_call_stops_failing_over_once_its_request_time_budget_is_spent():
+    """A stalling endpoint (each request timing out after minutes) held one call for hours."""
+    from zerkalo.google_ai import CALL_BUDGET_SECONDS
+
+    now, tried = [0.0], []
+
+    def post(url, h, body):
+        tried.append(body["model"])
+        now[0] += CALL_BUDGET_SECONDS / 2 + 1  # a slow transport failure
+        raise OSError("timed out")
+
+    fb = Fallback()
+    router = GoogleRouter(key="k", get=lambda u, h: {"models": _many_models(20)}, clock=lambda: now[0])
+    assert run(GoogleLLM(Models(), fb, router, post).text("s", [{"role": "user", "content": "q"}], role="analyst")) == "fallback"
+    assert len(tried) == 2 and fb.calls == 1
+
+
+def test_time_queued_for_the_semaphore_does_not_count_against_the_budget():
+    """Hundreds of agent calls wait their turn; that wait must not push them to the paid fallback."""
+    from zerkalo.google_ai import CALL_BUDGET_SECONDS
+
+    now = [0.0]
+
+    class SlowSem:
+        async def __aenter__(self):
+            now[0] += CALL_BUDGET_SECONDS * 10  # a long queue
+        async def __aexit__(self, *a):
+            return False
+
+    calls = []
+
+    def post(url, h, body):
+        calls.append(body["model"])
+        if len(calls) < 3:
+            raise GoogleAPIError(503, "busy")
+        return {"choices": [{"message": {"content": "google"}}]}
+
+    fb = Fallback()
+    router = GoogleRouter(key="k", get=lambda u, h: {"models": _many_models(5)}, clock=lambda: now[0])
+    g = GoogleLLM(Models(), fb, router, post)
+    g.sem = SlowSem()
+    assert run(g.text("s", [{"role": "user", "content": "q"}], role="agent")) == "google"
+    assert len(calls) == 3 and fb.calls == 0
+
+
+def test_built_in_poster_gets_the_remaining_budget_as_its_timeout(monkeypatch):
+    import zerkalo.google_ai as gai
+
+    now, timeouts = [0.0], []
+
+    def fake_http_post(url, headers, body, timeout=gai.REQUEST_TIMEOUT):
+        timeouts.append(timeout)
+        now[0] += 200
+        raise OSError("timed out")
+
+    monkeypatch.setattr(gai, "_http_post", fake_http_post)
+    router = GoogleRouter(key="k", get=lambda u, h: {"models": _many_models(5)}, clock=lambda: now[0])
+    fb = Fallback()
+    assert run(GoogleLLM(Models(), fb, router).text("s", [{"role": "user", "content": "q"}], role="analyst")) == "fallback"
+    assert timeouts == [gai.REQUEST_TIMEOUT, gai.CALL_BUDGET_SECONDS - 200] and fb.calls == 1

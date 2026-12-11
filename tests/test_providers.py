@@ -571,3 +571,49 @@ def test_claude_llm_through_the_real_sdk_over_a_mock_transport():
     reply.update(stop_reason="end_turn", text='{"x": "not a number"}')
     with pytest.raises(ZerkaloLLMError):
         asyncio.run(llm.structured("s", "p", Out, role="agent"))
+
+
+def test_configured_provider_fails_over_within_a_bounded_budget(monkeypatch):
+    """Like GoogleLLM: at most MAX_MODELS_PER_CALL models and CALL_BUDGET_SECONDS of request time per call."""
+    from zerkalo.google_ai import CALL_BUDGET_SECONDS, MAX_MODELS_PER_CALL
+
+    many = {**OPENAI, "smart": [f"m{i}" for i in range(20)]}
+    tried = []
+
+    def failing(url, h, b):
+        tried.append(b["model"])
+        raise GoogleAPIError(503, "busy")
+
+    base = Base()
+    assert asyncio.run(ConfiguredLLM(spec(many, monkeypatch), M, base, post=failing).text("s", [], role="analyst")) == "base"
+    assert len(tried) == MAX_MODELS_PER_CALL and base.calls == 1
+
+    now, tried = [0.0], []
+
+    def stalling(url, h, b):
+        tried.append(b["model"])
+        now[0] += CALL_BUDGET_SECONDS
+        raise OSError("timed out")
+
+    base = Base()
+    llm = ConfiguredLLM(spec(many, monkeypatch), M, base, post=stalling, clock=lambda: now[0])
+    assert asyncio.run(llm.text("s", [], role="analyst")) == "base"
+    assert len(tried) == 1 and base.calls == 1
+
+
+def test_configured_provider_built_in_poster_gets_the_remaining_budget_as_its_timeout(monkeypatch):
+    import zerkalo.providers as prov
+
+    now, timeouts = [0.0], []
+
+    def fake_request(method, url, headers, body=None, timeout=prov.REQUEST_TIMEOUT):
+        timeouts.append(timeout)
+        now[0] += 280
+        raise OSError("timed out")
+
+    monkeypatch.setattr(prov, "_request", fake_request)
+    many = {**OPENAI, "smart": ["a", "b", "c"]}
+    base = Base()
+    llm = ConfiguredLLM(spec(many, monkeypatch), M, base, clock=lambda: now[0])
+    assert asyncio.run(llm.text("s", [], role="analyst")) == "base"
+    assert timeouts == [prov.REQUEST_TIMEOUT, 30.0] and base.calls == 1

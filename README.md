@@ -163,7 +163,9 @@ account, and every LLM call (`make_llm`) goes to Google first. Models are picked
 automatically from the live model list (cached ~6 h): agents use the fast tier
 (Flash-Lite, Flash, Gemma), analysts the smart tier (Pro, Flash, Gemma), newest stable
 version first. On 429, 403, 404, 5xx, timeouts or a geo-block the model is cooled down and
-the next one is tried, then the existing backend (Claude or open-weight) answers.
+the next one is tried, then the existing backend (Claude or open-weight) answers. One call tries at
+most 8 models and ~5 minutes of request time (queueing behind other calls does not count) before
+it moves on, so an unreachable or stalling endpoint cannot hold a run for hours.
 `GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL` pin a model; `GEMINI_MODELS_JSON` (a JSON list of
 model ids) replaces the built-in list used when the live list can't be fetched; `ZERKALO_LLM` set to another
 backend (`open-weights` or `claude`) wins over Google, `ZERKALO_LLM=google` refuses to start without a
@@ -186,7 +188,7 @@ only one and it serves both roles),
 optional `headers` and `enabled` (`true`/`false`, unquoted). Field names are case-sensitive; an unknown one (e.g. `base_url`) is named in a warning. Entries with a literal key (`apiKey`, auth headers, a key
 in `apiKeyEnv`, `user:password@` in `baseUrl`) are rejected; a bad entry (or a non-`gemini` one with neither `smart` nor `fast`) is skipped with one warning; a `name` given twice (case-insensitive, across both sources) keeps the first entry and warns. Providers fail over
 with the same cool-downs as Google (24 h for a zero-quota 429, `Retry-After` or ~60 s
-otherwise), then the next provider answers. A provider whose `apiKeyEnv` is unset is skipped.
+otherwise) and the same per-call limit, then the next provider answers. A provider whose `apiKeyEnv` is unset is skipped.
 A `gemini` entry uses only its key and `priority`: models come from Google's live list (or the
 `GEMINI_*` settings above), not from `smart` / `fast` / `baseUrl`.
 
