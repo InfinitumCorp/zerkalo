@@ -39,6 +39,7 @@ from .sweep import PARAMS, check_sweep, format_value, parse_values, resolve_audi
 from .sweep import plan as plan_sweep
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
+MAX_PANEL = 20
 
 SCENARIO_TEMPLATE = """# Zerkalo scenario
 name: {name}
@@ -99,6 +100,19 @@ def _seeds(text: str) -> int:
     if v > MAX_SEEDS:
         raise argparse.ArgumentTypeError(f"at most {MAX_SEEDS} seeds")
     return v
+
+
+def _agent_ids(text: str) -> list[int]:
+    """``3`` or ``3,7,12`` (a panel); repeats are asked once."""
+    try:
+        ids = list(dict.fromkeys(int(x) for x in text.split(",") if x.strip()))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an agent id, or a list like 3,7,12") from None
+    if not ids:
+        raise argparse.ArgumentTypeError("needs an agent id")
+    if len(ids) > MAX_PANEL:  # every question is one model call per person
+        raise argparse.ArgumentTypeError(f"at most {MAX_PANEL} agents at once")
+    return ids
 
 
 def _add_seeds_flag(parser: argparse.ArgumentParser) -> None:
@@ -471,7 +485,7 @@ async def cmd_interview(a) -> int:
         return 2
     llm = make_llm(_saved_models(path), a.mock)
     try:
-        agent = load_agent(path, a.agent)
+        people = {i: load_agent(path, i) for i in a.agent}
         # Checked before the prompt opens: a damaged scenario.json would otherwise end the
         # session only after the first question was typed.
         proposition = load_proposition(path)
@@ -482,10 +496,29 @@ async def cmd_interview(a) -> int:
     except KeyError as e:
         print(e.args[0], file=sys.stderr)
         return 2
-    print(f"Interviewing {agent['name']} ({agent['segment']}, stance {agent['stance']:+.2f}). Empty line to quit.")
-    history: list[dict] = []
+    panel = len(people) > 1
+    described = [f"{x['name']} ({x['segment']}, stance {x['stance']:+.2f})" for x in people.values()]
+    if panel:
+        print("Interviewing a panel; everyone answers each question. Empty line to quit.")
+        print("\n".join(f"  #{i} {text}" for i, text in zip(people, described)))
+    else:
+        print(f"Interviewing {described[0]}. Empty line to quit.")
+    # Each person has their own conversation: nobody hears what the others answered.
+    histories: dict[int, list[dict]] = {i: [] for i in people}
     one_shot = a.ask is not None  # `--ask ""` must not fall into the interactive prompt
     questions = [a.ask.strip()] if one_shot else None
+
+    async def answer(i: int, q: str) -> str | ZerkaloLLMError:
+        history = histories[i]
+        history.append({"role": "user", "content": q})
+        try:
+            reply = await ask(path, i, history, llm, people[i], proposition)
+        except ZerkaloLLMError as e:
+            history.pop()  # unanswered: don't leave a dangling user turn in the conversation
+            return e
+        history.append({"role": "assistant", "content": reply})
+        return reply
+
     while True:
         try:
             q = questions.pop(0) if questions else (None if one_shot else input("you › ").strip())
@@ -493,18 +526,19 @@ async def cmd_interview(a) -> int:
             break
         if not q:
             break
-        history.append({"role": "user", "content": q})
-        try:
-            reply = await ask(path, a.agent, history, llm, agent, proposition)
-        except ZerkaloLLMError as e:
-            history.pop()  # unanswered: don't leave a dangling user turn in the conversation
+        replies = await asyncio.gather(*(answer(i, q) for i in people))
+        errors = [r for r in replies if isinstance(r, ZerkaloLLMError)]
+        for (i, agent), reply in zip(people.items(), replies):
+            name = f"{agent['name']} (#{i})" if panel else agent['name'].split()[0].lower()
+            if not isinstance(reply, ZerkaloLLMError):
+                print(f"{name} › {reply}\n")
+            elif panel:
+                print(f"{name}: no answer\n")
+        if errors:
             if one_shot:
-                raise
+                raise errors[0]
             # One rate limit or network blip must not end an interactive interview.
-            print(f"LLM error: {e}\n(ask again, or an empty line to quit)", file=sys.stderr)
-            continue
-        history.append({"role": "assistant", "content": reply})
-        print(f"{agent['name'].split()[0].lower()} › {reply}\n")
+            print(f"LLM error: {errors[0]}\n(ask again, or an empty line to quit)", file=sys.stderr)
         if one_shot:
             break
     return 0
@@ -723,7 +757,8 @@ def main(argv: list[str] | None = None) -> int:
 
     i = sub.add_parser("interview", help="question an agent from a finished run")
     i.add_argument("run")
-    i.add_argument("--agent", type=int, required=True)
+    i.add_argument("--agent", type=_agent_ids, required=True,
+                   help="agent id, or several (3,7,12) to put the same questions to each")
     i.add_argument("--ask", help="ask a single question and exit")
     i.add_argument("--mock", action="store_true")
 
