@@ -1236,3 +1236,31 @@ def test_cli_run_notes_fallbacks_init_twice_compare_nothing_and_ctrl_c(tmp_path,
     monkeypatch.setattr(cli, "cmd_run", interrupted)
     assert main(["run", str(scen), "--mock", "--out", str(tmp_path / "o")]) == 130
     assert "interrupted" in capsys.readouterr().err
+
+
+def test_interview_refuses_overlong_question(tmp_path, monkeypatch, capsys):
+    from zerkalo.interview import MAX_QUESTION
+    assert main(["run", str(EXAMPLE), "--mock", "--rounds", "2", "--out", str(tmp_path)]) == 0
+    out = next(p for p in tmp_path.rglob("summary.json")).parent
+    capsys.readouterr()
+    long_q = "x" * (MAX_QUESTION + 1)
+    assert main(["interview", str(out), "--agent", "0", "--ask", long_q, "--mock"]) == 2
+    assert f"longer than {MAX_QUESTION}" in capsys.readouterr().err
+    # Exactly at the limit is fine.
+    assert main(["interview", str(out), "--agent", "0", "--ask", "y" * MAX_QUESTION, "--mock"]) == 0
+    # Interactive: the long question is refused, the session continues with the next one.
+    sent = []
+    import zerkalo.cli as cli
+    real_ask = cli.ask
+
+    async def spy(path, agent_id, history, llm, agent=None, proposition=None):
+        sent.append(history[-1]["content"])
+        return await real_ask(path, agent_id, history, llm, agent, proposition)
+
+    monkeypatch.setattr(cli, "ask", spy)
+    lines = iter([long_q, "Why?", ""])
+    monkeypatch.setattr("builtins.input", lambda *_: next(lines))
+    capsys.readouterr()
+    assert main(["interview", str(out), "--agent", "0", "--mock"]) == 0
+    assert sent == ["Why?"]
+    assert "ask a shorter one" in capsys.readouterr().err

@@ -58,6 +58,9 @@ def system_for(agent: dict, proposition: str) -> str:
 
 
 MAX_EXCHANGES = 20
+# One question is resent with every later turn (up to MAX_EXCHANGES); a pasted document
+# would be billed again on each of them. Generous for any spoken-style question.
+MAX_QUESTION = 4000
 
 
 def load_proposition(run_path: Path) -> str:

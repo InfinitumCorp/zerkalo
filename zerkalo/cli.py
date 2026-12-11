@@ -13,7 +13,7 @@ from . import __version__
 from .compare import check_labels, compare, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .geo import announce, annotate_saved_run
-from .interview import ask, load_agent, load_proposition
+from .interview import MAX_QUESTION, ask, load_agent, load_proposition
 from .llm import ZerkaloLLMError, make_llm
 from .report import generate
 from .rundata import RunDataError, ensure_dir
@@ -281,6 +281,9 @@ async def cmd_interview(a) -> int:
         # A script passing an empty variable would otherwise "succeed" with no answer at all.
         print("--ask needs a question (omit --ask for an interactive interview)", file=sys.stderr)
         return 2
+    if a.ask is not None and len(a.ask.strip()) > MAX_QUESTION:
+        print(f"--ask question is longer than {MAX_QUESTION} characters", file=sys.stderr)
+        return 2
     if _run_dir_problem(path):
         return 2
     llm = make_llm(_saved_models(path), a.mock)
@@ -307,6 +310,10 @@ async def cmd_interview(a) -> int:
             break
         if not q:
             break
+        if len(q) > MAX_QUESTION:
+            # Every later turn would resend (and bill) it again; refuse it, keep the session.
+            print(f"question is longer than {MAX_QUESTION} characters; ask a shorter one", file=sys.stderr)
+            continue
         history.append({"role": "user", "content": q})
         try:
             reply = await ask(path, a.agent, history, llm, agent, proposition)
