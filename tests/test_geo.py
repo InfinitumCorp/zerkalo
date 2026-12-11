@@ -410,6 +410,22 @@ def test_announce_skips_a_damaged_geo_json(tmp_path, monkeypatch, capsys):
     assert "annotated 1 match(es)" in capsys.readouterr().out
 
 
+def test_announce_drops_control_characters(tmp_path, monkeypatch, capsys):
+    from zerkalo.geo import announce
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    run = tmp_path / "B\x1b]0;x\x07"
+    try:
+        run.mkdir()
+    except OSError:  # Windows refuses control characters in names
+        run = tmp_path / "B"
+        run.mkdir()
+    (run / "geo.json").write_text(json.dumps({"error": "bad \x1b[2J\x9b1mdb\rx"}), encoding="utf-8")
+    announce(tmp_path)
+    err = capsys.readouterr().err
+    assert "bad [2J1mdbx" in err
+    assert not any(c in err for c in "\x1b\x07\x9b\r")
+
+
 def test_settings_file_with_bom_and_tilde_path(monkeypatch, tmp_path):
     from zerkalo.settings import load_settings, settings_path
     monkeypatch.setenv("HOME", str(tmp_path))

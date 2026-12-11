@@ -392,6 +392,11 @@ def _strings(value) -> list[str]:
     return []
 
 
+# C0/C1 control characters (ESC, BEL, CR, CSI ...) except newline and tab: a damaged
+# geo.json must not be able to rewrite the terminal when its error is printed.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
 def announce(out: Path, scenario=None) -> None:
     """Print the annotation summary for a run directory. Silent when the switch is off."""
     if not geo_routing_enabled(scenario):
@@ -411,9 +416,9 @@ def announce(out: Path, scenario=None) -> None:
             continue
         if not isinstance(data, dict):
             continue
-        label = path.parent.name if path.parent != out else ""
+        label = _CONTROL.sub("", path.parent.name) if path.parent != out else ""
         prefix = f"cyber geo-routing ({label}): " if label else "cyber geo-routing: "
         if data.get("error"):
-            print(prefix + str(data["error"]), file=sys.stderr)
+            print(prefix + _CONTROL.sub("", str(data["error"])), file=sys.stderr)
         else:
             print(prefix + f"annotated {len(data.get('matches') or [])} match(es)")
