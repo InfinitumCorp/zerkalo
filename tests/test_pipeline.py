@@ -886,6 +886,33 @@ def test_engagement_on_a_repost_is_credited_to_the_original():
     assert "you like post [0] by Ivan" in c.memory[-2]
 
 
+def test_no_liking_or_reposting_ones_own_post_through_a_repost():
+    from zerkalo.schemas import AgentAction
+    from zerkalo.simulation import Post
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    a, b = sim.agents[:2]
+    posts = [Post(0, 1, a.id, a.name, "post", "mine", 0.5, root=0)]
+    act = lambda kind, tgt, text=None: AgentAction(action=kind, target_post_id=tgt, text=text, new_stance=a.stance, reasoning="")
+    sim._apply(b, act("repost", 0), posts, 2, {})
+    sim._apply(a, act("like", 1), posts, 3, {})
+    sim._apply(a, act("repost", 1), posts, 3, {})
+    assert (posts[0].likes, posts[0].reposts, len(posts)) == (0, 1, 2)
+    sim._apply(a, act("comment", 1, "thanks"), posts, 3, {})  # answering in one's own thread is fine
+    assert posts[0].comments == 1
+
+
+def test_a_fork_of_a_finished_run_starts_from_the_public_as_built():
+    sc = small()
+    base = Simulation(sc, MockLLM())
+    run(base.setup())
+    fresh = run(base.fork(sc.premise).run())
+    run(base.run())  # the base's agents now hold final stances and memory
+    again = run(base.fork(sc.premise).run())
+    assert again.timeline == fresh.timeline and again.summary()["segments"] == fresh.summary()["segments"]
+
+
 def test_llm_feed_shows_a_repost_with_its_originals_counts():
     from zerkalo.simulation import Post
 

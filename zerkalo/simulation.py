@@ -169,6 +169,11 @@ class Simulation:
         # copy.deepcopy for an agent (every field a plain value or a list of strings) at a fraction of
         # its cost, which was ~1/8 of a large public's compare run.
         s.world, s.graph, s.agents = self.world, self.graph, [a.copy() for a in self.agents]
+        for a in s.agents:
+            # Every variant starts from the public as built, even if this simulation has already run:
+            # a fork of a finished run started from its final stances and memory, so its baseline,
+            # segment shifts and biggest movers mixed two runs.
+            a.stance, a.memory = a.initial_stance, []
         return s
 
     # ---------------------------------------------------------------------------
@@ -358,6 +363,10 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
             # instead hid the engagement (top posts and the summary skip reposts) and left an original
             # reposted 32 times down the chain showing 6.
             target = posts[target.parent]
+        if target is not None and target.author == a.id and act.action in ("like", "repost"):
+            # A feed never shows one's own posts, but a followee's repost of one leads back to it
+            # through the redirect above: no liking or reposting oneself (it inflated top posts).
+            target = None
         done = act.action
         if act.action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))
