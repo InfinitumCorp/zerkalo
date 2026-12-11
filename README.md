@@ -123,7 +123,9 @@ zerkalo export runs/<run-dir>
 zerkalo interview runs/<run-dir> --agent 3
 # a focus group: the same question to several people, each in their own conversation (up to 20)
 zerkalo interview runs/<run-dir> --agent 3,7,12 --ask "What would change your mind?"
-# every answer is appended to the run's interviews.jsonl as it arrives (--no-save to skip)
+# every answer is appended to the run's interviews.jsonl as it arrives (--no-save to skip);
+# --continue picks the conversations up again, so each person remembers what they said before
+zerkalo interview runs/<run-dir> --agent 3,7,12 --ask "And if the city paid for it?" --continue
 ```
 
 Each run writes a folder containing `report.html`, `report.md`, `forecast.json` (the analyst's

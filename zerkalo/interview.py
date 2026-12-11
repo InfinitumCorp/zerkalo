@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 
 from .llm import LLM
@@ -83,9 +85,6 @@ def record(run_path: Path, entries: list[dict]) -> Path:
     """Append answered questions to the run's interviews.jsonl. Every answer is a paid model call
     that was otherwise gone once the terminal closed. Appended (one JSON object per line) and
     flushed to disk at once, so a session stopped later keeps everything answered so far."""
-    import json
-    import os
-
     path = Path(run_path) / TRANSCRIPT
     if not entries:
         return path
@@ -101,3 +100,46 @@ def record(run_path: Path, entries: list[dict]) -> Path:
         f.flush()
         os.fsync(f.fileno())
     return path
+
+
+def read_log(run_path: Path) -> tuple[list[dict], list[int]]:
+    """The entries of a run's interviews.jsonl and the numbers of the lines that are not one (a line
+    torn by a crash, a hand edit). Damaged lines are skipped rather than costing the whole log.
+    No file: no entries."""
+    path = Path(run_path) / TRANSCRIPT
+    if not path.exists():
+        return [], []
+    try:
+        lines = path.read_text(encoding="utf-8-sig", errors="replace").split("\n")
+    except OSError as e:
+        raise RunDataError(f"{path} cannot be read: {e.strerror or e}") from e
+    rows, skipped = [], []
+    for n, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (json.JSONDecodeError, RecursionError):
+            row = None
+        if isinstance(row, dict):
+            rows.append(scrub(row))
+        else:
+            skipped.append(n)
+    return rows, skipped
+
+
+def earlier(run_path: Path, agent_ids, mock: bool) -> tuple[dict[int, list[dict]], list[int]]:
+    """Each agent's earlier conversation from interviews.jsonl, oldest first, as the alternating
+    user/assistant turns ``ask`` takes. Mock answers are placeholders: they are only carried on in a
+    mock interview, and a mock interview never carries on a real one. Also returns the damaged lines."""
+    wanted = set(agent_ids)
+    turns: dict[int, list[dict]] = {i: [] for i in agent_ids}
+    rows, skipped = read_log(run_path)
+    for e in rows:
+        i, q, r = e.get("agent"), e.get("question"), e.get("answer")
+        if type(i) is not int or i not in wanted or bool(e.get("mock")) != mock:
+            continue
+        if not (isinstance(q, str) and q.strip() and isinstance(r, str) and r.strip()):
+            continue
+        turns[i] += [{"role": "user", "content": q}, {"role": "assistant", "content": r}]
+    return turns, skipped

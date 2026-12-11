@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 
+from .interview import read_log
 from .rundata import AGENT_KEYS, RunDataError, check_timeline, ensure_dir, read_json, require_keys, write_text_atomic
 from .schemas import scrub
 
@@ -94,23 +95,8 @@ def _posts(run_path: Path):
 def _interviews(run_path: Path, skipped: list[int]):
     """interviews.jsonl is an append-only log that `interview` adds to; a line torn by a crash
     is skipped (its number added to ``skipped``) rather than costing the whole export."""
-    path = run_path / "interviews.jsonl"
-    try:
-        lines = path.read_text(encoding="utf-8-sig", errors="replace").split("\n")
-    except OSError as e:
-        raise RunDataError(f"{path} cannot be read: {e.strerror or e}") from e
-    rows = []
-    for n, line in enumerate(lines, 1):
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except (json.JSONDecodeError, RecursionError):
-            row = None
-        if isinstance(row, dict):
-            rows.append(scrub(row))
-        else:
-            skipped.append(n)
+    rows, bad = read_log(run_path)
+    skipped += bad
     return INTERVIEW_COLUMNS, rows
 
 

@@ -19,7 +19,7 @@ from .estimate import estimate
 from .export import export_run
 from .geo import announce, annotate_saved_run
 from .history import format_runs, list_runs
-from .interview import ask, load_agent, load_proposition, record
+from .interview import ask, earlier, load_agent, load_proposition, record
 from .llm import MockLLM, ZerkaloLLMError, backend_order, make_llm
 from .public import load_public
 from .report import generate
@@ -599,6 +599,16 @@ async def cmd_interview(a) -> int:
         print(f"Interviewing {described[0]}. Empty line to quit.")
     # Each person has their own conversation: nobody hears what the others answered.
     histories: dict[int, list[dict]] = {i: [] for i in people}
+    if a.resume_talk:
+        histories, damaged = earlier(path, list(people), a.mock)
+        if damaged:
+            print(f"note: left out {len(damaged)} damaged line(s) of interviews.jsonl", file=sys.stderr)
+        for i, x in people.items():
+            n = len(histories[i]) // 2
+            who = f"{x['name']} (#{i})" if panel else x["name"]
+            print(f"continuing with {who}: {n} earlier answer{'' if n == 1 else 's'}" if n else
+                  f"no earlier {'mock ' if a.mock else ''}answers from {who} to continue; starting afresh",
+                  file=sys.stderr)
     one_shot = a.ask is not None  # `--ask ""` must not fall into the interactive prompt
     questions = [a.ask.strip()] if one_shot else None
     session = datetime.now().isoformat(timespec="seconds")
@@ -909,6 +919,9 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--mock", action="store_true")
     i.add_argument("--no-save", action="store_true",
                    help="don't add the answers to the run's interviews.jsonl")
+    i.add_argument("--continue", dest="resume_talk", action="store_true",
+                   help="carry on the earlier conversations saved in interviews.jsonl: each person "
+                        "remembers what they were asked and answered before")
 
     ls = sub.add_parser("runs", help="list the runs, comparisons and sweeps in a folder, newest first")
     ls.add_argument("folder", nargs="?", default="runs")

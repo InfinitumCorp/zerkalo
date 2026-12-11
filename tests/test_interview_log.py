@@ -110,3 +110,56 @@ def test_export_needs_no_interviews_file_to_be_readable(run, tmp_path):
     (run / "interviews.jsonl").mkdir()  # a folder where the log should be: not a file, so not exported
     assert main(["export", str(run), "--out", str(tmp_path / "x")]) == 0
     assert sorted(os.listdir(tmp_path / "x")) == ["agents.csv", "posts.csv", "timeline.csv"]
+
+
+def capture(monkeypatch):
+    seen = {}
+
+    async def fake(path, agent_id, history, llm, agent=None, proposition=None):
+        seen[agent_id] = [dict(t) for t in history]
+        return f"answer {len(history) // 2 + 1}"
+
+    monkeypatch.setattr(cli, "ask", fake)
+    return seen
+
+
+def test_continue_carries_on_each_persons_own_conversation(run, monkeypatch, capsys):
+    seen = capture(monkeypatch)
+    assert main(["interview", str(run), "--agent", "1,2", "--ask", "first?"]) == 0
+    assert main(["interview", str(run), "--agent", "2", "--ask", "only you?"]) == 0
+    assert main(["interview", str(run), "--agent", "1,2", "--ask", "now?", "--continue"]) == 0
+    assert [t["content"] for t in seen[1]] == ["first?", "answer 1", "now?"]
+    assert [t["content"] for t in seen[2]] == ["first?", "answer 1", "only you?", "answer 1", "now?"]
+    err = capsys.readouterr().err
+    assert "1 earlier answer\n" in err and "2 earlier answers" in err
+
+
+def test_without_continue_a_new_session_starts_afresh(run, monkeypatch):
+    seen = capture(monkeypatch)
+    assert main(["interview", str(run), "--agent", "1", "--ask", "first?"]) == 0
+    assert main(["interview", str(run), "--agent", "1", "--ask", "again?"]) == 0
+    assert [t["content"] for t in seen[1]] == ["again?"]
+
+
+def test_continue_never_mixes_mock_and_real_answers(run, monkeypatch, capsys):
+    seen = capture(monkeypatch)
+    assert main(["interview", str(run), "--agent", "1", "--ask", "mocked?", "--mock"]) == 0
+    assert main(["interview", str(run), "--agent", "1", "--ask", "real?", "--continue"]) == 0
+    assert [t["content"] for t in seen[1]] == ["real?"]
+    assert "no earlier answers from" in capsys.readouterr().err
+    assert main(["interview", str(run), "--agent", "1", "--ask", "mock again?", "--mock", "--continue"]) == 0
+    assert [t["content"] for t in seen[1]] == ["mocked?", "answer 1", "mock again?"]
+
+
+def test_continue_skips_damaged_and_foreign_lines(run, monkeypatch, capsys):
+    seen = capture(monkeypatch)
+    with open(run / "interviews.jsonl", "w", encoding="utf-8") as f:
+        f.write('{"agent": 1, "question": "kept?", "answer": "yes"}\n'
+                'torn {"agent\n'
+                '{"agent": true, "question": "bool id", "answer": "no"}\n'
+                '{"agent": 1, "question": "", "answer": "no question"}\n'
+                '{"agent": 1, "question": "no answer", "answer": null}\n'
+                '{"agent": 3, "question": "someone else", "answer": "no"}\n')
+    assert main(["interview", str(run), "--agent", "1", "--ask", "next?", "--continue", "--no-save"]) == 0
+    assert [t["content"] for t in seen[1]] == ["kept?", "yes", "next?"]
+    assert "left out 1 damaged line(s)" in capsys.readouterr().err
