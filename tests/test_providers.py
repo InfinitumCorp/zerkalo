@@ -261,9 +261,12 @@ def test_non_finite_or_bool_priority_rejected_and_non_utf8_file_ignored(tmp_path
 def test_claude_schema_mismatch_and_sdk_errors_become_llm_errors():
     import asyncio
 
-    import httpx
     import pytest
     import anthropic
+    try:  # anthropic 2.x builds its errors on httpx2; a fresh install has no plain httpx at all
+        import httpx2 as httpx
+    except ImportError:
+        import httpx
     from pydantic import BaseModel
 
     from zerkalo.config import Models
