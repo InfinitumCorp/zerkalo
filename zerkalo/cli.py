@@ -24,7 +24,7 @@ from .llm import MockLLM, ZerkaloLLMError, backend_order, make_llm
 from .public import load_public
 from .report import generate
 from .resume import is_finished, load_finished
-from .roster import SORTS, format_roster, interview_counts, load_roster, select
+from .roster import SORTS, format_roster, interview_counts, load_roster, roster_rows, select
 from .rundata import RunDataError, ensure_dir
 from .settings import (
     GeoSettingsError,
@@ -725,12 +725,19 @@ def cmd_agents(a) -> int:
     asked = {i: n for i, n in asked.items() if i in known}
     if damaged:
         print(f"note: left out {len(damaged)} damaged line(s) of interviews.jsonl", file=sys.stderr)
-    pool = [x for x in everyone if not asked.get(x["id"])] if a.new else everyone
     try:
-        chosen = select(pool, a.sort, a.segment, a.llm_only, a.limit)
+        # Segment names are matched against everyone, so --new on a fully interviewed segment is
+        # "nobody left", not "no such segment".
+        chosen = select(everyone, a.sort, a.segment, a.llm_only, len(everyone))
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
+    if a.new:
+        chosen = [x for x in chosen if not asked.get(x["id"])]
+    chosen = chosen[:a.limit]
+    if a.json:  # always a list (empty when nobody matches), so a script need not parse prose
+        print(json.dumps(roster_rows(chosen, asked), ensure_ascii=False, indent=2))
+        return 0
     if not chosen:
         print("no agents match" + (" who have not been interviewed yet" if a.new and asked else ""))
         return 0
@@ -950,6 +957,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--segment", help="only this audience segment (name or part of it)")
     g.add_argument("--llm-only", action="store_true", help="only agents with an LLM-written persona")
     g.add_argument("--limit", type=_positive_int, default=15)
+    g.add_argument("--json", action="store_true", help="print the listed agents as JSON, for scripts")
     g.add_argument("--new", action="store_true",
                    help="only people with no saved answers in the run's interviews.jsonl")
 

@@ -124,3 +124,32 @@ def test_agents_without_interviews_keeps_the_plain_list(tmp_path, capsys):
     log(tmp_path, *({"agent": i, "question": "q", "answer": "a"} for i in range(4)))
     assert main(["agents", run, "--new"]) == 0
     assert "no agents match who have not been interviewed yet" in capsys.readouterr().out
+
+
+def test_agents_json_lists_records_for_scripts(tmp_path, capsys):
+    run = write(tmp_path, PEOPLE)
+    log(tmp_path, {"agent": 1, "question": "q", "answer": "a"}, '{"torn')
+    assert main(["agents", run, "--json", "--limit", "2"]) == 0
+    captured = capsys.readouterr()
+    rows = json.loads(captured.out)
+    assert [r["id"] for r in rows] == [1, 2]
+    assert rows[0] == {"id": 1, "name": "P1", "segment": "Parents", "initial_stance": 0.5, "stance": -0.5,
+                       "moved": -1.0, "influence": 0.1, "persona": "crowd", "asked": 1}
+    assert rows[1]["persona"] == "llm" and rows[1]["asked"] == 0
+    assert "damaged line" in captured.err  # notes stay off stdout, so the JSON still parses
+
+    assert main(["agents", run, "--json", "--new", "--segment", "parents"]) == 0
+    assert [r["id"] for r in json.loads(capsys.readouterr().out)] == [2]
+    log(tmp_path, *({"agent": i, "question": "q", "answer": "a"} for i in (1, 2)))
+    assert main(["agents", run, "--json", "--new", "--segment", "parents"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+
+def test_agents_new_on_a_fully_interviewed_segment_is_not_an_unknown_segment(tmp_path, capsys):
+    run = write(tmp_path, PEOPLE)
+    log(tmp_path, *({"agent": i, "question": "q", "answer": "a"} for i in (1, 2)))
+    assert main(["agents", run, "--new", "--segment", "parents"]) == 0
+    captured = capsys.readouterr()
+    assert "no agents match who have not been interviewed yet" in captured.out and "no segment" not in captured.err
+    assert main(["agents", run, "--new", "--segment", "zzz"]) == 2
+    assert "no segment matching" in capsys.readouterr().err

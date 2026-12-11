@@ -61,6 +61,15 @@ def interview_counts(run_path: Path, mock: bool | None = None) -> tuple[dict[int
     return counts, skipped
 
 
+def roster_rows(agents: list[dict], asked: dict[int, int]) -> list[dict]:
+    """The listed agents as plain records, for ``agents --json``: one dict per person, in list order."""
+    return [{"id": a["id"], "name": str(a["name"]), "segment": str(a["segment"]),
+             "initial_stance": a["initial_stance"], "stance": a["stance"],
+             "moved": round(a["stance"] - a["initial_stance"], 6), "influence": a["influence"],
+             "persona": "llm" if a.get("is_llm") else "crowd", "asked": asked.get(a["id"], 0)}
+            for a in agents]
+
+
 def format_roster(agents: list[dict], asked: dict[int, int] | None = None) -> str:
     # Names come from a model: collapse newlines so one person stays on one line.
     clean = lambda v, width: " ".join(str(v).split())[:width]
