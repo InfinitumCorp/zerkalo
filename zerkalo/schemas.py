@@ -17,13 +17,31 @@ _SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 def scrub(v: Any) -> Any:
     """Replace lone UTF-16 surrogates (a JSON "\\ud83d" escape decodes to one) in every string and dict key.
-    They cannot be encoded as UTF-8, so they would crash the next prompt or the saved run files."""
+    They cannot be encoded as UTF-8, so they would crash the next prompt or the saved run files.
+
+    A container seen twice is scrubbed once and shared, as in the input: YAML anchors make
+    shared and even self-referencing lists, and walking every alias as a fresh copy turned a
+    few hundred bytes of nested aliases into a billion-item walk (hours, all memory) and a
+    self-reference (`x: &x [*x]`) into a RecursionError traceback."""
+    return _scrub(v, {})
+
+
+def _scrub(v: Any, seen: dict[int, Any]) -> Any:
     if isinstance(v, str):
         return _SURROGATE.sub("\ufffd", v)
-    if isinstance(v, list):
-        return [scrub(x) for x in v]
-    if isinstance(v, dict):
-        return {scrub(k): scrub(x) for k, x in v.items()}  # keys too: segment names key summary.json
+    if isinstance(v, (list, dict)):
+        if id(v) in seen:
+            return seen[id(v)]
+        if isinstance(v, list):
+            items: list = []
+            seen[id(v)] = items
+            items.extend(_scrub(x, seen) for x in v)
+            return items
+        out: dict = {}
+        seen[id(v)] = out
+        for k, x in v.items():  # keys too: segment names key summary.json
+            out[_scrub(k, seen)] = _scrub(x, seen)
+        return out
     return v
 
 

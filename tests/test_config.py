@@ -252,3 +252,34 @@ def test_yaml_boolean_count_is_a_scenario_error(tmp_path):
     f.write_text("name: x\nproposition: p\nn_agents: '50'\nrounds: 3\n", encoding="utf-8")
     s = load_scenario(f)
     assert (s.n_agents, s.rounds) == (50, 3)
+
+
+def test_yaml_alias_bomb_and_self_reference_load_quickly(tmp_path, capsys):
+    import time
+    from zerkalo.config import ScenarioError, load_scenario
+    from zerkalo.schemas import scrub
+    # Nine levels of ten aliases each = a billion strings if every alias is walked as a copy.
+    levels = ['a0: &a0 ["x\\ud83d","x","x","x","x","x","x","x","x","x"]']
+    levels += [f"a{i}: &a{i} [{','.join([f'*a{i - 1}'] * 10)}]" for i in range(1, 9)]
+    bomb = tmp_path / "bomb.yaml"
+    bomb.write_text("name: bomb\nproposition: test\n" + "\n".join(levels) + "\n", encoding="utf-8")
+    t = time.monotonic()
+    assert load_scenario(bomb).proposition == "test"  # unknown fields only warn
+    assert time.monotonic() - t < 10
+    loop = tmp_path / "loop.yaml"
+    loop.write_text("name: loop\nproposition: test\nx: &x [*x]\n", encoding="utf-8")
+    assert load_scenario(loop).name == "loop"  # was a RecursionError traceback
+    # The same alias bomb in a real field is a clear scenario error, not a hang.
+    seg = tmp_path / "seg.yaml"
+    seg.write_text("name: s\nproposition: test\n" + "\n".join(levels) + "\nsegments: *a8\n", encoding="utf-8")
+    with pytest.raises(ScenarioError):
+        load_scenario(seg)
+    capsys.readouterr()
+    # Sharing and cycles are kept; surrogates are still replaced in every copy.
+    shared = ["\ud83d"]
+    out = scrub({"a": shared, "b": shared})
+    assert out["a"] == ["�"] and out["a"] is out["b"]
+    cyc: list = []
+    cyc.append(cyc)
+    c = scrub(cyc)
+    assert c[0] is c
