@@ -546,3 +546,26 @@ def test_install_names_a_file_in_the_way_of_the_data_folder(tmp_path):
     blocker.write_text("not a folder", encoding="utf-8")
     with pytest.raises(NotADirectoryError, match="a file is in the way"):
         geo_fetch.install_datasets(tmp_path / "lock.json", blocker / "sub")
+
+
+def test_protobuf_fixed_width_fields_are_skipped_and_bad_wire_data_refused():
+    # A fixed32 (wire 5) and a fixed64 (wire 1) field before the entry are skipped, not misread.
+    assert parse_geoip(bytes.fromhex("1d01020304") + bytes.fromhex("110102030405060708") + GEOIP_US).country("10.9.9.9") == "US"
+    for bad, msg in (("1d0102", "fixed32"), ("1101020304", "fixed64"), ("0b", "wire type"), ("02", "field number"),
+                     ("08ffffffffffffffffffff01", "varint")):
+        with pytest.raises(ValueError, match=msg):
+            parse_geoip(bytes.fromhex(bad))
+
+
+def test_random_bytes_only_ever_raise_value_error():
+    """A damaged .dat must surface as the ValueError the loader handles, never an IndexError etc."""
+    import random
+
+    r = random.Random(1)
+    for _ in range(3000):
+        data = bytes(r.randrange(256) for _ in range(r.randint(0, 48)))
+        for parse in (parse_geoip, parse_geosite):
+            try:
+                parse(data)
+            except ValueError:
+                pass
