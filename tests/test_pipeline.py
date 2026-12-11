@@ -222,6 +222,14 @@ def test_seed_file_that_is_a_folder_or_blank_is_named_plainly(tmp_path):
         sc.seed_text()
 
 
+def test_seed_file_name_with_nul_is_a_scenario_error(tmp_path, capsys):
+    # YAML "a\0b" is a legal string; os.stat raised a bare ValueError that escaped as a traceback.
+    (tmp_path / "scenario.yaml").write_text('name: x\nproposition: y\nseed_files: ["a\\0b"]\n', encoding="utf-8")
+    rc = main(["run", str(tmp_path / "scenario.yaml"), "--mock", "--out", str(tmp_path / "out")])
+    assert rc == 2
+    assert "NUL character" in capsys.readouterr().err
+
+
 def test_cli_clean_errors_for_damaged_run_files(tmp_path, capsys):
     run = tmp_path / "run"
     run.mkdir()

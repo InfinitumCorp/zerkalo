@@ -141,6 +141,10 @@ class Scenario(BaseModel):
         parts = []
         total = 0
         for f in self.seed_files:
+            if "\0" in str(f):
+                # os.stat raises a bare ValueError ("embedded null character") for this, which
+                # escaped the CLI as a traceback; YAML's "a\0b" puts one in a file name.
+                raise ScenarioError(f"seed file name contains a NUL character: {str(f)!r}")
             p = (root / f).resolve()
             if not p.is_relative_to(root):
                 raise ScenarioError(f"seed file escapes the scenario directory: {f}")
