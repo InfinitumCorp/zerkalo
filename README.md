@@ -102,11 +102,13 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml --public runs/<run-dir>
 # --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
 zerkalo report runs/<run-dir>
 
-# what have I run? newest first, with each one's result (--limit N; a folder other than runs/ as the argument)
+# what have I run? newest first, with each one's result (--limit N; --json for scripts;
+# a folder other than runs/ as the argument)
 zerkalo runs
 
 # two finished runs side by side: support, exposure, each segment, and (when both used the same
-# public) who ends up supporting it after one message but not the other. --json for the numbers
+# public) who ends up supporting it after one message but not the other. --json for the numbers.
+# Warns when the comparison isn't like for like: different people, rounds, seeds or models
 zerkalo diff runs/<run-a> runs/<run-b>
 
 # who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)
