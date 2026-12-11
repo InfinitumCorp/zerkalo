@@ -617,3 +617,21 @@ def test_configured_provider_built_in_poster_gets_the_remaining_budget_as_its_ti
     llm = ConfiguredLLM(spec(many, monkeypatch), M, base, clock=lambda: now[0])
     assert asyncio.run(llm.text("s", [], role="analyst")) == "base"
     assert timeouts == [prov.REQUEST_TIMEOUT, 30.0] and base.calls == 1
+
+
+def test_auto_model_listing_uses_the_short_listing_timeout(monkeypatch):
+    """The `auto` /models GET runs synchronously on the event loop; with the 300 s request timeout a
+    stalled endpoint froze every concurrent agent call for minutes (again each minute while failing)."""
+    import zerkalo.providers as prov
+    from zerkalo.google_ai import LIST_TIMEOUT, REQUEST_TIMEOUT
+
+    seen = []
+
+    def fake_request(method, url, headers, body=None, timeout=REQUEST_TIMEOUT):
+        seen.append((method, timeout))
+        return {"data": [{"id": "claude-haiku-x"}]}
+
+    monkeypatch.setattr(prov, "_request", fake_request)
+    llm = ConfiguredLLM(spec(ANTH, monkeypatch), M, Base())
+    assert llm.candidates("agent") == ["claude-haiku-x"]
+    assert seen == [("GET", LIST_TIMEOUT)] and LIST_TIMEOUT <= 30

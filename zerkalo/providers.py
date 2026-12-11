@@ -15,8 +15,8 @@ import re
 import time
 from typing import Any
 
-from .google_ai import (_EXCLUDE, BAD_KEY_COOLDOWN, REQUEST_TIMEOUT, GoogleAPIError, budget_left, request_timeout,
-                        strip_thoughts)
+from .google_ai import (_EXCLUDE, BAD_KEY_COOLDOWN, LIST_TIMEOUT, REQUEST_TIMEOUT, GoogleAPIError, budget_left,
+                        request_timeout, strip_thoughts)
 from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, read_capped, urlopen
 
 CACHE_SECONDS = 6 * 3600
@@ -125,7 +125,9 @@ class ConfiguredLLM:
         self.spec, self.models, self.fallback = spec, models, fallback
         self._post = post or (lambda url, h, b, timeout=REQUEST_TIMEOUT: _request("POST", url, h, b, timeout))
         self._timed = post is None  # the built-in poster takes the call's remaining budget as its timeout
-        self._get = get or (lambda url, h: _request("GET", url, h))
+        # The `auto` listing runs on the event loop: with the 300 s request timeout a stalled /models
+        # endpoint froze every concurrent agent call for minutes, again each minute while it failed.
+        self._get = get or (lambda url, h: _request("GET", url, h, timeout=LIST_TIMEOUT))
         self._clock = clock
         self._cool: dict[str, float] = {}
         self._found: tuple[float, list[str]] | None = None

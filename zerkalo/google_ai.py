@@ -240,11 +240,16 @@ class GoogleRouter:
                 self.cool(m, seconds)
 
 
+# A model listing is a small GET made on the event loop (the router is synchronous): a stalled
+# endpoint must hold up every concurrent call for seconds, not for a full request timeout.
+LIST_TIMEOUT = 20.0
+
+
 def _http_get(url: str, headers: dict) -> dict:
     import urllib.request
 
     req = urllib.request.Request(url, headers=headers)
-    with urlopen(req, timeout=20) as res:
+    with urlopen(req, timeout=LIST_TIMEOUT) as res:
         return json.loads(read_capped(res))
 
 

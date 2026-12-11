@@ -182,7 +182,7 @@ Google key (instead of quietly using the paid backend); any other value is refus
 Set `AI_PROVIDERS_JSON` (a JSON array) and/or `AI_PROVIDERS_FILE` (path to such a file). No
 code change. Each entry: `name`, `kind` (`openai` for any OpenAI-compatible host, `anthropic`
 for the Messages API, `gemini`), `baseUrl`, `apiKeyEnv` (the NAME of the env var holding the
-key), `smart` / `fast` (a list tried in order, or `"auto"` to discover via `GET /models`; give
+key), `smart` / `fast` (a list tried in order, or `"auto"` to discover via `GET /models`, cached 6 h, a listing that does not answer within 20 s is retried after a minute; give
 only one and it serves both roles),
 `priority` (a finite number; lower runs first; Google is 10, built-in Claude/open-weight backends come last),
 optional `headers` and `enabled` (`true`/`false`, unquoted). Field names are case-sensitive; an unknown one (e.g. `base_url`) is named in a warning. Entries with a literal key (`apiKey`, auth headers, a key
