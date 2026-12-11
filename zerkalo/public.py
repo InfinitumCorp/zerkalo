@@ -24,6 +24,11 @@ class Public:
     graph_seed: int  # the follow graph is rebuilt from this, so it is the same graph
     proposition: str
 
+    @property
+    def mock(self) -> bool:
+        """World and people written by the offline mock: placeholders, not a public worth paying to simulate."""
+        return self.world.summary.startswith("[mock]")
+
     def check(self, sc: Scenario) -> None:
         """Every audience a premise names must exist among these people."""
         have = {segment_key(a.segment) for a in self.agents}

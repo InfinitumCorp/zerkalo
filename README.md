@@ -55,7 +55,8 @@ zerkalo check examples/weekend-pedestrian/scenario.yaml
 # (with --resume only the missing runs count). Each command ends by saying what it used
 zerkalo run examples/weekend-pedestrian/scenario.yaml --max-calls 150
 
-# offline dry run: no API calls, deterministic synthetic numbers
+# offline dry run: no API calls, deterministic synthetic numbers. The run is marked "mock" in summary.json:
+# its people can't be reused (--public) or its runs resumed for real, and diff warns when mixed with a real one
 zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 
 # real run with Claude (run and compare write under runs/; --out DIR puts them elsewhere)

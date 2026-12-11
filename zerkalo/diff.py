@@ -66,6 +66,10 @@ def _warnings(a: dict, b: dict, shared: bool) -> list[str]:
         out.append(f"The runs lasted different numbers of rounds ({sa['rounds']} and {sb['rounds']}).")
     if sa.get("run_seed") != sb.get("run_seed"):
         out.append("The runs used different random seeds, so small differences may be luck.")
+    if (sa.get("mock") is True) != (sb.get("mock") is True):
+        name = "A" if sa.get("mock") is True else "B"
+        out.append(f"Run {name} was made with --mock and the other was not: its numbers are synthetic, "
+                   "so the difference means nothing.")
     for name, s in (("A", sa), ("B", sb)):
         asked, failed = s.get("llm_decisions"), s.get("llm_failures")
         if isinstance(asked, int) and isinstance(failed, int) and asked and failed * 2 >= asked:

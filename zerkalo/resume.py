@@ -73,7 +73,8 @@ def load_result(sc: Scenario, run_path: Path) -> RunResult:
         raise RunDataError(f"{summary_path} is missing: spread; delete that run's folder to run it again")
     return RunResult(sc, premise, world, agents, posts, timeline, usage=summary.get("usage") or {},
                      failures=summary["llm_failures"], decisions=summary["llm_decisions"],
-                     seed=summary["run_seed"], replicates=replicates, spread=summary.get("spread"))
+                     seed=summary["run_seed"], replicates=replicates, spread=summary.get("spread"),
+                     mock=summary.get("mock") is True)
 
 
 def load_finished(sc: Scenario, folder: Path, planned: list[tuple[str, Premise | None]],

@@ -23,7 +23,7 @@ import networkx as nx
 
 from .config import Premise, Scenario, segment_key
 from .geo import maybe_annotate
-from .llm import LLM, ZerkaloLLMError, premise_strength
+from .llm import LLM, MockLLM, ZerkaloLLMError, premise_strength
 from .network import build_graph
 from .personas import Agent, build_population
 from .public import Public
@@ -101,6 +101,7 @@ class RunResult:
     replicates: list[dict] = field(default_factory=list)  # summaries of the same run on further seeds
     spread: dict | None = None  # how the premise travelled; None for a no-premise baseline
     graph_seed: int | None = None  # what the follow graph was built from, when not the scenario's random_seed
+    mock: bool = False  # made with the offline mock: the numbers are synthetic, whatever they look like
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -145,6 +146,7 @@ class RunResult:
             "llm_decisions": self.decisions,
             "llm_failures": self.failures,
             "usage": self.usage,
+            **({"mock": True} if self.mock else {}),
             **({"spread": self.spread} if self.spread else {}),
             **({"ensemble": self.ensemble()} if self.replicates else {}),
         }
@@ -319,7 +321,7 @@ class Simulation:
         spread = premise_spread(posts, self.agents, exposed, g, pr.stance) if pr else None
         return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures,
                          decisions=decisions_asked, last_error=last_error, seed=seed, spread=spread,
-                         graph_seed=self.graph_seed)
+                         graph_seed=self.graph_seed, mock=isinstance(self.llm, MockLLM))
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post]) -> list[Post]:

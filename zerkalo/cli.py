@@ -18,7 +18,7 @@ from .estimate import estimate
 from .export import export_run
 from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent, load_proposition
-from .llm import ZerkaloLLMError, make_llm
+from .llm import MockLLM, ZerkaloLLMError, make_llm
 from .public import load_public
 from .report import generate
 from .resume import is_finished, load_finished
@@ -211,6 +211,15 @@ def _resume(a, sc, planned, table: str, other: str):
     return path, done, public
 
 
+def _check_same_kind(llm, done, folder: Path) -> None:
+    """A resumed table must not rank synthetic runs against real ones. Called before any model call."""
+    mock = isinstance(llm, MockLLM)
+    if mixed := [label for label, res in done.items() if res.mock != mock]:
+        how, fix = ("without --mock", "drop --mock") if mock else ("with --mock (synthetic numbers)", "add --mock")
+        raise RunDataError(f"cannot resume: {', '.join(mixed)} in {folder} ran {how}, and real and synthetic runs "
+                           f"can't share a table; {fix}, or start a new folder")
+
+
 def _public(a, sc):
     """The public named by --public, loaded and checked before anything is spent or written; else None."""
     if a.public is None:
@@ -224,6 +233,9 @@ def _public(a, sc):
         _compare_hint(path)
         raise RunDataError(f"--public: not found: {e.filename or path}") from e
     public.check(sc)
+    if public.mock and getattr(a, "mock", None) is False:  # `check` has no --mock and spends nothing
+        raise RunDataError(f"--public: {path} was made with --mock, so its people are placeholders; "
+                           "add --mock, or reuse a real run")
     if " ".join(public.proposition.split()) != " ".join(sc.proposition.split()):
         print(f"warning: the reused public took its stances on a different proposition: {public.proposition!r}",
               file=sys.stderr)
@@ -320,6 +332,7 @@ async def cmd_compare(a) -> int:
         if _over_budget(a, estimate(sc, public).remaining(labels, seeds_done, a.seeds, reports)):
             return 2
         llm = make_llm(sc.models, a.mock, sc.random_seed)
+        _check_same_kind(llm, done, out)
     else:
         public = _public(a, sc)
         if _over_budget(a, estimate(sc, public).compare(len(sc.all_premises()), a.seeds, reports=a.report)):
@@ -398,6 +411,7 @@ async def cmd_sweep(a) -> int:
         if _over_budget(a, estimate(sc, public).remaining([label for label, _ in planned], seeds_done, a.seeds)):
             return 2
         llm = make_llm(sc.models, a.mock, sc.random_seed)
+        _check_same_kind(llm, done, out)
     else:
         public = _public(a, sc)
         if _over_budget(a, estimate(sc, public).sweep(len(values), a.seeds)):
@@ -488,6 +502,13 @@ def _saved_models(run_path: Path):
         return Models()
 
 
+def _is_mock_run(run_path: Path) -> bool:
+    try:
+        return json.loads((run_path / "summary.json").read_text(encoding="utf-8-sig"))["mock"] is True
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
 def _saved_scenario_name(run_path: Path) -> str | None:
     try:
         name = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))["name"]
@@ -506,6 +527,9 @@ async def cmd_report(a) -> int:
         # --scenario only adds models/geo context, but a wrong file mislabels the report.
         print(f"warning: --scenario is '{sc.name}' but this run was made from '{saved}'", file=sys.stderr)
     geo_routing_enabled(sc)
+    if not a.mock and _is_mock_run(path):
+        print("warning: this run was made with --mock; its numbers are synthetic, and so is any forecast of them",
+              file=sys.stderr)
     llm = make_llm(sc.models if sc else _saved_models(path), a.mock)
     try:
         fc = await generate(path, llm)
