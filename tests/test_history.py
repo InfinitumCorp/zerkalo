@@ -124,3 +124,29 @@ def test_a_comparison_totals_interviews_across_its_variants(tmp_path):
     assert list_runs(tmp_path)[0]["about"].endswith("support 40% · 2 interviewed in 1 run")
     (comp / "c" / "interviews.jsonl").write_text(json.dumps(one) + "\n", encoding="utf-8")
     assert list_runs(tmp_path)[0]["about"].endswith(" · 3 interviewed in 2 runs")
+
+
+def test_scenario_filter_keeps_only_that_scenarios_runs(tmp_path, capsys):
+    out = tmp_path / "runs"
+    for name in ("Ring road", "Bike lanes"):
+        f = tmp_path / f"{name}.yaml"
+        f.write_text(YAML.replace("name: x", f"name: {name}"), encoding="utf-8")
+        assert main(["run", str(f), "--mock", "--out", str(out)]) == 0
+        assert main(["compare", str(f), "--mock", "--out", str(out)]) == 0
+    (out / "stray").mkdir()  # a folder with no saved scenario is matched on its folder name
+    (out / "stray" / "summary.json").write_text(json.dumps({"final_support": 0.5}), encoding="utf-8")
+
+    entries = list_runs(out)
+    assert {e["scenario"] for e in entries} == {"Ring road", "Bike lanes", None}
+
+    capsys.readouterr()
+    assert main(["runs", str(out), "--scenario", "RING", "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert len(shown) == 2 and {e["kind"] for e in shown} == {"run", "compare"}
+    assert all(e["scenario"] == "Ring road" for e in shown)
+
+    assert main(["runs", str(out), "--scenario", "stray"]) == 0
+    assert "stray" in capsys.readouterr().out
+    assert main(["runs", str(out), "--scenario", "ferry"]) == 0
+    assert "no runs of a scenario matching 'ferry'" in capsys.readouterr().out
+    assert main(["runs", str(out), "--scenario", " "]) == 2

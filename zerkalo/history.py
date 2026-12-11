@@ -35,6 +35,15 @@ def _run(folder: Path) -> dict:
     return {"kind": "run", "about": about, "mock": s.get("mock") is True}
 
 
+def _scenario_name(runs: list[Path]) -> str | None:
+    """The scenario name saved with the first of ``runs`` that has a readable one."""
+    for run in runs:
+        name = (_read(run / "scenario.json") or {}).get("name")
+        if isinstance(name, str):
+            return name
+    return None
+
+
 def _asked(run: Path) -> int:
     """How many people have saved interview answers in one run folder (0 when the log is unreadable)."""
     try:
@@ -84,7 +93,7 @@ def _sweep(folder: Path) -> dict:
 def describe(folder: Path) -> dict | None:
     """What ``folder`` holds, or None when it is not something zerkalo wrote."""
     if (folder / "summary.json").is_file():
-        return _run(folder)
+        return {**_run(folder), "scenario": _scenario_name([folder])}
     inside = _variant_runs(folder)
     if (folder / "sweep.md").is_file():
         entry = _sweep(folder)
@@ -96,7 +105,14 @@ def describe(folder: Path) -> dict | None:
         return None
     entry["about"] += _asked_across(inside)
     entry["mock"] = any((_read(d / "summary.json") or {}).get("mock") is True for d in inside)
+    entry["scenario"] = _scenario_name(inside)
     return entry
+
+
+def matches_scenario(entry: dict, text: str) -> bool:
+    """``runs --scenario``: part of the scenario name, any case; the folder name when the name is unknown."""
+    name = entry.get("scenario")
+    return text.casefold() in (name if isinstance(name, str) else entry["name"]).casefold()
 
 
 def list_runs(base: str | Path) -> list[dict]:

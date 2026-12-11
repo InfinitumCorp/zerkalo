@@ -18,7 +18,7 @@ from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decis
 from .estimate import estimate
 from .export import export_run, export_summary, summary_kind
 from .geo import announce, annotate_saved_run
-from .history import format_runs, list_runs
+from .history import format_runs, list_runs, matches_scenario
 from .interview import ask, earlier, load_agent, load_proposition, record
 from .llm import MockLLM, ZerkaloLLMError, backend_order, make_llm
 from .public import load_public
@@ -699,11 +699,17 @@ def cmd_runs(a) -> int:
               file=sys.stderr)
         return 2
     entries = list_runs(path)
+    if a.scenario is not None:
+        if not a.scenario.strip():
+            print("--scenario needs part of a scenario name", file=sys.stderr)
+            return 2
+        entries = [e for e in entries if matches_scenario(e, a.scenario.strip())]
     if a.json:
         print(json.dumps(entries[:a.limit], ensure_ascii=False, indent=2))
         return 0
     if not entries:
-        print(f"no runs in {path}")
+        print(f"no runs of a scenario matching {a.scenario.strip()!r} in {path}" if a.scenario is not None
+              else f"no runs in {path}")
         return 0
     print(format_runs(entries[:a.limit]))
     if len(entries) > a.limit:
@@ -948,6 +954,7 @@ def main(argv: list[str] | None = None) -> int:
     ls = sub.add_parser("runs", help="list the runs, comparisons and sweeps in a folder, newest first")
     ls.add_argument("folder", nargs="?", default="runs")
     ls.add_argument("--limit", type=_positive_int, default=20)
+    ls.add_argument("--scenario", help="only runs of scenarios whose name contains this (any case)")
     ls.add_argument("--json", action="store_true", help="print the list as JSON, for scripts")
 
     g = sub.add_parser("agents", help="list the people in a finished run, to pick one to interview")

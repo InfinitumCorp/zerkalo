@@ -104,6 +104,7 @@ zerkalo report runs/<run-dir>
 
 # what have I run? newest first, with each one's result and how many people were interviewed
 # (a comparison or sweep totals them over its variant runs; --limit N; --json for scripts; a folder other than runs/ as the argument)
+# --scenario TEXT keeps only runs of scenarios whose name contains TEXT, in any case
 zerkalo runs
 
 # two finished runs side by side: support, exposure, each segment, and (when both used the same
