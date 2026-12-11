@@ -863,6 +863,25 @@ def cmd_check(a) -> int:
         n, n_llm = len(public.agents), sum(x.is_llm for x in public.agents)
     else:
         n, n_llm = sc.n_agents, min(sc.n_llm_agents, sc.n_agents)
+    if a.json:
+        calls = {"run": e.run(a.seeds)}
+        if premises and not labels_problem:
+            calls.update(compare=e.compare(len(premises), a.seeds),
+                         compare_report=e.compare(len(premises), a.seeds, reports=True))
+        if premises:
+            calls.update(sweep_per_value=a.seeds * e.agent_per_run, sweep_once=e.setup + a.seeds * e.agent_per_run)
+        print(json.dumps({
+            "ok": labels_problem is None, "problems": [labels_problem] if labels_problem else [],
+            "scenario": sc.name, "agents": n, "llm_agents": n_llm, "rounds": sc.rounds,
+            "public_reused": bool(public), "seeds": a.seeds,
+            "models": sc.models.model_dump(include={"agent", "agent_effort", "analyst", "analyst_effort"}),
+            "backends": backend_order(), "seed_files": len(sc.seed_files), "seed_chars": seed_chars,
+            "premises": [{"label": p.label, "audience": p.audience} for p in premises],
+            "estimated_calls": calls,
+        }, indent=2, ensure_ascii=False))
+        if labels_problem:
+            print(f"scenario error: `compare` would refuse this: {labels_problem}", file=sys.stderr)
+        return 2 if labels_problem else 0
     print(f"Scenario: {sc.name}")
     print(f"  public     {n:,} agents ({n_llm:,} LLM-driven){' reused' if public else ''}, {sc.rounds} rounds")
     print(f"  models     agent {sc.models.agent} ({sc.models.agent_effort}), "
@@ -968,6 +987,8 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--rounds", type=_rounds)
     _add_seeds_flag(k)
     _add_public_flag(k)
+    k.add_argument("--json", action="store_true",
+                   help="print the checked scenario and the estimates as JSON, for scripts")
 
     rp = sub.add_parser("report", help="(re)write the forecast for a finished run")
     rp.add_argument("run")

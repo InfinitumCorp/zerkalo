@@ -109,3 +109,28 @@ def test_estimate_for_a_reused_public(tmp_path, capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "200 agents (40 LLM-driven) reused" in out
     assert main(["check", str(EXAMPLE), "--public", str(tmp_path / "nowhere")]) == 2
+
+
+def test_check_json_matches_the_text_estimates(tmp_path, capsys, monkeypatch):
+    import json
+
+    monkeypatch.setattr("zerkalo.cli.make_llm", lambda *a, **k: pytest.fail("check must not build a model client"))
+    assert main(["check", str(EXAMPLE), "--seeds", "2"]) == 0
+    text = capsys.readouterr().out
+    assert main(["check", str(EXAMPLE), "--seeds", "2", "--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["ok"] and got["problems"] == [] and got["seeds"] == 2 and not got["public_reused"]
+    assert [p["label"] for p in got["premises"]] == ["A", "B", "C"]
+    c = got["estimated_calls"]
+    assert f"run                ~{c['run']:,}" in text and f"compare            ~{c['compare']:,}" in text
+    assert f"compare --report   ~{c['compare_report']:,}" in text
+    assert f"~{c['sweep_per_value']:,} (plus ~{c['sweep_once']:,} once)" in text
+
+    f = tmp_path / "s.yaml"
+    f.write_text("name: x\nproposition: y\nvariants:\n  - {label: a, text: one}\n  - {label: A, text: two}\n",
+                 encoding="utf-8")
+    assert main(["check", str(f), "--json"]) == 2
+    captured = capsys.readouterr()
+    got = json.loads(captured.out)
+    assert not got["ok"] and "unique" in got["problems"][0] and "compare" not in got["estimated_calls"]
+    assert "unique" in captured.err
