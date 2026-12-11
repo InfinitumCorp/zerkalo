@@ -1177,3 +1177,16 @@ def test_forked_agents_are_independent_copies_equal_to_deepcopy():
         assert a is not b and a.memory is not b.memory and a.values is not b.values and a.media_diet is not b.media_diet
     run(fork.run())
     assert any(b.memory for b in fork.agents) and not any(a.memory for a in base.agents)
+
+
+def test_interview_prompt_is_bounded_for_an_oversized_saved_agent():
+    from zerkalo.interview import system_for
+    base = {"name": "A B", "age": 30, "occupation": "x", "city": "y", "segment": "s", "initial_stance": 0,
+            "stance": 0.5, "bio": "Teacher."}
+    normal = system_for({**base, "memory": [f"round {i}: posted" for i in range(1, 11)]}, "p")
+    assert "- round 1: posted" in normal and "- round 10: posted" in normal and "Teacher." in normal
+    huge = system_for({**base, "bio": "b" * 100_000, "occupation": "o" * 5000,
+                       "memory": [f"line {i} " + "z" * 50_000 for i in range(3000)]}, "p")
+    assert len(huge) < 15_000
+    assert "line 2999" in huge and "line 2989" not in huge  # the last 10 lines are kept
+    assert "None" not in system_for({**base, "bio": None}, "p")

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .llm import LLM
+from .personas import MAX_BIO, MAX_SHORT
 from .rundata import AGENT_KEYS, RunDataError, _is_number, read_json, require_keys
 from .schemas import scrub
 
@@ -28,13 +29,25 @@ def load_agent(run_path: Path, agent_id: int) -> dict:
     raise KeyError(f"no agent {agent_id} in {run_path}{hint}")
 
 
+MEMORY_KEEP, MAX_MEMORY_LINE = 10, 1000
+
+
+def _clip(text, n: int) -> str:
+    text = str(text)
+    return text if len(text) <= n else text[:n].rstrip() + "…"
+
+
 def system_for(agent: dict, proposition: str) -> str:
     mem = agent.get("memory")
     mem = [mem] if isinstance(mem, str) else mem if isinstance(mem, list) else []  # damaged run files
-    memory = "\n".join(f"- {m}" for m in mem) or "- (no notable activity)"
+    # A run keeps the last MEMORY_KEEP lines, each a short sentence; a hand-edited or damaged
+    # agents.json could hold thousands, or a whole document as one line, and every interview
+    # question would resend (and bill) all of it.
+    memory = "\n".join(f"- {_clip(m, MAX_MEMORY_LINE)}" for m in mem[-MEMORY_KEEP:]) or "- (no notable activity)"
+    bio = _clip(agent.get("bio") or "", MAX_BIO)
+    name, age, job, city, seg = (_clip(agent[k], MAX_SHORT) for k in ("name", "age", "occupation", "city", "segment"))
     return (
-        f"You are {agent['name']}, {agent['age']}, {agent['occupation']} from {agent['city']} "
-        f"({agent['segment']}). {agent.get('bio', '')}\n"
+        f"You are {name}, {age}, {job} from {city} ({seg}). {bio}\n"
         f"You have just lived through a public debate about: \"{proposition}\".\n"
         f"Your stance moved from {agent['initial_stance']:+.2f} to {agent['stance']:+.2f} (-1 against … +1 for).\n"
         f"What happened to you during the debate:\n{memory}\n\n"
