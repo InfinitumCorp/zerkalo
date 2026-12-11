@@ -268,7 +268,7 @@ def test_nan_from_model_never_becomes_full_support():
     run(sim.setup())
     a = sim.agents[0]
     before = a.stance
-    sim._apply(a, AgentAction(action="ignore", target_post_id=None, text=None, new_stance=nan, reasoning=""), [], 1, {})
+    sim._apply(a, AgentAction(action="ignore", target_post_id=None, text=None, new_stance=nan, reasoning=""), [], 1)
     assert a.stance == before
     seg = lambda share: Segment(name="s", share=share, description="", baseline_stance=nan, susceptibility=nan)
     w = normalise(WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[], segments=[seg(nan), seg(0.5)]))
@@ -360,7 +360,8 @@ def test_markdown_tables_survive_pipes_and_newlines(tmp_path):
     sc.proposition = "Close the street | on weekends\nfor good"
     sc.premise = Premise(label="P", text="Line one\n\nline | two")
     run(compare(sc, MockLLM(), tmp_path / "cmp"))
-    rows = [l for l in (tmp_path / "cmp" / "comparison.md").read_text(encoding="utf-8").splitlines() if l.startswith("| ")]
+    ranking = (tmp_path / "cmp" / "comparison.md").read_text(encoding="utf-8").split("## By segment")[0]
+    rows = [l for l in ranking.splitlines() if l.startswith("| ")]
     assert len(rows) >= 3 and all(r.replace(r"\|", "").count("|") == 9 for r in rows)
     out = tmp_path / "cmp" / "P"
     assert main(["report", str(out), "--mock"]) == 0
@@ -804,9 +805,9 @@ def test_memory_names_a_post_only_for_actions_on_it():
     run(sim.setup())
     a = sim.agents[0]
     posts = [Post(0, 1, 99, "Ivan", "post", "hello", 0.5)]
-    sim._apply(a, AgentAction(action="post", target_post_id=0, text="mine", new_stance=0.1, reasoning=""), posts, 2, {})
+    sim._apply(a, AgentAction(action="post", target_post_id=0, text="mine", new_stance=0.1, reasoning=""), posts, 2)
     assert "post [0]" not in a.memory[-1] and a.memory[-1].startswith("round 2: you post;")
-    sim._apply(a, AgentAction(action="like", target_post_id=0, text=None, new_stance=0.1, reasoning=""), posts, 2, {})
+    sim._apply(a, AgentAction(action="like", target_post_id=0, text=None, new_stance=0.1, reasoning=""), posts, 2)
     assert "you like post [0] by Ivan" in a.memory[-1]
 
 
@@ -824,10 +825,10 @@ def test_memory_does_not_claim_an_action_that_did_not_happen():
                 AgentAction(action="like", target_post_id=None, text=None, new_stance=0.1, reasoning=""),
                 AgentAction(action="repost", target_post_id=None, text=None, new_stance=0.1, reasoning=""),
                 AgentAction(action="comment", target_post_id=0, text=None, new_stance=0.1, reasoning="")):
-        sim._apply(a, act, posts, 2, {})
+        sim._apply(a, act, posts, 2, set())
     assert a.memory == [] and len(posts) == 1 and posts[0].likes == posts[0].comments == 0
     # A real stance move is still remembered, but as what happened, not as a like.
-    sim._apply(a, AgentAction(action="like", target_post_id=None, text=None, new_stance=0.5, reasoning="r"), posts, 3, {})
+    sim._apply(a, AgentAction(action="like", target_post_id=None, text=None, new_stance=0.5, reasoning="r"), posts, 3, set())
     assert a.memory == ["round 3: you ignore; stance +0.10 → +0.50 (r)"]
 
 
@@ -917,7 +918,7 @@ def test_cli_compare_notes_llm_fallbacks(tmp_path, capsys, monkeypatch):
         encoding="utf-8")
     assert main(["compare", str(tmp_path / "s.yaml"), "--mock", "--out", str(tmp_path / "o")]) == 0
     err = capsys.readouterr().err
-    assert "note: baseline:" in err and "note: a:" in err and "fell back to the rule model" in err
+    assert "WARNING: baseline:" in err and "WARNING: a:" in err and "fell back to the rule model" in err
 
 
 def test_saved_models_read_a_scenario_json_with_bom(tmp_path):

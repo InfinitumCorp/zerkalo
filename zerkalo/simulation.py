@@ -20,19 +20,24 @@ from typing import Callable
 
 import networkx as nx
 
-from .config import Premise, Scenario
+from .config import Premise, Scenario, segment_key
 from .geo import maybe_annotate
 from .llm import LLM, ZerkaloLLMError, premise_strength
 from .network import build_graph
 from .personas import Agent, build_population
+from .public import Public
 from .rundata import ensure_dir, write_text_atomic
 from .schemas import AgentAction, WorldModel, clamp
+from .spread import premise_spread
 from .world import build_world
 
 SOURCE_ID = -1
 SUPPORT, OPPOSE = 0.2, -0.2
 # Prompt asks for 280 characters; leave room for scripts that run long, but never let one post flood every feed.
 MAX_TEXT, MAX_REASONING = 600, 300
+# This many agent decisions failing without one ever succeeding means the model is unreachable or
+# misnamed: carrying on would produce a rule-model run that reads like a forecast.
+DEAD_MODEL_CALLS = 25
 
 AGENT_SYSTEM = (
     "You are role-playing one ordinary member of the public inside Zerkalo, a social simulation used "
@@ -65,6 +70,21 @@ class Post:
 
 
 @dataclass
+class AgentCalls:
+    """Outcome of the agent LLM calls, shared by a simulation and all its forks."""
+    answered: int = 0
+    failed: int = 0
+    last_error: str = ""
+
+    def check(self) -> None:
+        if not self.answered and self.failed >= DEAD_MODEL_CALLS:
+            raise ZerkaloLLMError(
+                f"stopping: all {self.failed} agent decisions so far failed, so the result would come from "
+                f"the rule model alone. Check models.agent and your credentials (or set n_llm_agents: 0 "
+                f"for a rule-only rehearsal). Last error: {self.last_error}")
+
+
+@dataclass
 class RunResult:
     scenario: Scenario
     premise: Premise | None
@@ -74,6 +94,12 @@ class RunResult:
     timeline: list[dict]
     usage: dict = field(default_factory=dict)
     failures: int = 0
+    decisions: int = 0  # agent decisions the LLM was asked for; ``failures`` of them fell back to the rule model
+    last_error: str = ""  # what the latest of those failures said (not saved: it is for the console)
+    seed: int = 0
+    replicates: list[dict] = field(default_factory=list)  # summaries of the same run on further seeds
+    spread: dict | None = None  # how the premise travelled; None for a no-premise baseline
+    graph_seed: int | None = None  # what the follow graph was built from, when not the scenario's random_seed
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -101,6 +127,7 @@ class RunResult:
             "agents": len(self.agents),
             "llm_agents": sum(a.is_llm for a in self.agents),
             "rounds": len(tl) - 1,
+            "run_seed": self.seed,
             "baseline_support": base["support"],
             "final_support": final["support"],
             "final_oppose": final["oppose"],
@@ -114,8 +141,28 @@ class RunResult:
                            "stance": round(p.stance, 2), "engagement": p.engagement} for p in top],
             "biggest_movers": [{"id": a.id, "name": a.name, "segment": a.segment,
                                 "from": round(a.initial_stance, 2), "to": round(a.stance, 2)} for a in movers],
+            "llm_decisions": self.decisions,
             "llm_failures": self.failures,
             "usage": self.usage,
+            **({"spread": self.spread} if self.spread else {}),
+            **({"ensemble": self.ensemble()} if self.replicates else {}),
+        }
+
+    def ensemble(self) -> dict:
+        """Spread of the final outcome over this run and its replays on further seeds."""
+        runs = [{"seed": self.seed, "final_support": self.timeline[-1]["support"],
+                 "final_oppose": self.timeline[-1]["oppose"], "llm_failures": self.failures}]
+        runs += [{"seed": s["run_seed"], **{k: s[k] for k in ("final_support", "final_oppose", "llm_failures")}}
+                 for s in self.replicates]
+        sup = [r["final_support"] for r in runs]
+        return {
+            "seeds": len(runs),
+            "final_support_mean": round(statistics.fmean(sup), 4),
+            "final_support_min": min(sup),
+            "final_support_max": max(sup),
+            "final_support_stdev": round(statistics.stdev(sup), 4) if len(sup) > 1 else 0.0,
+            "final_oppose_mean": round(statistics.fmean(r["final_oppose"] for r in runs), 4),
+            "runs": runs,
         }
 
     # ---- persistence ----------------------------------------------------------
@@ -124,11 +171,20 @@ class RunResult:
         # Each file is swapped in whole: an interrupted save must not leave a truncated summary.json
         # (or agents.json) that `report` and `interview` later refuse as damaged JSON.
         dump = lambda name, obj: write_text_atomic(d / name, json.dumps(obj, ensure_ascii=False, indent=2))
-        dump("scenario.json", json.loads(self.scenario.model_dump_json(exclude={"base_dir", "geo_routing"})))
+        saved = json.loads(self.scenario.model_dump_json(exclude={"base_dir", "geo_routing"}))
+        if self.graph_seed is not None and self.graph_seed != self.scenario.random_seed:
+            saved["graph_seed"] = self.graph_seed  # a reused public keeps its own graph; `--public` needs it back
+        dump("scenario.json", saved)
         dump("world.json", self.world.model_dump())
         dump("agents.json", [a.to_dict() for a in self.agents])
         dump("timeline.json", self.timeline)
-        dump("summary.json", self.summary())
+        summary = self.summary()
+        # Before summary.json, which says whether to look for it: a save over an earlier one (seeds
+        # added on --resume) that is interrupted between the two must stay readable.
+        if self.replicates:
+            first = {k: v for k, v in summary.items() if k != "ensemble"}
+            dump("replicates.json", [first, *self.replicates])
+        dump("summary.json", summary)
         write_text_atomic(d / "posts.jsonl", "".join(json.dumps(_post_dict(p), ensure_ascii=False) + "\n" for p in self.posts))
         maybe_annotate(d, self.scenario, self.posts)
         return d
@@ -145,16 +201,28 @@ class Simulation:
         self.world: WorldModel | None = None
         self.agents: list[Agent] = []
         self.graph: nx.DiGraph | None = None
+        self.graph_seed: int | None = None
         # Tokens the world and persona calls cost; counted in this simulation's own run, not in forks
         # (compare's variants share one setup, which would otherwise be counted once per variant).
         self.setup_usage: dict[str, int] = {}
+        self.calls = AgentCalls()
 
     async def setup(self) -> None:
         before = chain_usage(self.llm)
         self.world = await build_world(self.sc, self.llm)
         self.agents = await build_population(self.sc, self.world, self.llm)
-        self.graph = build_graph(self.agents, self.sc.random_seed)
+        self.graph_seed = self.sc.random_seed
+        self.graph = build_graph(self.agents, self.graph_seed)
         self.setup_usage = {k: v - before.get(k, 0) for k, v in chain_usage(self.llm).items()}
+
+    async def prepare(self, public: "Public | None" = None) -> None:
+        """Build the world and the people, or take over those of an earlier run (no model calls)."""
+        if public is None:
+            await self.setup()
+            return
+        self.world, self.agents = public.world, [a.copy() for a in public.agents]
+        self.graph_seed = public.graph_seed
+        self.graph = build_graph(self.agents, self.graph_seed)
 
     def fork(self, premise: Premise | None) -> "Simulation":
         """Same world, same public, same graph, different premise (for A/B tests)."""
@@ -163,33 +231,44 @@ class Simulation:
         # copy.deepcopy for an agent (every field a plain value or a list of strings) at a fraction of
         # its cost, which was ~1/8 of a large public's compare run.
         s.world, s.graph, s.agents = self.world, self.graph, [a.copy() for a in self.agents]
+        s.graph_seed = self.graph_seed
+        s.calls = self.calls  # a model that has answered for one variant is not dead for the next
         return s
 
     # ---------------------------------------------------------------------------
-    async def run(self, progress: Callable[[dict], None] | None = None) -> RunResult:
+    async def run(self, progress: Callable[[dict], None] | None = None, run_seed: int | None = None) -> RunResult:
+        """run_seed: seed for this run's randomness (who is online, whom the source reaches, the
+        crowd's choices); the scenario's random_seed by default. World, public and graph are not
+        affected by it."""
         if self.world is None:
             await self.setup()
         # This run's tokens (plus its own setup's): compare forks share one LLM, whose counters keep running.
         before = chain_usage(self.llm)
         sc, g = self.sc, self.graph
-        rng = random.Random(sc.random_seed * 7919 + 1)
+        seed = sc.random_seed if run_seed is None else run_seed
+        rng = random.Random(seed * 7919 + 1)
         posts: list[Post] = []
-        by_id = {a.id: a for a in self.agents}
         source_followers: set[int] = set()
         exposed: set[int] = set()
-        failures = 0
+        done: set[tuple[int, str, int]] = set()  # likes and reposts already made: (agent, action, post)
+        failures = decisions_asked = 0
+        last_error = ""
         timeline = [self._snapshot(0, posts, exposed)]
         if progress:
             progress(timeline[-1])
 
         pr = self.premise
         if pr:
-            n = round(pr.reach * len(self.agents))
-            ranked = sorted(self.agents, key=lambda a: a.influence, reverse=True)
+            public = self.agents
+            if pr.audience:  # a targeted source: `reach` is a share of the segments it is aimed at
+                wanted = {segment_key(x) for x in pr.audience}
+                public = [a for a in self.agents if segment_key(a.segment) in wanted]
+            n = round(pr.reach * len(public))
+            ranked = sorted(public, key=lambda a: a.influence, reverse=True)
             top = [a.id for a in ranked[: n // 2]]
             rest = [a.id for a in ranked[n // 2:]]
             # separate stream, so variants keep the same activity/decision randomness (common random numbers)
-            frng = random.Random(sc.random_seed * 31 + 5)
+            frng = random.Random(seed * 31 + 5)
             source_followers = set(top) | set(frng.sample(rest, min(len(rest), n - len(top))))
         strength = premise_strength(pr.text) if pr else 0.0
 
@@ -212,18 +291,25 @@ class Simulation:
             async def decide(a: Agent):
                 feed = feeds[a.id]
                 if a.is_llm:
+                    nonlocal failures, decisions_asked, last_error
+                    decisions_asked += 1
                     try:
-                        return a, self._sanitise(await self._llm_decide(a, feed, pr, strength), feed)
-                    except ZerkaloLLMError:
-                        nonlocal failures
+                        act = await self._llm_decide(a, feed, pr, strength)
+                    except ZerkaloLLMError as e:
                         failures += 1
+                        self.calls.failed += 1
+                        last_error = self.calls.last_error = " ".join(str(e).split())[:300]
+                    else:
+                        self.calls.answered += 1
+                        return a, self._sanitise(act, feed)
                 # Per-agent, per-round stream: a fallback after a failed LLM call runs in network-completion
                 # order, so drawing from the shared rng would make the run irreproducible and shift later rounds.
-                return a, self._rule_decide(a, feed, random.Random(f"{sc.random_seed}:{r}:{a.id}"))
+                return a, self._rule_decide(a, feed, random.Random(f"{seed}:{r}:{a.id}"))
 
             decisions = await asyncio.gather(*(decide(a) for a in active))
+            self.calls.check()
             for a, act in decisions:
-                self._apply(a, act, posts, r, by_id)
+                self._apply(a, act, posts, r, done)
 
             snap = self._snapshot(r, posts, exposed)
             timeline.append(snap)
@@ -232,7 +318,10 @@ class Simulation:
 
         after = chain_usage(self.llm)
         usage = {k: v - before.get(k, 0) + self.setup_usage.get(k, 0) for k, v in after.items()}
-        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures)
+        spread = premise_spread(posts, self.agents, exposed, g, pr.stance) if pr else None
+        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures,
+                         decisions=decisions_asked, last_error=last_error, seed=seed, spread=spread,
+                         graph_seed=self.graph_seed)
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post],
@@ -333,36 +422,55 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
             return _rule_action("post", None, f"I {word} this.", s)
         return _rule_action("ignore", None, None, s)
 
-    def _apply(self, a: Agent, act: AgentAction, posts: list[Post], r: int, by_id: dict[int, Agent]) -> None:
+    def _apply(self, a: Agent, act: AgentAction, posts: list[Post], r: int,
+               done: set[tuple[int, str, int]] | None = None) -> None:
+        """done: the likes and reposts made so far in this run, updated here."""
         old = a.stance
         # A non-finite stance from a model is noise, not a signal: keep the current view.
         a.stance = clamp(act.new_stance) if math.isfinite(act.new_stance) else old
         target = posts[act.target_post_id] if act.target_post_id is not None and 0 <= act.target_post_id < len(posts) else None
-        done = act.action
-        if act.action == "post" and act.text:
+        action = act.action
+        if target and action in ("like", "repost"):
+            # A post stays in feeds for several rounds, but one account likes or shares a message once:
+            # counting every repeat inflated engagement, which decides what trends and what tops the report.
+            original = self._original(target, posts)
+            key = (a.id, action, original.id)
+            if (done is not None and key in done) or (action == "repost" and original.author == a.id):
+                action = "ignore"
+            elif done is not None:
+                done.add(key)
+        if action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))
             posts[-1].root = posts[-1].id
-        elif act.action == "repost" and target:
+        elif action == "repost" and target:
             target.reposts += 1
             root = posts[target.root] if target.root is not None else target
             posts.append(Post(len(posts), r, a.id, a.name, "repost", target.text, target.stance,
                               parent=target.id, root=root.id, premise=target.premise))
-        elif act.action == "comment" and target and act.text:
+        elif action == "comment" and target and act.text:
             target.comments += 1
             posts.append(Post(len(posts), r, a.id, a.name, "comment", act.text, a.stance, parent=target.id,
                               root=target.root))
-        elif act.action == "like" and target:
+        elif action == "like" and target:
             target.likes += 1
         else:
             # Nothing happened (a post with no text, a like/repost/comment whose target was not in
-            # the feed): remembering "you like" would tell the model, and the interview, it did.
-            done = "ignore"
-        if done != "ignore" or abs(a.stance - old) > 0.05:
+            # the feed, or a repeat like/repost): remembering "you like" would tell the model, and the
+            # interview, it did.
+            action = "ignore"
+        if action != "ignore" or abs(a.stance - old) > 0.05:
             # Only actions that act on a post name it: a `post` or `ignore` carrying a stray
             # target_post_id must not be remembered (and replayed to the model) as "you post post [3]".
-            on_target = target is not None and done in ("repost", "comment", "like")
-            what = f"you {done}" + (f" post [{target.id}] by {target.author_name}" if on_target else "")
+            on_target = target is not None and action in ("repost", "comment", "like")
+            what = f"you {action}" + (f" post [{target.id}] by {target.author_name}" if on_target else "")
             a.remember(f"round {r}: {what}; stance {old:+.2f} → {a.stance:+.2f}" + (f" ({act.reasoning})" if act.reasoning else ""))
+
+    @staticmethod
+    def _original(post: Post, posts: list[Post]) -> Post:
+        """The post whose words a repost (or a repost of a repost) carries."""
+        while post.kind == "repost" and post.parent is not None:
+            post = posts[post.parent]
+        return post
 
     def _snapshot(self, r: int, posts: list[Post], exposed: set[int]) -> dict:
         st = [a.stance for a in self.agents]

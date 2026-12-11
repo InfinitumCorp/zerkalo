@@ -27,6 +27,7 @@ Built in-house by Reflexive Control, Moscow.
 | **03 Rehearse the scenario** | `simulation.py` | Each round, agents come online, read a feed (accounts they follow plus trending posts), then post, repost, comment, like or ignore, and their stance shifts. The premise enters through a source account that reaches a set share of the public. LLM agents reason in character; the crowd follows a bounded-confidence opinion model. |
 | **04 Read the forecast** | `report.py` | Metrics (support, opposition, exposure, polarization, tipping round, segment shifts, top posts, biggest movers) are turned by an analyst model into a forecast with drivers, risks and recommended adjustments, in Markdown and HTML. |
 | **Design the outcome** | `compare.py` | A/B tests premise variants against the *same* world, agents, graph and random stream, so any difference in outcome comes from the message alone. |
+| **Find the dose** | `sweep.py` | Varies one setting of a premise (reach, stance, injection round or audience) and reports the response curve against the baseline. |
 | **Interview** | `interview.py` | After a run, question any simulated person about why they think what they think. |
 | **Rank a draft** | `feed_rank.py` | Scores a draft the way X For You does: predicted action probabilities times the published weights. It does not use raw like counts, and it does not change the rehearsal feed. |
 
@@ -48,6 +49,9 @@ server wants a bearer token, set `ZERKALO_OPEN_WEIGHTS_KEY`.
 # scaffold a scenario
 zerkalo init scenarios/my-campaign
 
+# before spending anything: validate the scenario and estimate the model calls (--seeds N, --rounds N)
+zerkalo check examples/weekend-pedestrian/scenario.yaml
+
 # offline dry run: no API calls, deterministic synthetic numbers
 zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 
@@ -57,9 +61,46 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml
 # A/B test every premise in the scenario, plus a no-premise baseline
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run
 
+# compare writes comparison.md (ranking, then which variant moves each segment furthest) and the same
+# numbers, plus each variant's spread, as comparison.json. A compare or sweep that is stopped part-way
+# (Ctrl+C, an LLM or disk error) still writes them for the runs that finished, marked "Incomplete"
+
+# finish it later: finished runs are kept as they are, only the rest are run (no world or persona calls).
+# Also adds a new variant (or sweep value) to a finished one. Premises, rounds, seeds and agent model
+# must match what the kept runs used
+zerkalo compare examples/weekend-pedestrian/scenario.yaml --resume runs/<compare-dir>
+
+# is the difference real or luck? replay on several random seeds (same world and public)
+zerkalo run examples/weekend-pedestrian/scenario.yaml --seeds 5       # mean, range and spread of support
+zerkalo compare examples/weekend-pedestrian/scenario.yaml --seeds 5   # adds each variant's gap to the baseline
+                                                                      # on the same seed, and how often it wins
+
+# how much reach is enough? replay the premise with one setting (reach, stance or inject_round)
+# at each value, against the same public and a no-premise baseline; writes sweep.md and sweep.json
+# (support, opposition, exposure and how many people passed the message on at each value)
+zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param reach --values 0.05,0.1,0.2,0.4
+zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param stance --values -1:1:0.5 --premise B --seeds 3
+# --values takes a list and/or inclusive start:stop:step ranges (at most 50 values); --premise picks
+# which premise to vary (default: the first)
+# who should the message be aimed at? `each` = the whole public, then every segment on its own
+# (or name them: --values "all,Drivers & commuters"). reach stays a share of whoever it is aimed at
+zerkalo sweep examples/weekend-pedestrian/scenario.yaml --param audience --values each
+
+# (check takes --public too, and then counts no setup calls)
+# test another message later against exactly the same people: reuse a finished run's world and public
+# (run, compare and sweep; no world or persona calls; from a compare folder pass one of its variants)
+zerkalo run examples/weekend-pedestrian/scenario.yaml --public runs/<run-dir>
+
 # rewrite the forecast for a finished run (a compare folder: pass one of its variant runs)
 # --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
 zerkalo report runs/<run-dir>
+
+# who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)
+zerkalo agents runs/<run-dir>
+
+# the run as spreadsheets: timeline.csv, agents.csv, posts.csv (into the run folder, or --out DIR).
+# Text that a spreadsheet would run as a formula gets a leading apostrophe.
+zerkalo export runs/<run-dir>
 
 # question an agent from a finished run (--ask for one question instead of a chat)
 zerkalo interview runs/<run-dir> --agent 3
@@ -68,6 +109,11 @@ zerkalo interview runs/<run-dir> --agent 3
 Each run writes a folder containing `report.html`, `report.md`, `forecast.json` (the analyst's
 forecast), `summary.json`, `timeline.json`, `agents.json` (personas, final stance, memory),
 `posts.jsonl` (every post, repost and comment), `world.json` and `scenario.json` (the scenario as run).
+`summary.json → spread` says how the premise travelled: shares, comments and the longest repost chain, the
+top amplifiers and loudest critics (with agent ids for `zerkalo interview`), and per segment the share of
+people who saw it and who passed it on. A no-premise baseline has no `spread`.
+With `--seeds N` the folder describes the first seed; `summary.json → ensemble` holds the spread over
+all seeds and `replicates.json` each seed's full summary.
 
 ## Scenario file
 
@@ -88,6 +134,8 @@ premise:
   stance: 0.8                  # direction it pushes (-1 … +1)
   reach: 0.15                  # share of the public the source reaches directly
   inject_round: 2
+  # audience: [Drivers & commuters]   # aim the source at some segments; reach is then a share of them.
+                                      # Needs `segments`. Omit to reach into the whole public.
 variants: [ … ]                # more premises for `zerkalo compare`
 models:
   agent: claude-opus-5-5
@@ -105,9 +153,12 @@ Each round, roughly `n_llm_agents × active_fraction` agents call the model, plu
 calls per run for the world, personas and report. The procedural crowd costs nothing, so you can
 scale the public with `n_agents` and the depth of reasoning with `n_llm_agents`. Lowering
 `agent_effort`, or pointing `models.agent` at a smaller model such as `claude-haiku-5-5`, cuts the
-cost of large swarms. Calls go through the Anthropic SDK with structured outputs, retries and
+cost of large swarms. `--seeds N` repeats the agent calls N times (the world and personas are built
+once; at most 100 seeds). Calls go through the Anthropic SDK with structured outputs, retries and
 server-side refusal fallbacks. Any agent decision that fails falls back to the rule model and is
-counted in `summary.json → llm_failures`.
+counted in `summary.json → llm_failures` (out of `llm_decisions`); when that is half of them or more,
+the run ends with a warning that says why. If 25 decisions have failed and none has ever succeeded
+(a mistyped `models.agent`, a bad key), the command stops instead of finishing a rule-only run.
 To catch typos before they turn into a huge bill, a scenario is capped at 1,000 `rounds`,
 1,000,000 `n_agents` and 5,000 `n_llm_agents`.
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .schemas import scrub
 
@@ -31,6 +31,11 @@ def _not_bool(v):
     return v
 
 
+def segment_key(name: str) -> str:
+    """How segment names are matched: case and spacing don't matter."""
+    return " ".join(str(name).split()).casefold()
+
+
 class Premise(BaseModel):
     """The message under test, released into the synthetic public."""
 
@@ -43,6 +48,15 @@ class Premise(BaseModel):
     stance: float = Field(0.8, description="Direction the premise pushes: -1 oppose … +1 support")
     reach: float = Field(0.15, description="Share of the public that follows the source at injection")
     inject_round: int = Field(2, ge=1)
+    audience: list[str] = Field(
+        default_factory=list,
+        description="Segments the source is aimed at; `reach` is then a share of them. Empty: the whole public.",
+    )
+
+    @field_validator("audience", mode="before")
+    @classmethod
+    def _one_or_many(cls, v):
+        return [] if v is None else [v] if isinstance(v, str) else v
 
     _text = field_validator("text")(_not_blank)
     _nums = field_validator("stance", "reach", "inject_round", mode="before")(_not_bool)
@@ -135,6 +149,18 @@ class Scenario(BaseModel):
     )(_not_bool)
 
     _proposition = field_validator("proposition")(_not_blank)
+
+    @model_validator(mode="after")
+    def _known_audiences(self):
+        # Only client-defined segments have names known before the (paid) world model is built.
+        known = {segment_key(s.name) for s in self.segments}
+        for p in [*([self.premise] if self.premise else []), *self.variants]:
+            if p.audience and not known:
+                raise ValueError(f"premise {p.label!r} has an audience, so the scenario must list its `segments`")
+            if unknown := [a for a in p.audience if segment_key(a) not in known]:
+                raise ValueError(f"premise {p.label!r}: audience {', '.join(map(repr, unknown))} is not one of "
+                                 f"the segments ({', '.join(s.name for s in self.segments)})")
+        return self
 
     def seed_text(self) -> str:
         root = self.base_dir.resolve()

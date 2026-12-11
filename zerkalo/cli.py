@@ -1,4 +1,4 @@
-"""Command line: zerkalo run | compare | report | interview | init | settings"""
+"""Command line: zerkalo run | compare | sweep | check | report | agents | interview | export | init | settings"""
 
 from __future__ import annotations
 
@@ -10,12 +10,18 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .compare import check_labels, compare, rank
+from .compare import check_labels, compare, plan, rank
 from .config import MAX_ROUNDS, ScenarioError, load_scenario
+from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decisions, total_failures
+from .estimate import estimate
+from .export import export_run
 from .geo import announce, annotate_saved_run
 from .interview import ask, load_agent, load_proposition
 from .llm import ZerkaloLLMError, make_llm
+from .public import load_public
 from .report import generate
+from .resume import is_finished, load_finished
+from .roster import SORTS, format_roster, load_roster, select
 from .rundata import RunDataError, ensure_dir
 from .settings import (
     GeoSettingsError,
@@ -27,6 +33,9 @@ from .settings import (
     settings_path,
 )
 from .simulation import Simulation, run_dir
+from .spread import format_spread
+from .sweep import PARAMS, check_sweep, format_value, parse_values, resolve_audiences, sweep
+from .sweep import plan as plan_sweep
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
 
@@ -84,6 +93,19 @@ def _rounds(text: str) -> int:
     return v
 
 
+def _seeds(text: str) -> int:
+    v = _positive_int(text)
+    if v > MAX_SEEDS:
+        raise argparse.ArgumentTypeError(f"at most {MAX_SEEDS} seeds")
+    return v
+
+
+def _add_seeds_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--seeds", type=_seeds, default=1,
+                        help="replay on N random seeds (same world and public) and report the spread; "
+                             "agent LLM calls grow N-fold")
+
+
 def _progress(snap: dict) -> None:
     print(f"  round {snap['round']:>2}  support {_bar(snap['support'])} {snap['support']:>5.0%}  "
           f"oppose {snap['oppose']:>5.0%}  exposed {snap['exposed']:>5.0%}", flush=True)
@@ -116,6 +138,64 @@ def _check_out(base: str) -> None:
         pass
 
 
+def _add_public_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--public", metavar="RUN_DIR",
+                        help="reuse the world and people of a finished run (no setup calls; the scenario's "
+                             "n_agents, n_llm_agents and segments are not used)")
+
+
+def _add_public_or_resume_flags(parser: argparse.ArgumentParser, table: str) -> None:
+    either = parser.add_mutually_exclusive_group()
+    _add_public_flag(either)
+    either.add_argument("--resume", metavar="FOLDER",
+                        help=f"finish a stopped one: keep the runs already in FOLDER, run the rest, rewrite {table}")
+
+
+def _resume(a, sc, planned, table: str, other: str):
+    """(folder, finished runs, their public) for --resume, checked before anything is spent."""
+    path = Path(a.resume)
+    if not a.resume.strip() or not path.is_dir():
+        raise RunDataError(f"--resume needs a folder, got: {a.resume!r}")
+    if a.out != "runs":
+        raise RunDataError("--resume writes into the folder it resumes; drop --out")
+    if (path / other).is_file() and not (path / table).is_file():
+        raise RunDataError(f"--resume: {path} holds {other}, not {table}; use the command that made it")
+    done, public = load_finished(sc, path, planned, a.seeds)
+    left = [label for label, _ in planned if label not in done]
+    short = [label for label, res in done.items() if len(supports(res)) < a.seeds]
+    kept = [label for label in done if label not in short]
+    todo = [f"running {len(left)} more"] if left else []
+    if short:
+        todo.append(f"adding seeds to {len(short)} ({', '.join(short)})")
+    names = f" ({', '.join(kept)})" if kept else ""
+    print(f"· resuming {path}: keeping {len(kept)} finished run(s){names}, {', '.join(todo) or 'nothing left to run'}")
+    return path, done, public
+
+
+def _public(a, sc):
+    """The public named by --public, loaded and checked before anything is spent or written; else None."""
+    if a.public is None:
+        return None
+    path = Path(a.public)
+    if not a.public.strip() or not path.is_dir():
+        raise RunDataError(f"--public needs a run folder, got: {a.public!r}")
+    try:
+        public = load_public(path)
+    except FileNotFoundError as e:
+        _compare_hint(path)
+        raise RunDataError(f"--public: not found: {e.filename or path}") from e
+    public.check(sc)
+    if " ".join(public.proposition.split()) != " ".join(sc.proposition.split()):
+        print(f"warning: the reused public took its stances on a different proposition: {public.proposition!r}",
+              file=sys.stderr)
+    return public
+
+
+def _populated(public) -> str:
+    n, llm = len(public.agents), sum(x.is_llm for x in public.agents)
+    return f"· reusing a public of {n} agents ({llm} LLM-driven)"
+
+
 async def cmd_run(a) -> int:
     sc = load_scenario(a.scenario)
     if a.rounds:
@@ -125,15 +205,26 @@ async def cmd_run(a) -> int:
         print("warning: this scenario has variants but no premise; `zerkalo run` simulates the baseline "
               "without any premise. Use `zerkalo compare` to test the variants.", file=sys.stderr)
     geo_routing_enabled(sc)
+    public = _public(a, sc)
     _check_out(a.out)
     llm = make_llm(sc.models, a.mock, sc.random_seed)
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Scenario: {sc.name}")
     sim = Simulation(sc, llm)
-    print("· mirroring the world …", flush=True)
-    await sim.setup()
-    print(f"· populated {len(sim.agents)} agents ({sum(x.is_llm for x in sim.agents)} LLM-driven), "
-          f"{sim.graph.number_of_edges()} follow ties\n· rehearsing:")
-    res = await sim.run(progress=_progress)
+    print(_populated(public) if public else "· mirroring the world …", flush=True)
+    await sim.prepare(public)
+    if not public:
+        print(f"· populated {len(sim.agents)} agents ({sum(x.is_llm for x in sim.agents)} LLM-driven), "
+              f"{sim.graph.number_of_edges()} follow ties")
+    print("· rehearsing:")
+
+    def keep_finished_seeds(partial) -> None:
+        saved = partial.save(run_dir(a.out, sc))
+        print(f"stopped early; the run is saved with the {len(supports(partial))} of {a.seeds} seeds that "
+              f"finished: {saved}\nWrite its forecast with: zerkalo report {saved}", file=sys.stderr)
+
+    res = await run_seeds(sim, a.seeds, progress=_progress,
+                          on_seed=lambda seed: print(f"· replaying on seed {seed} …", flush=True),
+                          on_stop=keep_finished_seeds)
     out = res.save(run_dir(a.out, sc))
     announce(out, sc)
     print("· reading the forecast …", flush=True)
@@ -146,9 +237,17 @@ async def cmd_run(a) -> int:
         return 1
     s = res.summary()
     print(f"\n{fc.headline}\nSupport {s['baseline_support']:.0%} → {s['final_support']:.0%} "
-          f"({s['support_delta']:+.0%}) · confidence {fc.confidence}\nReport: {out / 'report.html'}")
-    if res.failures:
-        print(f"note: {res.failures} agent decisions fell back to the rule model after LLM errors", file=sys.stderr)
+          f"({s['support_delta']:+.0%}) · confidence {fc.confidence}")
+    if res.replicates:
+        en = s["ensemble"]
+        print(f"Across {en['seeds']} seeds: support {en['final_support_mean']:.0%} on average, "
+              f"range {en['final_support_min']:.0%}–{en['final_support_max']:.0%}, "
+              f"standard deviation {en['final_support_stdev'] * 100:.1f} points")
+    if res.spread:
+        print(format_spread(res.spread))
+    print(f"Report: {out / 'report.html'}")
+    if note := fallback_note(total_failures(res), total_decisions(res), res.last_error):
+        print(note, file=sys.stderr)
     return 0
 
 
@@ -166,17 +265,25 @@ async def cmd_compare(a) -> int:
         return 2
     _warn_late_premises(sc)
     geo_routing_enabled(sc)
-    _check_out(a.out)
-    llm = make_llm(sc.models, a.mock, sc.random_seed)
-    out = run_dir(a.out, sc, "compare")
     print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Comparing {len(sc.all_premises())} premise(s) + baseline")
+    done = {}
+    unchanged: set[str] = set()  # resumed runs that get no new seeds, so a report of theirs still holds
+    if a.resume is not None:
+        out, done, public = _resume(a, sc, plan(sc), "comparison.md", "sweep.md")
+        unchanged = {label for label, res in done.items() if len(supports(res)) >= a.seeds}
+        llm = make_llm(sc.models, a.mock, sc.random_seed)
+    else:
+        public = _public(a, sc)
+        _check_out(a.out)
+        llm = make_llm(sc.models, a.mock, sc.random_seed)
+        out = run_dir(a.out, sc, "compare")
+        if public:
+            print(_populated(public))
     try:
-        results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True))
+        results = await compare(sc, llm, out, progress=lambda l: print(f"· running {l} …", flush=True), seeds=a.seeds,
+                                public=public, done=done)
     except BaseException:
-        try:  # run_dir claimed the folder up front; leave no empty one behind when nothing was saved
-            out.rmdir()
-        except OSError:
-            pass
+        _after_stop(out, "comparison.md", "comparison")
         raise
     best = rank(sc, results)[0]
     print((out / "comparison.md").read_text(encoding="utf-8"))
@@ -184,6 +291,9 @@ async def cmd_compare(a) -> int:
     if a.report:
         for r in results:
             run_path = out / (r.premise.label if r.premise else "baseline")
+            kept = (r.premise.label if r.premise else "baseline") in unchanged
+            if kept and (run_path / "forecast.json").is_file():
+                continue  # its report was already paid for
             try:
                 await generate(run_path, llm)
             except ZerkaloLLMError as e:  # keep writing the other variants' reports
@@ -192,13 +302,87 @@ async def cmd_compare(a) -> int:
     announce(out, sc)
     print(f"Best: {best.premise.label if best.premise else 'baseline'}  ·  {out}")
     for r in results:  # like `run`: a variant whose agents fell back to the rule model is less comparable
-        if r.failures:
-            print(f"note: {r.premise.label if r.premise else 'baseline'}: {r.failures} agent decisions fell back "
-                  "to the rule model after LLM errors", file=sys.stderr)
+        if note := fallback_note(total_failures(r), total_decisions(r), r.last_error):
+            kind, _, text = note.partition(": ")
+            print(f"{kind}: {r.premise.label if r.premise else 'baseline'}: {text}", file=sys.stderr)
     if failed:
         print("retry the missing report(s) with: " + "; ".join(f"zerkalo report {p}" for p in failed), file=sys.stderr)
         return 1
     return 0
+
+
+def _segment_names(a, sc) -> list[str]:
+    """The segments of the public a sweep will run on: a reused or resumed one has its own."""
+    source = a.public
+    if a.resume is not None and (Path(a.resume) / "baseline" / "agents.json").is_file():
+        source = str(Path(a.resume) / "baseline")
+    if source is not None and Path(source).is_dir():
+        try:
+            return list(dict.fromkeys(x.segment for x in load_public(source).agents))
+        except FileNotFoundError:
+            pass  # --public / --resume say what is wrong with the folder
+    return [s.name for s in sc.segments]
+
+
+async def cmd_sweep(a) -> int:
+    sc = load_scenario(a.scenario)
+    if a.rounds:
+        sc.rounds = a.rounds
+    try:
+        values = parse_values(a.param, a.values)
+        if a.param == "audience":
+            values = resolve_audiences(values, _segment_names(a, sc))
+        premise = check_sweep(sc, a.param, values, a.premise, a.seeds)
+    except ValueError as e:
+        print(f"sweep error: {e}", file=sys.stderr)
+        return 2
+    geo_routing_enabled(sc)
+    print(f"{BANNER}\n{'[MOCK MODE — synthetic numbers] ' if a.mock else ''}Sweeping {a.param} of premise "
+          f"{premise.label!r} over {len(values)} value(s) + baseline")
+    done = {}
+    if a.resume is not None:
+        out, done, public = _resume(a, sc, plan_sweep(sc, a.param, values, a.premise), "sweep.md", "comparison.md")
+        llm = make_llm(sc.models, a.mock, sc.random_seed)
+    else:
+        public = _public(a, sc)
+        _check_out(a.out)
+        llm = make_llm(sc.models, a.mock, sc.random_seed)
+        out = run_dir(a.out, sc, "sweep")
+        if public:
+            print(_populated(public))
+    try:
+        result = await sweep(sc, llm, out, a.param, values, label=a.premise, seeds=a.seeds, public=public, done=done,
+                             progress=lambda l: print(f"· running {l} …", flush=True))
+    except BaseException:
+        _after_stop(out, "sweep.md", "sweep")
+        raise
+    print((out / "sweep.md").read_text(encoding="utf-8"))
+    announce(out, sc)
+    print(f"Best {a.param}: {format_value(result['best_value'])}  ·  {out}")
+    points = result["points"]
+    if note := fallback_note(sum(p["llm_failures"] for p in points), sum(p["llm_decisions"] for p in points)):
+        print(note, file=sys.stderr)
+    return 0
+
+
+def _after_stop(out: Path, table: str, kind: str) -> None:
+    """A compare or sweep was stopped: say where its partial results are, or tidy the empty folder."""
+    resume = f"Finish it later with the same command plus --resume {out} (drop --out/--public)"
+    if (out / table).is_file():
+        print(f"stopped early; the finished runs are summarised in {out / table} (a partial {kind}). {resume}",
+              file=sys.stderr)
+    elif is_finished(out / "baseline"):  # a sweep has nothing to chart with only its baseline, but it is paid for
+        print(f"stopped early; the baseline run is saved. {resume}", file=sys.stderr)
+    else:
+        _discard_if_empty(out)
+
+
+def _discard_if_empty(out: Path) -> None:
+    """run_dir claimed the folder up front; leave no empty one behind when nothing was saved."""
+    try:
+        out.rmdir()
+    except OSError:
+        pass
 
 
 def _run_dir_problem(path: Path) -> bool:
@@ -220,10 +404,11 @@ def _not_found(path: Path, e: FileNotFoundError) -> None:
 
 
 def _compare_hint(path: Path) -> None:
-    """`report`/`interview` take one run folder; a compare folder holds one per variant."""
-    if (path / "comparison.md").is_file():
+    """`report`/`interview` take one run folder; a compare or sweep folder holds one per variant."""
+    kind = "compare" if (path / "comparison.md").is_file() else "sweep" if (path / "sweep.md").is_file() else None
+    if kind:
         subs = sorted(d.name for d in path.iterdir() if (d / "summary.json").is_file())
-        print(f"hint: {path} is a compare folder; pass one of its variant runs: {', '.join(subs) or '(none)'}",
+        print(f"hint: {path} is a {kind} folder; pass one of its variant runs: {', '.join(subs) or '(none)'}",
               file=sys.stderr)
     elif path.is_dir():
         # The --out folder itself (e.g. `runs`): point at its newest run.
@@ -345,6 +530,85 @@ def cmd_settings(a) -> int:
     return 0
 
 
+def cmd_agents(a) -> int:
+    path = Path(a.run)
+    if _run_dir_problem(path):
+        return 2
+    try:
+        everyone = load_roster(path)
+    except FileNotFoundError as e:
+        _not_found(path, e)
+        return 2
+    try:
+        chosen = select(everyone, a.sort, a.segment, a.llm_only, a.limit)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    if not chosen:
+        print("no agents match")
+        return 0
+    print(format_roster(chosen))
+    print(f"\n{len(chosen)} of {len(everyone)} agents. Interview one: zerkalo interview {path} --agent {chosen[0]['id']}")
+    return 0
+
+
+def cmd_export(a) -> int:
+    path = Path(a.run)
+    if _run_dir_problem(path):
+        return 2
+    if a.out is not None and not a.out.strip():  # a blank argument from a script is a mistake
+        print("--out needs a folder name", file=sys.stderr)
+        return 2
+    try:
+        written = export_run(path, a.out)
+    except FileNotFoundError as e:
+        _not_found(path, e)
+        return 2
+    for f in written:
+        print(f)
+    return 0
+
+
+def cmd_check(a) -> int:
+    """Validate a scenario the way a run would, then say what it will cost. No model calls."""
+    sc = load_scenario(a.scenario)
+    if a.rounds:
+        sc.rounds = a.rounds
+    seed_chars = len(sc.seed_text())  # raises for a missing, oversized or non-UTF-8 seed file
+    premises = sc.all_premises()
+    try:
+        check_labels(sc, Path("runs"))
+        labels_problem = None
+    except ValueError as e:
+        labels_problem = str(e)
+    _warn_late_premises(sc)
+    public = _public(a, sc)
+    e = estimate(sc, public)
+    if public:
+        n, n_llm = len(public.agents), sum(x.is_llm for x in public.agents)
+    else:
+        n, n_llm = sc.n_agents, min(sc.n_llm_agents, sc.n_agents)
+    print(f"Scenario: {sc.name}")
+    print(f"  public     {n:,} agents ({n_llm:,} LLM-driven){' reused' if public else ''}, {sc.rounds} rounds")
+    print(f"  models     agent {sc.models.agent} ({sc.models.agent_effort}), "
+          f"analyst {sc.models.analyst} ({sc.models.analyst_effort})")
+    print(f"  seed text  {len(sc.seed_files)} file(s), {seed_chars:,} characters")
+    named = [p.label + (f" (to {', '.join(p.audience)})" if p.audience else "") for p in premises]
+    print(f"  premises   {', '.join(named) or '(none: only a baseline can be run)'}")
+    note = f" on {a.seeds} seeds" if a.seeds > 1 else ""
+    print(f"Estimated model calls{note}:")
+    print(f"  run                ~{e.run(a.seeds):,}")
+    if premises and not labels_problem:
+        print(f"  compare            ~{e.compare(len(premises), a.seeds):,}")
+        print(f"  compare --report   ~{e.compare(len(premises), a.seeds, reports=True):,}")
+    if premises:
+        print(f"  sweep, per value   ~{a.seeds * e.agent_per_run:,} (plus ~{e.setup + a.seeds * e.agent_per_run:,} once)")
+    if labels_problem:
+        print(f"scenario error: `compare` would refuse this: {labels_problem}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def cmd_init(a) -> int:
     if not a.dir.strip():  # Path("") is the current folder: a blank argument from a script is a mistake
         print("init needs a folder name", file=sys.stderr)
@@ -365,6 +629,18 @@ def cmd_init(a) -> int:
     return 0
 
 
+def _attach_negative_values(argv: list[str]) -> list[str]:
+    """`--values -0.5,0.5` as `--values=-0.5,0.5`: argparse reads a list starting with a minus
+    sign as an unknown option and reports that --values got no argument."""
+    out: list[str] = []
+    for arg in argv:
+        if out and out[-1] == "--values" and arg[:1] == "-" and arg[1:2] in set("0123456789."):
+            out[-1] = f"--values={arg}"
+        else:
+            out.append(arg)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # Windows consoles (e.g. cp1251) can't print the bars/Cyrillic otherwise
         if hasattr(stream, "reconfigure"):
@@ -378,6 +654,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", default="runs")
     r.add_argument("--rounds", type=_rounds)
     r.add_argument("--mock", action="store_true", help="offline deterministic LLM (no API calls, synthetic numbers)")
+    _add_seeds_flag(r)
+    _add_public_flag(r)
     _add_geo_flag(r)
 
     c = sub.add_parser("compare", help="A/B test premise variants on the same public")
@@ -386,7 +664,29 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--rounds", type=_rounds)
     c.add_argument("--report", action="store_true", help="also write a full report per variant")
     c.add_argument("--mock", action="store_true")
+    _add_seeds_flag(c)
+    _add_public_or_resume_flags(c, "comparison.md")
     _add_geo_flag(c)
+
+    w = sub.add_parser("sweep", help="vary one setting of a premise and chart the outcome")
+    w.add_argument("scenario")
+    w.add_argument("--param", required=True, choices=PARAMS)
+    w.add_argument("--values", required=True,
+                   help="comma-separated values and/or start:stop:step ranges, e.g. 0.05,0.1,0.2 or 0:0.4:0.1; "
+                        "for audience: segment names, all, or each (all, then every segment)")
+    w.add_argument("--premise", help="label of the premise to vary (default: the scenario's first)")
+    w.add_argument("--out", default="runs")
+    w.add_argument("--rounds", type=_rounds)
+    w.add_argument("--mock", action="store_true")
+    _add_seeds_flag(w)
+    _add_public_or_resume_flags(w, "sweep.md")
+    _add_geo_flag(w)
+
+    k = sub.add_parser("check", help="validate a scenario and estimate its model calls (spends nothing)")
+    k.add_argument("scenario")
+    k.add_argument("--rounds", type=_rounds)
+    _add_seeds_flag(k)
+    _add_public_flag(k)
 
     rp = sub.add_parser("report", help="(re)write the forecast for a finished run")
     rp.add_argument("run")
@@ -408,18 +708,38 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--ask", help="ask a single question and exit")
     i.add_argument("--mock", action="store_true")
 
+    g = sub.add_parser("agents", help="list the people in a finished run, to pick one to interview")
+    g.add_argument("run")
+    g.add_argument("--sort", choices=SORTS, default="moved",
+                   help="moved: biggest change of stance (default); influence; support; oppose")
+    g.add_argument("--segment", help="only this audience segment (name or part of it)")
+    g.add_argument("--llm-only", action="store_true", help="only agents with an LLM-written persona")
+    g.add_argument("--limit", type=_positive_int, default=15)
+
+    x = sub.add_parser("export", help="write a finished run as CSV files (timeline, agents, posts)")
+    x.add_argument("run")
+    x.add_argument("--out", help="folder for the CSV files (default: the run folder)")
+
     n = sub.add_parser("init", help="scaffold a scenario folder")
     n.add_argument("dir")
 
-    a = p.parse_args(argv)
+    a = p.parse_args(_attach_negative_values(sys.argv[1:] if argv is None else argv))
     if a.cmd != "settings":
         set_cli_geo_override(getattr(a, "geo_routing", None))
     try:
         if a.cmd == "init":
             return cmd_init(a)
+        if a.cmd == "check":
+            return cmd_check(a)
+        if a.cmd == "agents":
+            return cmd_agents(a)
+        if a.cmd == "export":
+            return cmd_export(a)
         if a.cmd == "settings":
             return cmd_settings(a)
-        return asyncio.run({"run": cmd_run, "compare": cmd_compare, "report": cmd_report, "interview": cmd_interview}[a.cmd](a))
+        commands = {"run": cmd_run, "compare": cmd_compare, "sweep": cmd_sweep, "report": cmd_report,
+                    "interview": cmd_interview}
+        return asyncio.run(commands[a.cmd](a))
     except ZerkaloLLMError as e:
         print(f"LLM error: {e}", file=sys.stderr)
         return 1

@@ -34,6 +34,8 @@ DEFAULT_COOLDOWN = 60.0
 BAD_KEY_COOLDOWN = 3600.0
 GEO_COOLDOWN = 3600.0
 NO_QUOTA_COOLDOWN = 24 * 3600.0
+# Answers that will be the same for the next request too: bad key, no such model, out of quota.
+REJECTED = frozenset({401, 403, 404, 429})
 # Models that list but must never be chosen for chat.
 _EXCLUDE = re.compile(
     r"embed|tts|image|imagen|nano-banana|lyria|omni|transcribe|audio|live|robotics|computer-use"
@@ -176,6 +178,7 @@ class GoogleRouter:
         self._clock = clock
         self._cache: tuple[float, list[dict]] | None = None
         self._cool: dict[str, float] = {}
+        self._rejected: dict[str, float] = {}
 
     def candidates(self, tier: str) -> list[str]:
         # Stripped like the keys: a pasted trailing newline would pin a model id that never exists.
@@ -218,10 +221,18 @@ class GoogleRouter:
     def cool(self, model: str, seconds: float) -> None:
         self._cool[model] = self._clock() + seconds
 
+    def reject(self, model: str, seconds: float) -> None:
+        """Cool a model the API turned down, so calls already waiting their turn skip it too."""
+        self.cool(model, seconds)
+        self._rejected[model] = self._cool[model]
+
+    def rejected(self, model: str) -> bool:
+        return self._rejected.get(model, 0) > self._clock()
+
     def cool_all(self, seconds: float) -> None:
         for fam in ("fast", "smart"):
             for m in self.candidates(fam):
-                self.cool(m, seconds)
+                self.reject(m, seconds)
 
 
 def _http_get(url: str, headers: dict) -> dict:
@@ -279,6 +290,10 @@ class GoogleLLM:
                 body["response_format"] = response_format
             try:
                 async with self.sem:
+                    # The list was taken before waiting for a slot; an earlier call may have been
+                    # turned down since, and every queued agent would repeat that request.
+                    if self.router.rejected(model):
+                        continue
                     out = await asyncio.to_thread(self._post, CHAT_URL, headers, body)
                 if isinstance(out, dict):
                     self.usage.add(_usage(out))  # spent even if the answer is unusable
@@ -291,7 +306,8 @@ class GoogleLLM:
                     self.router.cool_all(GEO_COOLDOWN)
                     return None
                 # A rejected key (401/403) will not fix itself in a minute: bench for an hour, as providers.py does.
-                self.router.cool(model, BAD_KEY_COOLDOWN if e.status in (401, 403) else e.cooldown)
+                bench = self.router.reject if e.status in REJECTED else self.router.cool
+                bench(model, BAD_KEY_COOLDOWN if e.status in (401, 403) else e.cooldown)
             except Exception:  # noqa: BLE001 - timeout / transport: next model
                 self.router.cool(model, DEFAULT_COOLDOWN)
         return None
