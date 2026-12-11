@@ -102,6 +102,7 @@ class RunResult:
     graph_seed: int | None = None  # what the follow graph was built from, when not the scenario's random_seed
     mock: bool = False  # made with the offline mock: the numbers are synthetic, whatever they look like
     answered_by: dict[str, int] = field(default_factory=dict)  # model calls per backend, like ``usage``
+    planned_rounds: int | None = None  # set when the run was stopped: ``timeline`` holds fewer rounds than this
 
     # ---- analysis -------------------------------------------------------------
     def summary(self) -> dict:
@@ -147,6 +148,7 @@ class RunResult:
             "llm_failures": self.failures,
             "usage": self.usage,
             **({"mock": True} if self.mock else {}),
+            **({"stopped_early": {"planned_rounds": self.planned_rounds}} if self.planned_rounds else {}),
             **({"answered_by": self.answered_by} if self.answered_by else {}),
             **({"spread": self.spread} if self.spread else {}),
             **({"ensemble": self.ensemble()} if self.replicates else {}),
@@ -245,8 +247,12 @@ class Simulation:
         return s
 
     # ---------------------------------------------------------------------------
-    async def run(self, progress: Callable[[dict], None] | None = None, run_seed: int | None = None) -> RunResult:
-        """run_seed: seed for this run's randomness (who is online, whom the source reaches, the
+    async def run(self, progress: Callable[[dict], None] | None = None, run_seed: int | None = None,
+                  on_stop: Callable[[RunResult], None] | None = None) -> RunResult:
+        """on_stop: called with the rounds that did finish when a later one is stopped (Ctrl+C, an
+        error), so that paid-for rounds can be saved. Not called before the first round finishes.
+
+        run_seed: seed for this run's randomness (who is online, whom the source reaches, the
         crowd's choices); the scenario's random_seed by default. World, public and graph are not
         affected by it."""
         if self.world is None:
@@ -281,7 +287,21 @@ class Simulation:
             source_followers = set(top) | set(frng.sample(rest, min(len(rest), n - len(top))))
         strength = premise_strength(pr.text) if pr else 0.0
 
+        def result(posts: list[Post], exposed: set[int], failed: int, asked: int,
+                   planned: int | None = None) -> RunResult:
+            after = chain_usage(self.llm)
+            usage = {k: v - before.get(k, 0) + self.setup_usage.get(k, 0) for k, v in after.items()}
+            answered = {k: v - answers.get(k, 0) + self.setup_answers.get(k, 0)
+                        for k, v in chain_answers(self.llm).items()}
+            spread = premise_spread(posts, self.agents, exposed, g, pr.stance) if pr else None
+            return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failed,
+                             decisions=asked, last_error=last_error, seed=seed, spread=spread,
+                             graph_seed=self.graph_seed, mock=isinstance(self.llm, MockLLM),
+                             answered_by={k: v for k, v in answered.items() if v}, planned_rounds=planned)
+
         for r in range(1, sc.rounds + 1):
+            # What the finished rounds left behind, in case this one is stopped part-way.
+            kept = (len(posts), set(exposed), failures, decisions_asked)
             if pr and r == pr.inject_round:
                 posts.append(Post(id=len(posts), round=r, author=SOURCE_ID, author_name=pr.source, kind="premise",
                                   text=pr.text, stance=pr.stance, root=len(posts), premise=True))
@@ -315,7 +335,16 @@ class Simulation:
                 # order, so drawing from the shared rng would make the run irreproducible and shift later rounds.
                 return a, self._rule_decide(a, feed, random.Random(f"{seed}:{r}:{a.id}"))
 
-            decisions = await asyncio.gather(*(decide(a) for a in active))
+            try:
+                decisions = await asyncio.gather(*(decide(a) for a in active))
+            except BaseException:  # includes Ctrl+C. Nothing of this round has been applied to anyone yet
+                if on_stop and r > 1:
+                    n_posts, seen, failed, asked = kept
+                    try:
+                        on_stop(result(posts[:n_posts], seen, failed, asked, planned=sc.rounds))
+                    except OSError:
+                        pass  # the error that stopped the run is the one to report
+                raise
             self.calls.check()
             for a, act in decisions:
                 self._apply(a, act, posts, r, done)
@@ -325,15 +354,7 @@ class Simulation:
             if progress:
                 progress(snap)
 
-        after = chain_usage(self.llm)
-        usage = {k: v - before.get(k, 0) + self.setup_usage.get(k, 0) for k, v in after.items()}
-        answered = {k: v - answers.get(k, 0) + self.setup_answers.get(k, 0)
-                    for k, v in chain_answers(self.llm).items()}
-        spread = premise_spread(posts, self.agents, exposed, g, pr.stance) if pr else None
-        return RunResult(self.sc, pr, self.world, self.agents, posts, timeline, usage=usage, failures=failures,
-                         decisions=decisions_asked, last_error=last_error, seed=seed, spread=spread,
-                         graph_seed=self.graph_seed, mock=isinstance(self.llm, MockLLM),
-                         answered_by={k: v for k, v in answered.items() if v})
+        return result(posts, exposed, failures, decisions_asked)
 
     # ---------------------------------------------------------------------------
     def _feed(self, a: Agent, recent: list[Post], src: set[int], g: nx.DiGraph, hot: list[Post],
@@ -451,6 +472,11 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
                 action = "ignore"
             elif done is not None:
                 done.add(key)
+        # An action with nothing to act on (a repost of a post outside the feed, a comment with no words)
+        # did not happen; remembering it as done would tell the agent it did something it never did.
+        if (action == "post" and not act.text) or (action in ("repost", "like") and not target) \
+                or (action == "comment" and not (target and act.text)):
+            action = "ignore"
         if action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))
             posts[-1].root = posts[-1].id

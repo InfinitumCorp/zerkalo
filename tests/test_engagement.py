@@ -70,3 +70,17 @@ def test_whole_run_never_repeats_a_share():
         if p.kind == "repost":
             shared.append((p.author, Simulation._original(p, res.posts).id))
     assert shared and len(shared) == len(set(shared))
+
+
+def test_an_action_with_nothing_to_act_on_is_not_remembered_as_done():
+    sim = _setup()
+    a = sim.agents[0]
+    a.stance = 0.0
+    posts: list = []
+    sim._apply(a, AgentAction(action="repost", target_post_id=None, text=None, new_stance=0.0, reasoning=""), posts, 2, set())
+    sim._apply(a, AgentAction(action="comment", target_post_id=None, text="hi", new_stance=0.0, reasoning=""), posts, 2, set())
+    sim._apply(a, AgentAction(action="post", target_post_id=None, text=None, new_stance=0.0, reasoning=""), posts, 2, set())
+    assert posts == [] and a.memory == []
+    # the same slips with a stance move are remembered as what they were: nothing done
+    sim._apply(a, AgentAction(action="repost", target_post_id=None, text=None, new_stance=0.3, reasoning=""), posts, 3, set())
+    assert a.memory == ["round 3: you ignore; stance +0.00 → +0.30"]

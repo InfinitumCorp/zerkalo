@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .report import md_cell, one_line
-from .rundata import check_summary, check_timeline, read_json
+from .rundata import RunDataError, check_summary, check_timeline, read_json
 from .roster import load_roster
 from .schemas import scrub
 from .simulation import SUPPORT
@@ -27,7 +27,48 @@ def load_run(run_path: Path) -> dict:
     timeline_path = run_path / "timeline.json"
     timeline = scrub(read_json(timeline_path, list))
     check_timeline(timeline, str(timeline_path))
-    return {"path": str(run_path), "summary": summary, "timeline": timeline, "agents": scrub(load_roster(run_path))}
+    return {"path": str(run_path), "summary": summary, "timeline": timeline, "agents": scrub(load_roster(run_path)),
+            "agent_model": _agent_model(run_path)}
+
+
+def _agent_model(run_path: Path) -> str | None:
+    """The model the run's scenario named for its agents; None when scenario.json cannot say."""
+    try:
+        models = read_json(run_path / "scenario.json", dict).get("models")
+    except (OSError, RunDataError):
+        return None
+    name = models.get("agent") if isinstance(models, dict) else None
+    return scrub(name) if isinstance(name, str) else None
+
+
+def _backend(summary: dict) -> str | None:
+    """Who answered most of a run's model calls; None for runs saved before that was recorded."""
+    counts = summary.get("answered_by")
+    if not isinstance(counts, dict):
+        return None
+    counts = {k: v for k, v in counts.items() if _number(v) and v > 0}
+    return max(counts, key=counts.get) if counts else None
+
+
+def _model_warning(a: dict, b: dict) -> str | None:
+    """Two models read the same message differently, so a change of model looks like a change of effect."""
+    sa, sb = a["summary"], b["summary"]
+    # Rule-only runs ask no model for decisions, and a mock run is already warned about.
+    if any(s.get("llm_agents") == 0 or s.get("mock") is True for s in (sa, sb)):
+        return None
+    who = [_backend(sa), _backend(sb)]
+    if all(who) and who[0] != who[1]:
+        return (f"The runs were answered by different model backends (A: {one_line(who[0])}, "
+                f"B: {one_line(who[1])}), so part of the difference may be the model, not the message.")
+    # The scenario's model name is what ran only on Claude or the open-weights server; Google and
+    # configured providers pick their own.
+    if any(w not in (None, "claude", "open-weights") for w in who):
+        return None
+    x, y = a.get("agent_model"), b.get("agent_model")
+    if x and y and x != y:
+        return (f"The runs used different agent models (A: {one_line(x)}, B: {one_line(y)}), so part of the "
+                "difference may be the model, not the message.")
+    return None
 
 
 def same_public(a: list[dict], b: list[dict]) -> bool:
@@ -66,11 +107,15 @@ def _warnings(a: dict, b: dict, shared: bool) -> list[str]:
         out.append(f"The runs lasted different numbers of rounds ({sa['rounds']} and {sb['rounds']}).")
     if sa.get("run_seed") != sb.get("run_seed"):
         out.append("The runs used different random seeds, so small differences may be luck.")
+    if warning := _model_warning(a, b):
+        out.append(warning)
     if (sa.get("mock") is True) != (sb.get("mock") is True):
         name = "A" if sa.get("mock") is True else "B"
         out.append(f"Run {name} was made with --mock and the other was not: its numbers are synthetic, "
                    "so the difference means nothing.")
     for name, s in (("A", sa), ("B", sb)):
+        if isinstance(s.get("stopped_early"), dict):
+            out.append(f"Run {name} was stopped early, so its numbers are not where it would have ended.")
         asked, failed = s.get("llm_decisions"), s.get("llm_failures")
         if isinstance(asked, int) and isinstance(failed, int) and asked and failed * 2 >= asked:
             out.append(f"Run {name} mostly reflects the rule model: {failed} of {asked} LLM decisions failed.")

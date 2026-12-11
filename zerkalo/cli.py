@@ -21,7 +21,7 @@ from .export import export_run
 from .geo import announce, annotate_saved_run
 from .history import format_runs, list_runs
 from .interview import ask, load_agent, load_proposition
-from .llm import MockLLM, ZerkaloLLMError, make_llm
+from .llm import MockLLM, ZerkaloLLMError, backend_order, make_llm
 from .public import load_public
 from .report import generate
 from .resume import is_finished, load_finished
@@ -282,9 +282,18 @@ async def cmd_run(a) -> int:
         print(f"stopped early; the run is saved with the {len(supports(partial))} of {a.seeds} seeds that "
               f"finished: {saved}\nWrite its forecast with: zerkalo report {saved}", file=sys.stderr)
 
+    def keep_finished_rounds(partial) -> None:
+        saved = partial.save(run_dir(a.out, sc))
+        done = len(partial.timeline) - 1
+        unseen = ""
+        if partial.premise and partial.premise.inject_round > done:
+            unseen = f" The premise (round {partial.premise.inject_round}) had not been released yet."
+        print(f"stopped early; the {done} of {partial.planned_rounds} rounds that finished are saved: {saved}"
+              f"{unseen}\nWrite their forecast with: zerkalo report {saved}", file=sys.stderr)
+
     res = await run_seeds(sim, a.seeds, progress=_progress,
                           on_seed=lambda seed: print(f"· replaying on seed {seed} …", flush=True),
-                          on_stop=keep_finished_seeds)
+                          on_stop=keep_finished_seeds, on_stop_early=keep_finished_rounds)
     out = res.save(run_dir(a.out, sc))
     announce(out, sc)
     print("· reading the forecast …", flush=True)
@@ -516,6 +525,15 @@ def _is_mock_run(run_path: Path) -> bool:
         return False
 
 
+def _stopped_early(run_path: Path) -> int | None:
+    """The rounds a stopped run was meant to last; None for a complete (or unreadable) one."""
+    try:
+        s = json.loads((run_path / "summary.json").read_text(encoding="utf-8-sig"))
+        return int(s["stopped_early"]["planned_rounds"])
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        return None
+
+
 def _saved_scenario_name(run_path: Path) -> str | None:
     try:
         name = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))["name"]
@@ -537,6 +555,9 @@ async def cmd_report(a) -> int:
     if not a.mock and _is_mock_run(path):
         print("warning: this run was made with --mock; its numbers are synthetic, and so is any forecast of them",
               file=sys.stderr)
+    if planned := _stopped_early(path):
+        print(f"note: this run was stopped before its {planned} rounds were done; the forecast covers the "
+              "rounds it finished", file=sys.stderr)
     llm = make_llm(sc.models if sc else _saved_models(path), a.mock)
     try:
         fc = await generate(path, llm)
@@ -646,6 +667,9 @@ def cmd_runs(a) -> int:
               file=sys.stderr)
         return 2
     entries = list_runs(path)
+    if a.json:
+        print(json.dumps(entries[:a.limit], ensure_ascii=False, indent=2))
+        return 0
     if not entries:
         print(f"no runs in {path}")
         return 0
@@ -735,6 +759,9 @@ def cmd_check(a) -> int:
     print(f"  public     {n:,} agents ({n_llm:,} LLM-driven){' reused' if public else ''}, {sc.rounds} rounds")
     print(f"  models     agent {sc.models.agent} ({sc.models.agent_effort}), "
           f"analyst {sc.models.analyst} ({sc.models.analyst_effort})")
+    backends = backend_order()
+    if backends != ["claude"]:
+        print(f"  backends   {', then '.join(backends)} (the models above are what {backends[-1]} is asked for)")
     print(f"  seed text  {len(sc.seed_files)} file(s), {seed_chars:,} characters")
     named = [p.label + (f" (to {', '.join(p.audience)})" if p.audience else "") for p in premises]
     print(f"  premises   {', '.join(named) or '(none: only a baseline can be run)'}")
@@ -858,6 +885,7 @@ def main(argv: list[str] | None = None) -> int:
     ls = sub.add_parser("runs", help="list the runs, comparisons and sweeps in a folder, newest first")
     ls.add_argument("folder", nargs="?", default="runs")
     ls.add_argument("--limit", type=_positive_int, default=20)
+    ls.add_argument("--json", action="store_true", help="print the list as JSON, for scripts")
 
     g = sub.add_parser("agents", help="list the people in a finished run, to pick one to interview")
     g.add_argument("run")

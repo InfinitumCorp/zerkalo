@@ -62,6 +62,8 @@ _AGENT_FIELDS = fields(Agent)
 # LLM-written persona text is replayed into every round's agent prompt (and interviews):
 # a runaway bio or a 500-item media diet would multiply token spend across the whole run.
 MAX_SHORT, MAX_BIO, MAX_ITEMS, MAX_ITEM = 80, 600, 8, 60
+# How many earlier personas a follow-up batch is shown; enough to steer it without the prompt growing for ever.
+MAX_LISTED = 40
 
 
 def _cut(text, n: int) -> str:
@@ -119,8 +121,13 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
         short = 0  # batches of 10 until n are filled; a model that keeps coming back short gets MAX_TOP_UPS tries
         while len(out) < n and short < MAX_TOP_UPS:
             k = min(10, n - len(out))
+            ask = prompt.replace(f"Write {n}", f"Write {k}")
+            if out:  # asked the same thing again, a model tends to write the same people again
+                written = "; ".join(f"{_cut(p.name, MAX_SHORT)} ({_cut(p.occupation, MAX_SHORT)})"
+                                    for p in out[-MAX_LISTED:])
+                ask += f"\nAlready written, so make these new people clearly different from them: {written}"
             try:
-                batch = await llm.structured(SYSTEM, prompt.replace(f"Write {n}", f"Write {k}"), PersonaBatch, role="analyst",
+                batch = await llm.structured(SYSTEM, ask, PersonaBatch, role="analyst",
                                              hint={"n": k, "baseline_stance": seg.baseline_stance})
             except ZerkaloLLMError:
                 # Setup must survive a rate-limited / refusing backend: the procedural

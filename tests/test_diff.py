@@ -1,6 +1,7 @@
 """zerkalo diff: two finished runs side by side."""
 
 import json
+import shutil
 
 import pytest
 
@@ -108,3 +109,45 @@ def test_missing_and_damaged_runs_are_named(compared, tmp_path, capsys):
     (broken / "summary.json").write_text("{}", encoding="utf-8")
     assert main(["diff", good, str(broken)]) == 2
     assert "run data error" in capsys.readouterr().err
+
+
+def _with(run, agent_model=None, **summary):
+    return {**run, "agent_model": agent_model or run["agent_model"], "summary": {**run["summary"], **summary}}
+
+
+def _model_warnings(a, b):
+    return [w for w in diff(a, b)["warnings"] if "model" in w and "rule model" not in w]
+
+
+def test_warns_when_different_backends_answered(compared):
+    _, folder = compared
+    run = load_run(folder / "a")
+    a = _with(run, mock=False, answered_by={"claude": 40, "google": 2})
+    b = _with(run, mock=False, answered_by={"google": 40})
+    (warning,) = _model_warnings(a, b)
+    assert "A: claude, B: google" in warning
+    # a few calls failing over to another backend do not make it a different model
+    assert _model_warnings(a, _with(run, mock=False, answered_by={"claude": 40})) == []
+
+
+def test_warns_when_the_agent_model_differs(compared):
+    _, folder = compared
+    run = load_run(folder / "a")
+    assert run["agent_model"] == "claude-opus-5-5"
+    claude = {"mock": False, "answered_by": {"claude": 40}}
+    (warning,) = _model_warnings(_with(run, **claude), _with(run, "claude-haiku-4-5", **claude))
+    assert "A: claude-opus-5-5, B: claude-haiku-4-5" in warning
+    # Google picks its own model, so the scenario's name says nothing about what ran
+    google = {"mock": False, "answered_by": {"google": 40}}
+    assert _model_warnings(_with(run, **google), _with(run, "claude-haiku-4-5", **google)) == []
+    # nobody asks a model for decisions in a rule-only run
+    rules = {**claude, "llm_agents": 0}
+    assert _model_warnings(_with(run, **rules), _with(run, "claude-haiku-4-5", **rules)) == []
+
+
+def test_a_run_without_a_readable_scenario_still_diffs(compared, tmp_path):
+    _, folder = compared
+    copy = shutil.copytree(folder / "a", tmp_path / "a")
+    (copy / "scenario.json").unlink()
+    assert load_run(copy)["agent_model"] is None
+    assert diff(load_run(copy), load_run(folder / "a"))["warnings"] == []

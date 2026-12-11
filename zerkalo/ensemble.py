@@ -23,7 +23,8 @@ def check_seeds(seeds: int) -> None:
 
 async def run_seeds(sim: Simulation, seeds: int = 1, progress: Callable[[dict], None] | None = None,
                     on_seed: Callable[[int], None] | None = None, earlier: RunResult | None = None,
-                    on_stop: Callable[[RunResult], None] | None = None) -> RunResult:
+                    on_stop: Callable[[RunResult], None] | None = None,
+                    on_stop_early: Callable[[RunResult], None] | None = None) -> RunResult:
     """Run ``sim`` on the scenario's seed, then replay it on the next ``seeds - 1`` seeds.
 
     Returns the first run; the summaries of the others are in its ``replicates``.
@@ -32,6 +33,8 @@ async def run_seeds(sim: Simulation, seeds: int = 1, progress: Callable[[dict], 
     added to it (``sim`` must not have been run).
     ``on_stop``: called with the seeds that did finish when a replay is stopped (Ctrl+C, an error),
     so that paid-for results can be saved.
+    ``on_stop_early``: the same for the first seed stopped between rounds; it gets the rounds that
+    finished. Only for a run on its own: in a compare or sweep a short run is not comparable.
     """
     check_seeds(seeds)
     if sim.world is None:
@@ -39,7 +42,7 @@ async def run_seeds(sim: Simulation, seeds: int = 1, progress: Callable[[dict], 
     # Copied before the first run: running moves the agents' stances, and a replay that started
     # from there would be a continuation of the debate, not a second sample of it.
     untouched = sim.fork(sim.premise) if seeds > 1 else None
-    res = earlier if earlier is not None else await sim.run(progress=progress)
+    res = earlier if earlier is not None else await sim.run(progress=progress, on_stop=on_stop_early)
     try:
         for k in range(1 + len(res.replicates), seeds):
             seed = sim.sc.random_seed + k

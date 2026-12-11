@@ -8,6 +8,7 @@ from zerkalo.config import Scenario
 from zerkalo.llm import MockLLM
 from zerkalo.personas import build_population
 from zerkalo.schemas import PersonaBatch, WorldModel
+from zerkalo.world import build_world
 
 
 def run(coro):
@@ -188,3 +189,25 @@ def test_huge_model_shares_do_not_overflow_to_an_empty_public():
     assert [s.share for s in w.segments] == [0.5, 0.5]
     agents = run(build_population(scenario(50, 0), w, MockLLM()))
     assert len(agents) == 50
+
+
+def test_follow_up_batches_do_not_repeat_the_same_people():
+    class Recording(MockLLM):
+        prompts: list = []
+
+        async def structured(self, system, prompt, schema, **kw):
+            if schema is PersonaBatch:
+                self.prompts.append(prompt)
+            return await super().structured(system, prompt, schema, **kw)
+
+    sc = Scenario(name="x", proposition="y", n_agents=60, n_llm_agents=30, segments=[{"name": "A", "share": 1}])
+    llm = Recording()
+
+    async def build():
+        return await build_population(sc, await build_world(sc, llm), llm)
+
+    people = [(a.name, a.age, a.occupation, a.initial_stance) for a in asyncio.run(build()) if a.is_llm]
+    assert len(people) == 30 and len(set(people)) == 30
+    first, second, third = llm.prompts
+    assert "Already written" not in first
+    assert f"{people[0][0]} ({people[0][2]})" in second and f"{people[10][0]} ({people[10][2]})" in third

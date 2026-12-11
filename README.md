@@ -49,7 +49,8 @@ server wants a bearer token, set `ZERKALO_OPEN_WEIGHTS_KEY`.
 # scaffold a scenario
 zerkalo init scenarios/my-campaign
 
-# before spending anything: validate the scenario and estimate the model calls (--seeds N, --rounds N)
+# before spending anything: validate the scenario and estimate the model calls (--seeds N, --rounds N).
+# It also names the backends that would be asked when that is more than Claude alone
 zerkalo check examples/weekend-pedestrian/scenario.yaml
 # or set a ceiling: run, compare and sweep don't start if they expect more model calls than this
 # (with --resume only the missing runs count). Each command ends by saying what it used
@@ -61,6 +62,8 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 
 # real run with Claude (run and compare write under runs/; --out DIR puts them elsewhere)
 zerkalo run examples/weekend-pedestrian/scenario.yaml
+# stopping a run part-way (Ctrl+C, an error) keeps the rounds that finished, marked "stopped_early" in
+# summary.json; `zerkalo report <run-dir>` writes their forecast
 
 # A/B test every premise in the scenario, plus a no-premise baseline
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run
@@ -99,11 +102,13 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml --public runs/<run-dir>
 # --scenario FILE uses that scenario's models and geo-routing setting instead of the saved ones
 zerkalo report runs/<run-dir>
 
-# what have I run? newest first, with each one's result (--limit N; a folder other than runs/ as the argument)
+# what have I run? newest first, with each one's result (--limit N; --json for scripts;
+# a folder other than runs/ as the argument)
 zerkalo runs
 
 # two finished runs side by side: support, exposure, each segment, and (when both used the same
-# public) who ends up supporting it after one message but not the other. --json for the numbers
+# public) who ends up supporting it after one message but not the other. --json for the numbers.
+# Warns when the comparison isn't like for like: different people, rounds, seeds or models
 zerkalo diff runs/<run-a> runs/<run-b>
 
 # who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)
