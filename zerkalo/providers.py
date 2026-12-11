@@ -226,7 +226,7 @@ def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = N
     """Order providers by priority (Google = 10, ties go to Google) with ``base`` last."""
     import sys
 
-    from .google_ai import GoogleLLM, GoogleRouter
+    from .google_ai import GoogleLLM, GoogleRouter, api_key
     from .provider_config import GOOGLE_PRIORITY, _latin1
 
     warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
@@ -239,6 +239,18 @@ def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = N
             # every request failed inside the per-model handler and the provider silently never answered.
             warn(f"provider {s.name!r}: the key in ${s.api_key_env} has characters an HTTP header cannot carry; skipped")
             continue
+        if s.kind == "gemini":
+            # Without its own apiKeyEnv the entry reads GEMINI_API_KEY / GOOGLE_API_KEY. With neither set it
+            # sent keyless requests to Google on every call before failing over; with one set it was a second
+            # copy of the built-in Google backend, so every failed call was retried on Google twice.
+            gkey = s.key or api_key()
+            if not gkey or not _latin1(gkey):  # a key no header can carry: make_llm already warned
+                warn(f"provider {s.name!r}: a gemini entry needs a key (apiKeyEnv, or GEMINI_API_KEY / "
+                     "GOOGLE_API_KEY); skipped")
+                continue
+            if google and gkey == api_key():
+                warn(f"provider {s.name!r}: uses the same Google key as the built-in Google backend; skipped")
+                continue
         items.append((s.priority, i + 1, s))
     chain = base
     for _, _, item in sorted(items, key=lambda t: (t[0], t[1]), reverse=True):

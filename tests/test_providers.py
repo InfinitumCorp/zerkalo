@@ -712,3 +712,79 @@ def test_priority_too_large_for_a_float_skips_the_entry():
     text = '[{"name":"x","kind":"openai","baseUrl":"https://a.b/v1","smart":["m"],"priority":1%s}]' % ("0" * 400)
     assert parse_specs(text, warnings.append) == []
     assert "priority must be a number" in warnings[0]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_rejected_key_cools_the_model_for_the_bad_key_cooldown(monkeypatch, status):
+    from zerkalo.google_ai import BAD_KEY_COOLDOWN
+    now, calls = [0.0], []
+
+    def post(url, headers, body):
+        calls.append(body["model"])
+        raise GoogleAPIError(status, "API key not valid")
+
+    nxt = Base()
+    llm = ConfiguredLLM(spec(OPENAI, monkeypatch), M, nxt, post=post, clock=lambda: now[0])
+    assert asyncio.run(llm.text("s", [], role="agent")) == "base" and calls == ["small"]
+    now[0] = BAD_KEY_COOLDOWN - 1
+    assert llm.candidates("agent") == []
+    now[0] = BAD_KEY_COOLDOWN + 1
+    assert llm.candidates("agent") == ["small"]
+
+
+def test_failed_auto_listing_falls_through_and_is_retried_after_a_minute_not_every_call(monkeypatch):
+    from zerkalo.providers import DEFAULT_COOLDOWN
+    now, gets = [1000.0], []
+
+    def get(url, headers):
+        gets.append(url)
+        if len(gets) == 1:
+            raise OSError("connection refused")
+        return {"data": [{"id": "claude-haiku-x"}]}
+
+    nxt = Base()
+    llm = ConfiguredLLM(spec(ANTH, monkeypatch), M, nxt, get=get, post=lambda u, h, b: pytest.fail("no model to call"),
+                        clock=lambda: now[0])
+    assert asyncio.run(llm.text("s", [], role="agent")) == "base" and nxt.calls == 1
+    assert llm.candidates("agent") == [] and len(gets) == 1  # not re-listed on every call
+    now[0] += DEFAULT_COOLDOWN + 1
+    assert llm.candidates("agent") == ["claude-haiku-x"] and len(gets) == 2
+
+
+def test_gemini_kind_entry_joins_the_chain_with_its_own_key(monkeypatch):
+    from zerkalo.google_ai import GoogleLLM
+    monkeypatch.setenv("MY_GEMINI_KEY", " g-key ")
+    specs = parse_specs(json.dumps([{"name": "gem", "kind": "gemini", "apiKeyEnv": "MY_GEMINI_KEY", "priority": 5},
+                                    {**OPENAI, "apiKeyEnv": "MISTRAL_API_KEY"}]))
+    monkeypatch.setenv("MISTRAL_API_KEY", "k")
+    base = Base()
+    chain = build_chain(base, M, specs)
+    assert isinstance(chain, GoogleLLM) and chain.router.key == "g-key"
+    assert isinstance(chain.fallback, ConfiguredLLM) and chain.fallback.fallback is base
+
+
+def test_gemini_entry_without_a_key_or_duplicating_the_built_in_google_is_skipped(monkeypatch):
+    """No key at all: it sent keyless requests to Google on every call. GEMINI_API_KEY only: a second
+    copy of the built-in Google backend, so every failed call was retried on Google twice."""
+    from zerkalo.google_ai import GoogleLLM
+    for var in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    entry = parse_specs(json.dumps([{"name": "gem", "kind": "gemini"}]))
+    base, warns = Base(), []
+    assert build_chain(base, M, entry, warn=warns.append) is base
+    assert warns == ["provider 'gem': a gemini entry needs a key (apiKeyEnv, or GEMINI_API_KEY / GOOGLE_API_KEY); skipped"]
+
+    monkeypatch.setenv("GEMINI_API_KEY", "g-key")
+    google = lambda nxt: GoogleLLM(M, nxt)  # noqa: E731
+    warns.clear()
+    chain = build_chain(base, M, entry, google, warn=warns.append)
+    assert isinstance(chain, GoogleLLM) and chain.fallback is base
+    assert warns == ["provider 'gem': uses the same Google key as the built-in Google backend; skipped"]
+    # without the built-in Google backend (or with a key of its own) the entry is the Google provider
+    warns.clear()
+    chain = build_chain(base, M, entry, warn=warns.append)
+    assert isinstance(chain, GoogleLLM) and chain.router.key == "g-key" and chain.fallback is base and not warns
+    monkeypatch.setenv("OTHER_GEMINI_KEY", "g-other")
+    own = parse_specs(json.dumps([{"name": "gem2", "kind": "gemini", "apiKeyEnv": "OTHER_GEMINI_KEY"}]))
+    chain = build_chain(base, M, own, google, warn=warns.append)
+    assert isinstance(chain, GoogleLLM) and isinstance(chain.fallback, GoogleLLM) and not warns

@@ -190,7 +190,9 @@ in `apiKeyEnv`, `user:password@` in `baseUrl`) are rejected; a bad entry (or a n
 with the same cool-downs as Google (24 h for a zero-quota 429, `Retry-After` or ~60 s
 otherwise) and the same per-call limit, then the next provider answers. A provider whose `apiKeyEnv` is unset is skipped.
 A `gemini` entry uses only its key and `priority`: models come from Google's live list (or the
-`GEMINI_*` settings above), not from `smart` / `fast` / `baseUrl`.
+`GEMINI_*` settings above), not from `smart` / `fast` / `baseUrl`. Without `apiKeyEnv` it uses `GEMINI_API_KEY` /
+`GOOGLE_API_KEY`; it is skipped with a warning when no key is set or when that is the key the built-in
+Google backend already uses (set `apiKeyEnv` to add a second Google key).
 
 ```bash
 # 1. OpenAI-compatible host (Mistral; same shape for OpenRouter, Groq, Together, DeepSeek, xAI, vLLM)
