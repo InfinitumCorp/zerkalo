@@ -212,3 +212,27 @@ def test_later_persona_batches_ask_for_different_people_not_the_same_request():
     assert all(name in prompts[1] for name in first_names)
     llm = [(a.name, a.age, a.occupation) for a in agents if a.is_llm]
     assert len(llm) == 25 and len(set(llm)) > 10  # the mock answers each distinct request differently
+
+
+def test_batch_size_does_not_rewrite_the_proposition_or_world_text():
+    """The batch size used to be patched into the finished prompt with str.replace, which also
+    rewrote a proposition or summary containing "Write <n>" ("Write 25 laws" -> "Write 10 laws")."""
+    prompts: list[str] = []
+
+    class Recording(MockLLM):
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            if schema is PersonaBatch:
+                prompts.append(prompt)
+            return await super().structured(system, prompt, schema, role=role, hint=hint)
+
+    w = world()
+    w.segments = w.segments[:1]
+    w.segments[0].share = 1.0
+    w.summary = "Deputies want to Write 25 laws a year."
+    sc = scenario(30, 25)
+    sc.proposition = "Parliament should Write 25 laws a year"
+    run(build_population(sc, w, Recording()))
+    assert len(prompts) == 3
+    for p in prompts:
+        assert "Parliament should Write 25 laws a year" in p and "Deputies want to Write 25 laws a year." in p
+    assert "Write 10 personas" in prompts[0] and "Write 5 personas" in prompts[2]

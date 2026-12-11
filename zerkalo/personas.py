@@ -102,12 +102,14 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
     async def llm_batch(seg, n):
         if n == 0:
             return []
-        prompt = (
+        # Built per batch size: replacing "Write {n}" in the finished text also rewrote a proposition
+        # or world summary that happened to contain those words ("Write 10 laws" -> "Write 30 laws").
+        prompt = lambda k: (
             f"Proposition under debate (+1 support, -1 oppose): {sc.proposition}\n"
             f"World summary: {world.summary}\nFault lines: {'; '.join(world.fault_lines)}\n\n"
             f"Segment: {seg.name} — {seg.description}\n"
             f"Segment baseline stance: {seg.baseline_stance:+.2f}; susceptibility {seg.susceptibility:.2f}.\n"
-            f"Write {n} personas from this segment. Language/culture: {sc.language}. "
+            f"Write {k} personas from this segment. Language/culture: {sc.language}. "
             "stance in [-1,1] scattered around the baseline; certainty in [0,1]; "
             "media_diet = channels they actually use; voice = how they write online (a few words)."
         )
@@ -115,7 +117,7 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
         short = 0  # batches of 10 until n are filled; a model that keeps coming back short gets MAX_TOP_UPS tries
         while len(out) < n and short < MAX_TOP_UPS:
             k = min(10, n - len(out))
-            ask = prompt.replace(f"Write {n}", f"Write {k}")
+            ask = prompt(k)
             if out:
                 # Every batch used to be the identical request, so a segment of 30 came back as the
                 # same 10 people three times (exactly so with --mock). Name who already exists.
