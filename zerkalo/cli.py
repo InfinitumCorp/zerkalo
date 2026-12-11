@@ -280,9 +280,18 @@ async def cmd_run(a) -> int:
         print(f"stopped early; the run is saved with the {len(supports(partial))} of {a.seeds} seeds that "
               f"finished: {saved}\nWrite its forecast with: zerkalo report {saved}", file=sys.stderr)
 
+    def keep_finished_rounds(partial) -> None:
+        saved = partial.save(run_dir(a.out, sc))
+        done = len(partial.timeline) - 1
+        unseen = ""
+        if partial.premise and partial.premise.inject_round > done:
+            unseen = f" The premise (round {partial.premise.inject_round}) had not been released yet."
+        print(f"stopped early; the {done} of {partial.planned_rounds} rounds that finished are saved: {saved}"
+              f"{unseen}\nWrite their forecast with: zerkalo report {saved}", file=sys.stderr)
+
     res = await run_seeds(sim, a.seeds, progress=_progress,
                           on_seed=lambda seed: print(f"· replaying on seed {seed} …", flush=True),
-                          on_stop=keep_finished_seeds)
+                          on_stop=keep_finished_seeds, on_stop_early=keep_finished_rounds)
     out = res.save(run_dir(a.out, sc))
     announce(out, sc)
     print("· reading the forecast …", flush=True)
@@ -514,6 +523,15 @@ def _is_mock_run(run_path: Path) -> bool:
         return False
 
 
+def _stopped_early(run_path: Path) -> int | None:
+    """The rounds a stopped run was meant to last; None for a complete (or unreadable) one."""
+    try:
+        s = json.loads((run_path / "summary.json").read_text(encoding="utf-8-sig"))
+        return int(s["stopped_early"]["planned_rounds"])
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        return None
+
+
 def _saved_scenario_name(run_path: Path) -> str | None:
     try:
         name = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))["name"]
@@ -535,6 +553,9 @@ async def cmd_report(a) -> int:
     if not a.mock and _is_mock_run(path):
         print("warning: this run was made with --mock; its numbers are synthetic, and so is any forecast of them",
               file=sys.stderr)
+    if planned := _stopped_early(path):
+        print(f"note: this run was stopped before its {planned} rounds were done; the forecast covers the "
+              "rounds it finished", file=sys.stderr)
     llm = make_llm(sc.models if sc else _saved_models(path), a.mock)
     try:
         fc = await generate(path, llm)

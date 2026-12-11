@@ -62,6 +62,8 @@ zerkalo run examples/weekend-pedestrian/scenario.yaml --mock
 
 # real run with Claude (run and compare write under runs/; --out DIR puts them elsewhere)
 zerkalo run examples/weekend-pedestrian/scenario.yaml
+# stopping a run part-way (Ctrl+C, an error) keeps the rounds that finished, marked "stopped_early" in
+# summary.json; `zerkalo report <run-dir>` writes their forecast
 
 # A/B test every premise in the scenario, plus a no-premise baseline
 zerkalo compare examples/weekend-pedestrian/scenario.yaml --report   # --rounds N overrides the scenario, as for run

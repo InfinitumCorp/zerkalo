@@ -71,6 +71,8 @@ def _warnings(a: dict, b: dict, shared: bool) -> list[str]:
         out.append(f"Run {name} was made with --mock and the other was not: its numbers are synthetic, "
                    "so the difference means nothing.")
     for name, s in (("A", sa), ("B", sb)):
+        if isinstance(s.get("stopped_early"), dict):
+            out.append(f"Run {name} was stopped early, so its numbers are not where it would have ended.")
         asked, failed = s.get("llm_decisions"), s.get("llm_failures")
         if isinstance(asked, int) and isinstance(failed, int) and asked and failed * 2 >= asked:
             out.append(f"Run {name} mostly reflects the rule model: {failed} of {asked} LLM decisions failed.")

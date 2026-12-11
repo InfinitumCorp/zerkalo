@@ -27,6 +27,8 @@ def _run(folder: Path) -> dict:
     about = f"{label}: support {_percent(s.get('baseline_support'))} → {_percent(s.get('final_support'))}"
     if isinstance(s.get("ensemble"), dict):
         about += f" (mean {_percent(s['ensemble'].get('final_support_mean'))} of {s['ensemble'].get('seeds')} seeds)"
+    if isinstance(stopped := s.get("stopped_early"), dict):
+        about += f" · stopped after round {s.get('rounds')} of {stopped.get('planned_rounds')}"
     return {"kind": "run", "about": about, "mock": s.get("mock") is True}
 
 
