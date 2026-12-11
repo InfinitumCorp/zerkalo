@@ -159,7 +159,8 @@ name: Weekend pedestrian zone
 proposition: "Moscow residents support closing the boulevard ring to cars on summer weekends"
 goal: increase                 # or decrease
 seed_files: [seed/brief.md]
-segments:                      # optional; binding names/shares (stance/susceptibility if given), else derived from the seed material
+segments:                      # optional; binding names/shares (stance/susceptibility if given), else derived from the seed material;
+                               # names must differ beyond case and spacing (audiences match them that way)
   - { name: Drivers & commuters, share: 0.22, baseline_stance: -0.45, susceptibility: 0.3 }
 n_agents: 300                  # whole public
 n_llm_agents: 24               # agents that reason with Claude every round

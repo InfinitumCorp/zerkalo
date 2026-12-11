@@ -151,6 +151,21 @@ class Scenario(BaseModel):
     _proposition = field_validator("proposition")(_not_blank)
 
     @model_validator(mode="after")
+    def _distinct_segments(self):
+        # Audiences, sweeps and the model's estimates match segments by segment_key, so "Youth" and
+        # "youth " would be one segment there but two in the public: `audience: Youth` hit both.
+        seen: dict[str, str] = {}
+        for s in self.segments:
+            key = segment_key(s.name)
+            if not key:
+                raise ValueError("a segment has a blank name; segments are reported and targeted by name")
+            if key in seen:
+                raise ValueError(f"segments {seen[key]!r} and {s.name!r} have the same name (case and spacing "
+                                 "don't matter); rename one or merge their shares")
+            seen[key] = s.name
+        return self
+
+    @model_validator(mode="after")
     def _known_audiences(self):
         # Only client-defined segments have names known before the (paid) world model is built.
         known = {segment_key(s.name) for s in self.segments}

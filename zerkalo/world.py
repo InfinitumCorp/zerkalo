@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from .config import Scenario, SegmentSpec
+from .config import Scenario, SegmentSpec, segment_key
 from .llm import LLM
 from .schemas import Segment, WorldModel, clamp
 
@@ -117,13 +117,16 @@ def normalise(world: WorldModel) -> WorldModel:
     if total <= 0:  # no usable shares at all: split the public evenly
         share, total = (lambda s: 1.0), float(len(segs))
     # Results are keyed by segment name: blank or repeated names would merge segments in the summary.
+    # Audiences match names ignoring case and spacing, so "Youth"/"youth" count as repeats too.
     names: list[str] = []
+    taken: set[str] = set()
     for i, s in enumerate(segs, 1):
         base = " ".join(str(s.name).split()) or f"Segment {i}"
         name, k = base, 2
-        while name in names:
+        while segment_key(name) in taken:
             name, k = f"{base} ({k})", k + 1
         names.append(name)
+        taken.add(segment_key(name))
     world.segments = [
         Segment(
             name=name,

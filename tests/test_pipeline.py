@@ -380,13 +380,14 @@ def test_report_rejects_non_text_premise_fields(tmp_path, capsys):
 
 
 def test_blank_and_repeated_segment_names_stay_separate():
-    from zerkalo.config import SegmentSpec
+    from zerkalo.config import SegmentSpec, segment_key
     from zerkalo.schemas import Segment, WorldModel
     from zerkalo.world import normalise
     seg = lambda name: Segment(name=name, share=1, description="", baseline_stance=0, susceptibility=0.5)
     w = normalise(WorldModel(summary="", key_facts=[], stakeholders=[], fault_lines=[],
-                             segments=[seg("Drivers"), seg(" Drivers "), seg("  "), seg("Drivers")]))
-    assert [s.name for s in w.segments] == ["Drivers", "Drivers (2)", "Segment 3", "Drivers (3)"]
+                             segments=[seg("Drivers"), seg(" Drivers "), seg("  "), seg("Drivers"), seg("DRIVERS")]))
+    assert [s.name for s in w.segments] == ["Drivers", "Drivers (2)", "Segment 3", "Drivers (3)", "DRIVERS (4)"]
+    assert len({segment_key(s.name) for s in w.segments}) == 5
     sc = small()
     sc.segments = [SegmentSpec(name="a", share=0.5, baseline_stance=0.9), SegmentSpec(name="a", share=0.5, baseline_stance=-0.9)]
     s = run(Simulation(sc, MockLLM()).run()).summary()

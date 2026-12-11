@@ -263,3 +263,20 @@ def test_yaml_boolean_count_is_a_scenario_error(tmp_path):
     f.write_text("name: x\nproposition: p\nn_agents: '50'\nrounds: 3\n", encoding="utf-8")
     s = load_scenario(f)
     assert (s.n_agents, s.rounds) == (50, 3)
+
+
+def test_segment_names_must_differ_beyond_case_and_spacing(tmp_path):
+    from zerkalo.config import ScenarioError, load_scenario
+
+    seg = lambda n: {"name": n, "share": 0.5}
+    with pytest.raises(ValidationError, match="same name"):
+        Scenario(name="t", proposition="p", segments=[seg("Young  adults"), seg(" young adults")])
+    with pytest.raises(ValidationError, match="blank name"):
+        Scenario(name="t", proposition="p", segments=[seg("A"), seg("  ")])
+    ok = Scenario(name="t", proposition="p", segments=[seg("Young adults"), seg("Older adults")])
+    assert [s.name for s in ok.segments] == ["Young adults", "Older adults"]
+    p = tmp_path / "s.yaml"
+    p.write_text("name: t\nproposition: p\nsegments:\n  - {name: Youth, share: 1}\n  - {name: youth, share: 1}\n",
+                 encoding="utf-8")
+    with pytest.raises(ScenarioError, match="'Youth' and 'youth' have the same name"):
+        load_scenario(p)
