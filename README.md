@@ -145,6 +145,7 @@ zerkalo interview runs/<run-dir> --agent 3,7,12 --ask "And if the city paid for 
 # drafts, or {drafts: [...], weights: {...}}. Each draft has `predictions` (action name -> probability,
 # or seconds for dwell_time etc.) and optionally id/label/text/author/in_network/mutual/reply/repost.
 # `weights` overrides single published weights; unknown action names are refused, not read as zero.
+# probabilities must be 0..1 (write 30% as 0.3) and seconds >= 0; anything else is refused.
 # --author-diversity, --oon-weight X and --rescore-replies apply For You's later multipliers; --json for scripts
 zerkalo rank drafts.yaml
 ```

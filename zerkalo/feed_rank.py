@@ -242,6 +242,15 @@ WEIGHT_NAMES = frozenset(FOR_YOU_WEIGHTS) | {"reply_boost", "dwell_boost", "unex
 PREDICTION_NAMES = frozenset(POSITIVE) | frozenset(NEGATIVE) | {
     "dwell_time", "click_dwell_time", "video_continuation_secs", "profile_visit_secs", "quoted_vqv_eligible"}
 _DRAFT_FLAGS = ("in_network", "mutual", "reply", "repost", "vqv_eligible")
+# Heads that are predicted seconds, not probabilities: any value >= 0.
+DURATION_NAMES = frozenset({"dwell_time", "click_dwell_time", "video_continuation_secs", "profile_visit_secs"})
+_BOOL_NAMES = ("quoted_vqv_eligible", "unexplored_out_of_network")
+
+
+def _flag(value, what, name):
+    # 1/0 read as true/false (== True/False); "false" as text would be truthy and flip the flag on.
+    if value is not None and (value not in (True, False) or isinstance(value, float)):
+        raise ValueError(f"{what}{name} must be true or false, got {value!r}")
 
 
 def _unknown(names, known, what, where=""):
@@ -282,7 +291,9 @@ def load_drafts(path):
         raise ValueError("weights must be a mapping of action name to number")
     _unknown(weights_in, WEIGHT_NAMES, "weight")
     for name, value in weights_in.items():
-        if name != "unexplored_out_of_network":
+        if name in _BOOL_NAMES:
+            _flag(value, "weight ", name)
+        else:
             _num(value, "weight", name)
     for i, draft in enumerate(drafts, 1):
         if not isinstance(draft, dict):
@@ -292,10 +303,19 @@ def load_drafts(path):
             raise ValueError(f"draft {i} needs `predictions`: a mapping of action name to probability or seconds")
         _unknown(pred, PREDICTION_NAMES, "prediction", f"draft {i}: ")
         for name, value in pred.items():
-            if name != "quoted_vqv_eligible" and value is not None:
-                _num(value, "prediction", name)
+            if name in _BOOL_NAMES:
+                _flag(value, f"draft {i}: ", name)
+            elif value is not None:
+                # A percentage (favorite: 30) or a negative report chance would swamp or invert the score.
+                v = _num(value, "prediction", name)
+                if name in DURATION_NAMES:
+                    if v < 0:
+                        raise ValueError(f"draft {i}: {name} is seconds and must be >= 0, got {value!r}")
+                elif not 0.0 <= v <= 1.0:
+                    raise ValueError(f"draft {i}: {name} is a probability and must be between 0 and 1, "
+                                     f"got {value!r}" + (" (write 30% as 0.3)" if 1 < v <= 100 else ""))
         for flag in _DRAFT_FLAGS:
-            # 1/0 read as true/false (== True/False); null would quietly flip in_network to false.
+            # null would quietly flip in_network to false, so it is refused here (unlike optional heads).
             if flag in draft and (draft[flag] not in (True, False) or isinstance(draft[flag], float)):
                 raise ValueError(f"draft {i}: {flag} must be true or false, got {draft[flag]!r}")
     return drafts, {**FOR_YOU_WEIGHTS, **weights_in}, sorted(weights_in)

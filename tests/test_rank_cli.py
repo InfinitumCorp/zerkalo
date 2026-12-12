@@ -68,6 +68,12 @@ def test_yaml_with_weight_overrides(tmp_path, capsys):
     ({"drafts": [{"predictions": {"favorite": 0.1}}], "weights": {"likes": 1}}, "unknown weight name: likes"),
     ({"drafts": [{"predictions": {"favorite": 0.1}}], "weights": [1]}, "weights must be a mapping"),
     ("just text", "must hold a list of drafts"),
+    ([{"predictions": {"favorite": 30}}], "favorite is a probability and must be between 0 and 1, got 30 (write 30% as 0.3)"),
+    ([{"predictions": {"report": -0.01}}], "report is a probability and must be between 0 and 1"),
+    ([{"predictions": {"dwell_time": -4}}], "dwell_time is seconds and must be >= 0"),
+    ([{"predictions": {"favorite": 0.1, "quoted_vqv_eligible": "false"}}], "quoted_vqv_eligible must be true or false"),
+    ({"drafts": [{"predictions": {"favorite": 0.1}}], "weights": {"unexplored_out_of_network": "no"}},
+     "unexplored_out_of_network must be true or false"),
 ])
 def test_malformed_drafts_are_refused(tmp_path, capsys, data, message):
     f = _write(tmp_path, data)
@@ -104,3 +110,11 @@ def test_out_of_range_settings_are_refused(tmp_path, flag, value):
     with pytest.raises(SystemExit) as e:
         main(["rank", str(f), flag, value])
     assert e.value.code == 2
+
+
+def test_durations_may_exceed_one_and_bounds_are_inclusive(tmp_path, capsys):
+    f = _write(tmp_path, [{"predictions": {"favorite": 1, "report": 0, "dwell_time": 42.5,
+                                           "quoted_vqv_eligible": 1}}],)
+    assert main(["rank", str(f), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["drafts"][0]["score"] > 0
