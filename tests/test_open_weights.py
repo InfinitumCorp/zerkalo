@@ -288,7 +288,8 @@ def test_agent_action_null_stance_means_no_change():
     assert act.action == "comment" and math.isnan(act.new_stance)
 
 
-@pytest.mark.parametrize("bad", [{"action": "shout"}, {"target_post_id": "[seven]"}, {"new_stance": "high"}])
+@pytest.mark.parametrize("bad", [{"action": "shout"}, {"target_post_id": "[seven]"}, {"new_stance": "high"},
+                                 {"target_post_id": True}, {"target_post_id": False}])
 def test_agent_action_still_refuses_real_garbage(bad):
     raw = {"action": "comment", "target_post_id": 7, "text": "hm", "new_stance": 0.1, "reasoning": "r", **bad}
     llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})

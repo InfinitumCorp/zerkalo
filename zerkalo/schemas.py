@@ -214,7 +214,8 @@ class AgentAction(_ModelOutput):
     def _lenient(cls, data: Any) -> Any:
         """Accept the small slips JSON-mode models make, which otherwise failed the whole decision:
         "Like" / " post." for the action, the feed's own "[3]" notation (or "", "null") for the
-        target, and a null reasoning (``Simulation._sanitise`` already treats it as empty)."""
+        target, and a null reasoning (``Simulation._sanitise`` already treats it as empty).
+        A boolean target is refused."""
         if not isinstance(data, dict):
             return data
         data = dict(data)
@@ -222,6 +223,9 @@ class AgentAction(_ModelOutput):
         if isinstance(act, str):
             data["action"] = act.strip().strip(".!").lower()
         tgt = data.get("target_post_id")
+        if isinstance(tgt, bool):
+            # pydantic reads true/false as post 1/post 0: a like or repost of a post the model never named
+            raise ValueError(f"target_post_id must be a post id or null, not {str(tgt).lower()}")
         if isinstance(tgt, str):
             t = tgt.strip().strip("[]#").strip()
             data["target_post_id"] = None if t.lower() in ("", "null", "none") else t
