@@ -16,7 +16,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from zerkalo.rundata import ensure_dir
+from zerkalo.rundata import _swap_in, ensure_dir
 
 MAX_BYTES = 64 * 1024 * 1024
 _SHA = re.compile(r"\b([0-9a-fA-F]{64})\b")
@@ -122,16 +122,11 @@ def install_datasets(lock_path: Path, dest_dir: Path, opener=default_opener) -> 
         downloaded = sha256_bytes(payload)
         if downloaded != official or downloaded != lock_hash:
             raise ChecksumMismatch(name, lock=lock_hash, official=official, downloaded=downloaded)
-        partial = dest_dir / f".{name}.partial"
-        final = dest_dir / name
-        try:
-            partial.write_bytes(payload)
-            partial.replace(final)
-        except Exception:
-            partial.unlink(missing_ok=True)
-            raise
-        else:
-            partial.unlink(missing_ok=True)
+        # Swap in through a fresh, uniquely named temp file (O_EXCL, fsynced): the old fixed
+        # ".<name>.partial" path followed a link planted there and wrote the download wherever it
+        # pointed, and a power cut could keep the rename without the data. A link at the final
+        # name is replaced, not written through.
+        _swap_in(dest_dir / name, payload, None)
         installed.append((name, downloaded))
     return installed
 
