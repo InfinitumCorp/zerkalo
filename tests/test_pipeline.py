@@ -1487,3 +1487,33 @@ def test_settings_shows_the_env_override(monkeypatch, capsys):
     monkeypatch.setenv("INFINITUM_GEO_ENABLED", "  ")
     assert main(["settings"]) == 0
     assert "INFINITUM_GEO_ENABLED" not in capsys.readouterr().out
+
+
+def test_run_does_not_depend_on_string_hash_randomisation():
+    """Same scenario and seed, separate processes with different PYTHONHASHSEED: identical results.
+    Iterating a set or dict of strings in hash order (segment names, labels) would break this."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import asyncio, json, sys\n"
+        "from zerkalo.config import load_scenario\n"
+        "from zerkalo.llm import MockLLM\n"
+        "from zerkalo.simulation import Simulation\n"
+        "sc = load_scenario(sys.argv[1])\n"
+        "sc.n_agents, sc.n_llm_agents, sc.rounds = 120, 12, 6\n"
+        "r = asyncio.run(Simulation(sc, MockLLM()).run())\n"
+        "print(json.dumps([r.timeline, [(p.author, p.kind, p.text, p.parent) for p in r.posts],"
+        " [(a.name, a.segment, a.stance) for a in r.agents]], sort_keys=True))\n"
+    )
+    outs = []
+    for seed in ("1", "2"):
+        env = {**os.environ, "PYTHONHASHSEED": seed}
+        for k in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_PROVIDERS_JSON", "ZERKALO_LLM"):
+            env.pop(k, None)
+        p = subprocess.run([sys.executable, "-c", code, str(EXAMPLE)], capture_output=True, text=True,
+                           encoding="utf-8", env=env, timeout=300, cwd=Path(__file__).parents[1])
+        assert p.returncode == 0, p.stderr[-2000:]
+        outs.append(p.stdout)
+    assert outs[0] == outs[1]
