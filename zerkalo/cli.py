@@ -1,4 +1,4 @@
-"""Command line: zerkalo run | compare | sweep | check | report | runs | diff | agents | interview | export | init | settings"""
+"""Command line: zerkalo run | compare | sweep | check | report | runs | diff | agents | interview | export | rank | init | settings"""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from .diff import diff, diff_tables, format_diff, format_table_diff, load_run, l
 from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decisions, total_failures
 from .estimate import estimate
 from .export import export_run, export_summary, summary_kind
+from .feed_rank import load_drafts, score_candidates, top_terms
 from .geo import announce, annotate_saved_run
 from .history import describe, format_runs, list_runs, matches_scenario
 from .interview import ask, earlier, load_agent, load_proposition, record
@@ -906,6 +907,74 @@ def cmd_check(a) -> int:
     return 0
 
 
+_DRAFT_NO = object()
+
+
+def _draft_name(draft: dict, i: int) -> str:
+    name = next((draft[k] for k in ("id", "label") if draft.get(k) not in (None, "")), None)
+    text = draft.get("text")
+    out = str(name) if name is not None else f"draft {i}"
+    if isinstance(text, str) and text.strip():
+        snippet = " ".join(text.split())
+        out += f" — {snippet[:60]}{'…' if len(snippet) > 60 else ''}"
+    return out
+
+
+def cmd_rank(a) -> int:
+    """Score drafts with the published For You value model. No model calls, no files written."""
+    path = Path(a.drafts)
+    if not path.is_file():
+        print(f"drafts file not found: {path}" if not path.exists() else f"not a drafts file (it is a folder): {path}",
+              file=sys.stderr)
+        return 2
+    try:
+        drafts, weights, overridden = load_drafts(path)
+        for i, d in enumerate(drafts, 1):
+            d[_DRAFT_NO] = i  # a key no file can hold, so ranked copies point back at their input
+        ranked = score_candidates(drafts, weights, oon_weight=a.oon_weight,
+                                  rescore_in_network_replies=a.rescore_replies, author_diversity=a.author_diversity,
+                                  diversity_decay=a.diversity_decay, diversity_floor=a.diversity_floor)
+    except ValueError as e:
+        print(f"drafts error: {e}", file=sys.stderr)
+        return 2
+    if a.json:
+        rows = []
+        for place, d in enumerate(ranked, 1):
+            i = d.pop(_DRAFT_NO)
+            rows.append({"rank": place, "draft": i, **d,
+                         "top_terms": [{"name": k, "value": round(v, 6)} for k, v in top_terms(weights, d)]})
+        print(json.dumps({"weights_overridden": overridden, "drafts": rows}, ensure_ascii=False, indent=2))
+        return 0
+    note = f", {len(overridden)} weight(s) overridden: {', '.join(overridden)}" if overridden else ""
+    print(f"{len(ranked)} draft(s) ranked by the X For You value model (published weights{note})")
+    for place, d in enumerate(ranked, 1):
+        i = d.pop(_DRAFT_NO)
+        adj = f"  (×{d['score'] / d['weighted']:.2f} after diversity/out-of-network)" \
+            if d["weighted"] and abs(d["score"] - d["weighted"]) > 1e-12 else ""
+        print(f"{place:>3}. {d['score']:.4f}  {_draft_name(d, i)}{adj}")
+        terms = top_terms(weights, d)
+        if terms:
+            print("       " + ", ".join(f"{k} {v:+.3f}" for k, v in terms))
+    return 0
+
+
+def _unit(text: str) -> float:
+    v = _non_negative(text)
+    if v > 1:
+        raise argparse.ArgumentTypeError("must be between 0 and 1")
+    return v
+
+
+def _non_negative(text: str) -> float:
+    try:
+        v = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not (v >= 0 and v != float("inf")):
+        raise argparse.ArgumentTypeError("must be a finite number >= 0")
+    return v
+
+
 def cmd_init(a) -> int:
     if not a.dir.strip():  # Path("") is the current folder: a blank argument from a script is a mistake
         print("init needs a folder name", file=sys.stderr)
@@ -1042,6 +1111,18 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("run")
     x.add_argument("--out", help="folder for the CSV files (default: the run folder)")
 
+    rk = sub.add_parser("rank", help="score draft posts with the published X For You value model (no model calls)")
+    rk.add_argument("drafts", help="JSON or YAML file: a list of drafts, or {drafts: [...], weights: {...}}")
+    rk.add_argument("--json", action="store_true", help="print the ranking as JSON, for scripts")
+    rk.add_argument("--author-diversity", action="store_true",
+                    help="damp later drafts by the same author, as For You does")
+    rk.add_argument("--diversity-decay", type=_unit, default=0.5)
+    rk.add_argument("--diversity-floor", type=_unit, default=0.25)
+    rk.add_argument("--oon-weight", type=_non_negative, default=1.0,
+                    help="multiplier for out-of-network drafts (default 1: no change)")
+    rk.add_argument("--rescore-replies", action="store_true",
+                    help="also apply --oon-weight to in-network replies and reposts")
+
     n = sub.add_parser("init", help="scaffold a scenario folder")
     n.add_argument("dir")
 
@@ -1061,6 +1142,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_export(a)
         if a.cmd == "diff":
             return cmd_diff(a)
+        if a.cmd == "rank":
+            return cmd_rank(a)
         if a.cmd == "settings":
             return cmd_settings(a)
         commands = {"run": cmd_run, "compare": cmd_compare, "sweep": cmd_sweep, "report": cmd_report,

@@ -140,6 +140,13 @@ zerkalo interview runs/<run-dir> --agent 3,7,12 --ask "What would change your mi
 # every answer is appended to the run's interviews.jsonl as it arrives (--no-save to skip);
 # --continue picks the conversations up again, so each person remembers what they said before
 zerkalo interview runs/<run-dir> --agent 3,7,12 --ask "And if the city paid for it?" --continue
+
+# rank draft posts the way X For You does (no model calls): a JSON or YAML file holding a list of
+# drafts, or {drafts: [...], weights: {...}}. Each draft has `predictions` (action name -> probability,
+# or seconds for dwell_time etc.) and optionally id/label/text/author/in_network/mutual/reply/repost.
+# `weights` overrides single published weights; unknown action names are refused, not read as zero.
+# --author-diversity, --oon-weight X and --rescore-replies apply For You's later multipliers; --json for scripts
+zerkalo rank drafts.yaml
 ```
 
 Each run writes a folder containing `report.html`, `report.md`, `forecast.json` (the analyst's

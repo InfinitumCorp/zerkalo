@@ -233,3 +233,78 @@ def score_candidates(candidates, weights=None, *, oon_weight=1.0, rescore_in_net
         ranked.append(scored)
     ranked.sort(key=lambda item: item["score"], reverse=True)
     return ranked
+
+
+# ---- drafts from a file (the `zerkalo rank` command) ------------------------
+
+# Every name `weighted_terms` reads: a misspelt one ("favourite") would silently count as zero.
+WEIGHT_NAMES = frozenset(FOR_YOU_WEIGHTS) | {"reply_boost", "dwell_boost", "unexplored_out_of_network"}
+PREDICTION_NAMES = frozenset(POSITIVE) | frozenset(NEGATIVE) | {
+    "dwell_time", "click_dwell_time", "video_continuation_secs", "profile_visit_secs", "quoted_vqv_eligible"}
+_DRAFT_FLAGS = ("in_network", "mutual", "reply", "repost", "vqv_eligible")
+
+
+def _unknown(names, known, what, where=""):
+    bad = sorted(str(n) for n in names if n not in known)
+    if bad:
+        raise ValueError(f"{where}unknown {what} name{'s' if len(bad) > 1 else ''}: {', '.join(bad)} "
+                         f"(known: {', '.join(sorted(known))})")
+
+
+def load_drafts(path):
+    """Read drafts (and optional weight overrides) from a JSON or YAML file.
+
+    The file holds a list of drafts, or an object with ``drafts`` and optional ``weights``.
+    ``weights`` override single published weights; the others keep their published values.
+    Returns (drafts, weights, overridden names). Raises ValueError for anything malformed.
+    """
+    import yaml  # also reads JSON
+
+    from pathlib import Path
+
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8-sig"))
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path} is not UTF-8 text: {exc}") from None
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path} is not valid JSON or YAML: {exc}") from None
+    weights_in = {}
+    if isinstance(data, dict):
+        _unknown(data, {"drafts", "weights"}, "top-level")
+        drafts, weights_in = data.get("drafts"), data.get("weights") or {}
+    else:
+        drafts = data
+    if not isinstance(drafts, list):
+        raise ValueError(f"{path} must hold a list of drafts, or an object with a `drafts` list")
+    if not drafts:
+        raise ValueError(f"{path} has no drafts to rank")
+    if not isinstance(weights_in, dict):
+        raise ValueError("weights must be a mapping of action name to number")
+    _unknown(weights_in, WEIGHT_NAMES, "weight")
+    for name, value in weights_in.items():
+        if name != "unexplored_out_of_network":
+            _num(value, "weight", name)
+    for i, draft in enumerate(drafts, 1):
+        if not isinstance(draft, dict):
+            raise ValueError(f"draft {i} must be a mapping, got {type(draft).__name__}")
+        pred = draft.get("predictions")
+        if not isinstance(pred, dict) or not pred:
+            raise ValueError(f"draft {i} needs `predictions`: a mapping of action name to probability or seconds")
+        _unknown(pred, PREDICTION_NAMES, "prediction", f"draft {i}: ")
+        for name, value in pred.items():
+            if name != "quoted_vqv_eligible" and value is not None:
+                _num(value, "prediction", name)
+        for flag in _DRAFT_FLAGS:
+            # 1/0 read as true/false (== True/False); null would quietly flip in_network to false.
+            if flag in draft and (draft[flag] not in (True, False) or isinstance(draft[flag], float)):
+                raise ValueError(f"draft {i}: {flag} must be true or false, got {draft[flag]!r}")
+    return drafts, {**FOR_YOU_WEIGHTS, **weights_in}, sorted(weights_in)
+
+
+def top_terms(weights, draft, n=3):
+    """The ``n`` heads that moved this draft's score most, largest first, as (name, contribution)."""
+    rows = weighted_terms(weights, draft.get("predictions") or {},
+                          in_network=bool(draft.get("in_network", True)), mutual=bool(draft.get("mutual")),
+                          vqv_eligible=bool(draft.get("vqv_eligible")))
+    rows = [r for r in rows if r[1] != 0.0]
+    return sorted(rows, key=lambda r: abs(r[1]), reverse=True)[:n]
