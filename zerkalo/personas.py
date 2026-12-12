@@ -7,6 +7,7 @@ The rest of the crowd is procedural: cheap, fast agents that follow an opinion-d
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 from dataclasses import asdict, dataclass, field
 
@@ -134,7 +135,8 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
 
     agents: list[Agent] = []
     for seg, p in drafts:
-        st = clamp(p.stance)
+        # An unknown (null/NaN) stance is the segment's baseline, not the neutral midpoint clamp() would give.
+        st = clamp(p.stance if math.isfinite(p.stance) else seg.baseline_stance)
         agents.append(Agent(
             id=len(agents), name=_cut(p.name, MAX_SHORT) or f"Respondent {len(agents)}", segment=seg.name,
             age=p.age if 16 <= p.age <= 110 else rng.randint(18, 80),  # a model's -3 or 450 is not a person

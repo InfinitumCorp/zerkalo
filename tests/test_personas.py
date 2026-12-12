@@ -211,3 +211,45 @@ def test_follow_up_batches_do_not_repeat_the_same_people():
     first, second, third = llm.prompts
     assert "Already written" not in first
     assert f"{people[0][0]} ({people[0][2]})" in second and f"{people[10][0]} ({people[10][2]})" in third
+
+
+def test_unknown_numbers_from_the_model_are_read_as_unknown_not_a_failure():
+    """A null stance, share or certainty means "I don't know"; it used to fail the whole decision,
+    world model or persona batch (and the run fell back to the rule model for it)."""
+    import math
+
+    from zerkalo.schemas import AgentAction, PersonaDraft, Segment
+
+    act = AgentAction.model_validate({"action": "ignore", "target_post_id": None, "text": None,
+                                      "new_stance": None, "reasoning": ""})
+    assert math.isnan(act.new_stance)
+    seg = Segment.model_validate({"name": "a", "share": None, "description": "", "baseline_stance": None,
+                                  "susceptibility": None})
+    assert all(math.isnan(v) for v in (seg.share, seg.baseline_stance, seg.susceptibility))
+    draft = {"name": "Ann", "age": 40, "occupation": "", "city": "", "bio": "", "values": [], "media_diet": [],
+             "stance": None, "certainty": None, "voice": ""}
+    assert math.isnan(PersonaDraft.model_validate(draft).stance)
+    for bad in ("high", True, [1]):  # garbage is still refused
+        try:
+            AgentAction.model_validate({"action": "ignore", "target_post_id": None, "text": None,
+                                        "new_stance": bad, "reasoning": ""})
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+
+    w = world()
+    baseline = w.segments[0].baseline_stance
+
+    class UnsureLLM(MockLLM):
+        async def structured(self, system, prompt, schema, *, role, hint=None):
+            out = await super().structured(system, prompt, schema, role=role, hint=hint)
+            if schema is PersonaBatch:
+                for p in out.personas:
+                    p.stance, p.certainty = math.nan, math.nan
+            return out
+
+    w.segments = w.segments[:1]
+    w.segments[0].share = 1.0
+    agents = run(build_population(scenario(10, 5), w, UnsureLLM()))
+    llm = [a for a in agents if a.is_llm]
+    assert llm and all(a.stance == a.initial_stance == baseline and a.certainty == 0.5 for a in llm)

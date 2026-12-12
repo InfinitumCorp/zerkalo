@@ -83,6 +83,15 @@ def _percents(data: dict, keys: tuple[str, ...]) -> None:
                 data[key] = float(m.group(1)) / 100
 
 
+def _unknown(data: dict, keys: tuple[str, ...]) -> None:
+    """In place: a number given as null (the model does not know it) becomes NaN, which every caller
+    already reads as "unknown" (clamp's midpoint, a share of 0, the agent's current view) instead of
+    failing the whole object over one field."""
+    for key in keys:
+        if key in data and data[key] is None:
+            data[key] = math.nan
+
+
 def _numtext(data: dict, keys: tuple[str, ...]) -> None:
     """In place: a text field given as a bare number becomes its text; booleans and other types are left to fail."""
     for key in keys:
@@ -121,6 +130,7 @@ class Segment(_ModelOutput):
             return data
         data = dict(data)
         _percents(data, ("share", "baseline_stance", "susceptibility"))
+        _unknown(data, ("share", "baseline_stance", "susceptibility"))  # normalise: share 0, stance 0, susceptibility 0.5
         _numtext(data, ("name",))  # a segment named 18 (an age band) failed the whole world model
         if "description" in data and data["description"] is None:
             data["description"] = ""
@@ -176,6 +186,7 @@ class PersonaDraft(_ModelOutput):
         elif age is None and "age" in data:
             data["age"] = 0  # unknown age: the caller replaces any age outside 16-110 with a plausible one
         _percents(data, ("stance", "certainty"))  # "60%" failed the batch too
+        _unknown(data, ("stance", "certainty"))  # the caller puts an unknown stance at the segment's baseline
         # An unknown (null) city/bio/etc. failed the batch too; the caller fills an empty name and voice.
         for k in ("name", "occupation", "city", "bio", "voice"):
             if k in data and data[k] is None:
@@ -221,6 +232,7 @@ class AgentAction(_ModelOutput):
         if isinstance(data.get("text"), (int, float)) and not isinstance(data["text"], bool):
             data["text"] = str(data["text"])
         _percents(data, ("new_stance",))
+        _unknown(data, ("new_stance",))  # "no change": Simulation._apply keeps the current view for a non-finite stance
         return data
 
 
