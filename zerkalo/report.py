@@ -138,16 +138,16 @@ def to_html(summary: dict, fc: ForecastReport, timeline: list[dict]) -> str:
     narrative = "".join(f"<p>{e(par)}</p>" for par in fc.narrative.split("\n\n") if par.strip())
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Zerkalo forecast</title><style>
-:root{{--p:#f7f7f2;--i:#0b0c0a;--n:#2bff6a;--m:#7d7e77;--l:#d9d9d1}}
+:root{{--p:#f7f7f7;--i:#0b0b0b;--n:#cfcfcf;--m:#6e6e6e;--l:#d9d9d9}}
 *{{box-sizing:border-box}}body{{margin:0;background:var(--p);color:var(--i);font:16px/1.5 system-ui,sans-serif}}
 main{{max-width:960px;margin:0 auto;padding:40px 16px}}.k{{font:12px ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--m)}}
 h1{{font-size:clamp(30px,5vw,54px);line-height:1;letter-spacing:-.03em;margin:.3em 0}}h2{{font-size:15px;text-transform:uppercase;letter-spacing:.06em;border-top:1px solid var(--i);padding-top:10px;margin-top:40px}}
 .hl{{background:linear-gradient(var(--n),var(--n)) 0 85%/100% 38% no-repeat}}
 .stats{{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1px;background:var(--l);border:1px solid var(--l);margin-top:24px}}
 .stats div{{background:var(--p);padding:16px}}.stats b{{display:block;font-size:34px;letter-spacing:-.03em}}
-.chart{{width:100%;height:auto;background:var(--i);margin-top:16px}}.g{{stroke:#2a2b27}}.t{{fill:#8b8c85;font:10px ui-monospace,monospace}}
-.sp,.op,.ex{{fill:none;stroke-width:2.5}}.sp{{stroke:var(--n)}}.op{{stroke:#f7f7f2;stroke-dasharray:5 5}}.ex{{stroke:#555;stroke-width:1.5}}
-table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6px;border-bottom:1px solid var(--l)}}.up{{color:#0a7a33}}.dn{{color:#b3261e}}
+.chart{{width:100%;height:auto;background:var(--i);margin-top:16px}}.g{{stroke:#2a2a2a}}.t{{fill:#8b8b8b;font:10px ui-monospace,monospace}}
+.sp,.op,.ex{{fill:none;stroke-width:2.5}}.sp{{stroke:#ffffff}}.op{{stroke:#9a9a9a;stroke-dasharray:5 5}}.ex{{stroke:#555;stroke-width:1.5}}
+table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:8px 6px;border-bottom:1px solid var(--l)}}.up{{color:var(--i);font-weight:600}}.dn{{color:var(--m)}}
 ul{{padding-left:18px}}.posts li{{margin-bottom:12px}}.m{{color:var(--m);font-size:13px}}.leg span{{margin-right:16px}}
 </style></head><body><main>
 <div class="k">Zerkalo™ forecast · {e(summary['scenario'])}</div>
@@ -158,7 +158,7 @@ ul{{padding-left:18px}}.posts li{{margin-bottom:12px}}.m{{color:var(--m);font-si
 <div><span class="k">Oppose</span><b>{summary['final_oppose']:.0%}</b></div><div><span class="k">Exposure</span><b>{summary['exposure']:.0%}</b></div>
 <div><span class="k">Confidence</span><b>{e(fc.confidence)}</b></div></div>
 {_chart(timeline)}
-<p class="leg k"><span style="color:#0a7a33">━ support</span><span>┅ oppose</span><span>━ exposure</span></p>
+<p class="leg k"><span>━ support</span><span>┅ oppose</span><span>━ exposure</span></p>
 <h2>Predicted outcome</h2><p>{e(fc.predicted_outcome)}</p>
 <h2>Key drivers</h2><ul>{li(fc.key_drivers)}</ul><h2>Resistant groups</h2><ul>{li(fc.resistant_groups)}</ul>
 <h2>Tipping points</h2><ul>{li(fc.tipping_points)}</ul><h2>Risks</h2><ul>{li(fc.risks)}</ul>
