@@ -29,13 +29,30 @@ def load_agent(run_path: Path, agent_id: int) -> dict:
     raise KeyError(f"no agent {agent_id} in {run_path}{hint}")
 
 
+# A run keeps each agent's last 10 memory lines (Agent.remember). A hand-edited or damaged
+# agents.json can hold thousands, or a multi-megabyte line, and the whole system prompt is
+# resent with every question: keep the same last 10 and cut each line and the bio short.
+MAX_MEMORY_LINES = 10
+MAX_LINE_CHARS = 500
+MAX_BIO_CHARS = 2000
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join(text.split())  # a newline inside a memory line would fake a new list item
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 def system_for(agent: dict, proposition: str) -> str:
     mem = agent.get("memory")
     mem = [mem] if isinstance(mem, str) else mem if isinstance(mem, list) else []  # damaged run files
-    memory = "\n".join(f"- {m}" for m in mem) or "- (no notable activity)"
+    # Only text lines: a damaged file's null/number/object entries are not things that happened.
+    lines = [_clip(m, MAX_LINE_CHARS) for m in mem if isinstance(m, str) and m.strip()]
+    memory = "\n".join(f"- {m}" for m in lines[-MAX_MEMORY_LINES:]) or "- (no notable activity)"
+    bio = agent.get("bio")
+    bio = _clip(bio, MAX_BIO_CHARS) if isinstance(bio, str) else ""  # "bio": null printed "None"
     return (
         f"You are {agent['name']}, {agent['age']}, {agent['occupation']} from {agent['city']} "
-        f"({agent['segment']}). {agent.get('bio', '')}\n"
+        f"({agent['segment']}). {bio}\n"
         f"You have just lived through a public debate about: \"{proposition}\".\n"
         f"Your stance moved from {agent['initial_stance']:+.2f} to {agent['stance']:+.2f} (-1 against … +1 for).\n"
         f"What happened to you during the debate:\n{memory}\n\n"
