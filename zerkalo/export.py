@@ -7,7 +7,9 @@ import io
 import json
 from pathlib import Path
 
-from .rundata import AGENT_KEYS, RunDataError, check_timeline, ensure_dir, read_json, read_text, require_keys, write_text_atomic
+from . import inf5
+from .rundata import (AGENT_KEYS, RunDataError, _swap_in, check_timeline, ensure_dir, read_json, read_text,
+                      require_keys, write_text_atomic)
 from .schemas import scrub
 
 TIMELINE_COLUMNS = ("round", "support", "oppose", "neutral", "mean", "polarization", "exposed", "posts", "reposts")
@@ -89,13 +91,41 @@ def _posts(run_path: Path):
     return POST_COLUMNS, rows
 
 
+SOURCE_FILES = ("timeline.json", "agents.json", "posts.jsonl")
+
+
+def run_is_sealed(run_path: Path) -> bool:
+    """True when any file export reads is an inf512-v1 envelope (the run was written with INF512_MASTER_KEY)."""
+    for name in SOURCE_FILES:
+        try:
+            with open(Path(run_path) / name, "rb") as f:
+                head = f.read(4096)
+        except OSError:
+            continue
+        if inf5.has_inf5_header(head):
+            return True
+    return False
+
+
+def export_is_private(run_path: Path) -> bool:
+    """CSV output is always plaintext; treat it as sensitive when the run is sealed or a master key is set."""
+    return run_is_sealed(run_path) or inf5.load_master() is not None
+
+
 def export_run(run_path: Path, out_dir: Path | None = None) -> list[Path]:
-    """Write the three CSV files into ``out_dir`` (the run folder by default)."""
+    """Write the three CSV files into ``out_dir`` (the run folder by default).
+
+    The CSVs are plaintext by design. For an encrypted run (or with INF512_MASTER_KEY set) they are
+    created owner-only (0600) so the decrypted copy is not readable by other local users."""
     run_path = Path(run_path)
+    private = export_is_private(run_path)
     # Read everything before writing anything: a damaged file must not leave a partial export.
     tables = {"timeline.csv": _timeline(run_path), "agents.csv": _agents(run_path), "posts.csv": _posts(run_path)}
     texts = {name: to_csv(*table) for name, table in tables.items()}
     out = ensure_dir(Path(out_dir) if out_dir else run_path)
     for name, text in texts.items():
-        write_text_atomic(out / name, text)
+        if private:
+            _swap_in(out / name, text, 0o600)
+        else:
+            write_text_atomic(out / name, text)
     return [out / name for name in texts]

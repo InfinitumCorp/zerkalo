@@ -17,7 +17,7 @@ from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .diff import diff, format_diff, load_run
 from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decisions, total_failures
 from .estimate import estimate
-from .export import export_run
+from .export import export_is_private, export_run
 from .geo import announce, annotate_saved_run
 from .history import format_runs, list_runs
 from .interview import ask, load_agent, load_proposition
@@ -734,6 +734,9 @@ def cmd_export(a) -> int:
         return 2
     for f in written:
         print(f)
+    if export_is_private(path):
+        print("warning: this run is encrypted at rest but the CSV files are plaintext (written owner-only, mode 600); "
+              "delete them or keep them somewhere protected", file=sys.stderr)
     return 0
 
 

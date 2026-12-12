@@ -41,7 +41,9 @@ each envelope carries its own random salt (and therefore its own HKDF subkey), r
 the master only requires re-sealing on write.
 
 `zerkalo export` is the deliberate exception: its CSVs are for spreadsheets and are always
-plaintext, even for an encrypted run. Delete them or keep them somewhere protected.
+plaintext, even for an encrypted run. For a sealed run (or whenever `INF512_MASTER_KEY` is set) the
+CSVs are created owner-only (mode 600) and the command prints a warning on stderr. Delete them or
+keep them somewhere protected.
 
 Sealed files are written beside the target and swapped in, so an interrupted write (or in-place
 sealing of a legacy file) leaves the previous file intact.
