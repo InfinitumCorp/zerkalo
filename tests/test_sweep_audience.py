@@ -35,6 +35,22 @@ def test_a_segment_called_all_is_that_segment():
     assert resolve_audiences(["all"], ["All", "Others"]) == ["All"]
 
 
+def test_each_with_a_segment_called_all_does_not_plan_two_runs_in_one_folder():
+    # "audience-all" (whole public) and "audience-All" (the segment) are one folder on Windows and macOS.
+    got = resolve_audiences(["each"], ["All", "Others"])
+    assert got == ["All", "Others"]
+    base = Premise(label="a", text="t")
+    assert len({point(base, "audience", v).label.casefold() for v in got}) == len(got)
+
+
+def test_a_segment_spelled_all_is_refused_rather_than_run_as_the_whole_public():
+    # point() reads the text "all" as the whole public, so this segment's run would have targeted everyone.
+    for values in (["all"], ["each"], ["Others", "ALL"]):
+        with pytest.raises(ValueError, match="named exactly 'all'.*rename"):
+            resolve_audiences(values, ["all", "Others"])
+    assert resolve_audiences(["Others"], ["all", "Others"]) == ["Others"]
+
+
 def test_unknown_segment_and_no_segments():
     with pytest.raises(ValueError, match="no segment named 'Cyclists'.*Students"):
         resolve_audiences(["Cyclists"], SEGMENTS)

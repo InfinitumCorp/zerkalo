@@ -93,7 +93,8 @@ def parse_values(param: str, text: str) -> list:
 
 def resolve_audiences(values: list[str], segments: list[str]) -> list[str]:
     """Audience values as the segments are really spelled: ``each`` expands to the whole public
-    (``all``) followed by every segment. A segment actually named "all" or "each" wins."""
+    (``all``) followed by every segment. A segment actually named "all" or "each" wins, and ``each`` then
+    has no separate whole-public value."""
     if not segments:
         raise ValueError("sweeping the audience needs `segments` in the scenario (or --public)")
     known = {segment_key(s): s for s in segments}
@@ -105,9 +106,16 @@ def resolve_audiences(values: list[str], segments: list[str]) -> list[str]:
         elif key == EVERYONE:
             chosen = [EVERYONE]
         elif key == EACH:
-            chosen = [EVERYONE, *known.values()]
+            # A segment called "All" stands in for the whole public, as above; sweeping both would
+            # put "audience-all" and "audience-All" in one folder on Windows and macOS.
+            chosen = [*([] if EVERYONE in known else [EVERYONE]), *known.values()]
         else:
             raise ValueError(f"no segment named {v!r} (have: {', '.join(known.values())}; or {EVERYONE}, {EACH})")
+        if EVERYONE in chosen and EVERYONE in known:
+            # Run folders and sweep.json record the audience as this text, and "all" there means the
+            # whole public: the segment's run would silently have been a whole-public run.
+            raise ValueError(f"a segment named exactly {EVERYONE!r} cannot be swept by audience, as {EVERYONE!r} "
+                             "means the whole public; rename the segment (for example 'All')")
         out += [x for x in chosen if x not in out]
     if len(out) > MAX_VALUES:
         raise ValueError(f"too many sweep values (at most {MAX_VALUES})")
