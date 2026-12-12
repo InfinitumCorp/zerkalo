@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -546,3 +548,45 @@ def test_install_names_a_file_in_the_way_of_the_data_folder(tmp_path):
     blocker.write_text("not a folder", encoding="utf-8")
     with pytest.raises(NotADirectoryError, match="a file is in the way"):
         geo_fetch.install_datasets(tmp_path / "lock.json", blocker / "sub")
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink") or sys.platform == "win32", reason="needs POSIX symlinks")
+def test_fetch_does_not_write_through_planted_links(tmp_path):
+    payload = b"synthetic-geo"
+    digest = sha256_bytes(payload)
+    lock = _lock(tmp_path, "geoip.dat", digest)
+    dest = tmp_path / "geo"
+    dest.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"keep me")
+    other = tmp_path / "other.txt"
+    other.write_bytes(b"keep me too")
+    os.symlink(victim, dest / ".geoip.dat.partial")  # the old fixed temp name
+    os.symlink(other, dest / "geoip.dat")
+
+    def opener(url: str):
+        if url.endswith(".sha256sum"):
+            return _Body(f"{digest}  geoip.dat\n".encode())
+        return _Body(payload)
+
+    assert install_datasets(lock, dest, opener) == [("geoip.dat", digest)]
+    assert victim.read_bytes() == b"keep me"
+    assert other.read_bytes() == b"keep me too"
+    final = dest / "geoip.dat"
+    assert not final.is_symlink() and final.read_bytes() == payload
+    assert not [p for p in dest.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_fetch_names_a_folder_in_the_way_of_the_data_file(tmp_path):
+    payload = b"synthetic-geo"
+    digest = sha256_bytes(payload)
+    lock = _lock(tmp_path, "geoip.dat", digest)
+    (tmp_path / "geo" / "geoip.dat").mkdir(parents=True)
+
+    def opener(url: str):
+        if url.endswith(".sha256sum"):
+            return _Body(f"{digest}  geoip.dat\n".encode())
+        return _Body(payload)
+
+    with pytest.raises(IsADirectoryError, match="folder is in the way"):
+        install_datasets(lock, tmp_path / "geo", opener)
