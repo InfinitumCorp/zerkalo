@@ -110,3 +110,41 @@ def test_sealed_rewrite_keeps_the_file_mode_and_follows_links(tmp_path, key):
     inf5.AtRest(inf5.load_master()).read_bytes(link)
     assert link.is_symlink() and inf5.has_inf5_header(real.read_bytes())
     assert real.stat().st_mode & 0o777 == 0o600
+
+
+def test_export_of_a_sealed_run_warns_and_keeps_csvs_owner_only(tmp_path, key, capsys):
+    from zerkalo import export
+    runs = tmp_path / "runs"
+    assert zerkalo("run", SCENARIO, "--mock", "--rounds", 3, "--out", runs) == 0
+    folder = only_folder(runs)
+    assert export.run_is_sealed(folder) is True
+    capsys.readouterr()
+    out = tmp_path / "csv"
+    assert zerkalo("export", folder, "--out", out) == 0
+    captured = capsys.readouterr()
+    assert "plaintext" in captured.err and "encrypted" in captured.err
+    for name in ("timeline.csv", "agents.csv", "posts.csv"):
+        f = out / name
+        assert f.read_text(encoding="utf-8-sig").startswith(("round", "id"))
+        assert (f.stat().st_mode & 0o777) == 0o600
+
+
+def test_export_of_a_sealed_run_is_private_even_without_the_key_set_later(tmp_path, key, capsys, monkeypatch):
+    from zerkalo import export
+    runs = tmp_path / "runs"
+    assert zerkalo("run", SCENARIO, "--mock", "--rounds", 3, "--out", runs) == 0
+    folder = only_folder(runs)
+    monkeypatch.delenv("INF512_MASTER_KEY")
+    assert export.run_is_sealed(folder) is True and export.export_is_private(folder) is True
+
+
+def test_export_of_a_plain_run_does_not_warn(tmp_path, capsys, monkeypatch):
+    from zerkalo import export
+    monkeypatch.delenv("INF512_MASTER_KEY", raising=False)
+    runs = tmp_path / "runs"
+    assert zerkalo("run", SCENARIO, "--mock", "--rounds", 3, "--out", runs) == 0
+    folder = only_folder(runs)
+    assert export.run_is_sealed(folder) is False
+    capsys.readouterr()
+    assert zerkalo("export", folder, "--out", tmp_path / "csv") == 0
+    assert "encrypted" not in capsys.readouterr().err
