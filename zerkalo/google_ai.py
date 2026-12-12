@@ -96,7 +96,7 @@ def strip_thoughts(text: str) -> str:
         text = text[m.end():]
     if _OPEN_THOUGHT.match(text):  # never closed: the budget ran out mid-thought, so there is no answer
         return ""
-    return re.sub(r"<think>[\s\S]*?</think>", "", text).strip()
+    return re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.I).strip()
 
 
 class ThoughtStream:

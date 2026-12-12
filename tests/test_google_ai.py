@@ -122,6 +122,7 @@ def test_all_google_fail_ends_on_fallback():
 def test_gemma_thought_stripped_plain_and_streaming():
     assert strip_thoughts("<thought>plan\nmore</thought>\nAnswer") == "Answer"
     assert strip_thoughts("<think>x</think><thought>y</thought>Hi") == "Hi"
+    assert strip_thoughts("Yes <THINK>aside</Think> sure") == "Yes  sure"  # a mid-text block in any case
     g = llm(lambda u, h, b: reply("<thought>hmm</thought>{\"headline\": \"z\"}"))
     assert run(g.structured("s", "p", Note, role="agent")).headline == "z"
     s = ThoughtStream()
