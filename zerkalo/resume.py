@@ -78,6 +78,12 @@ def load_result(sc: Scenario, run_path: Path) -> RunResult:
                      answered_by=summary.get("answered_by") if isinstance(summary.get("answered_by"), dict) else {})
 
 
+def _same_public(a: Public, b: Public) -> bool:
+    """The same world, the same people at their starting stance, and the same follow graph."""
+    return (a.graph_seed == b.graph_seed and a.world.model_dump() == b.world.model_dump()
+            and [x.to_dict() for x in a.agents] == [y.to_dict() for y in b.agents])
+
+
 def load_finished(sc: Scenario, folder: Path, planned: list[tuple[str, Premise | None]],
                   seeds: int) -> tuple[dict[str, RunResult], Public]:
     """The planned runs ``folder`` already holds, by label, and the public they were made with.
@@ -104,6 +110,12 @@ def load_finished(sc: Scenario, folder: Path, planned: list[tuple[str, Premise |
     if first is None:
         raise RunDataError(f"nothing to resume: {folder} holds no finished run of this scenario's premises")
     public = load_public(first)
+    for label in done:
+        run_path = variant_dir(folder, label)
+        if run_path != first and not _same_public(public, load_public(run_path)):
+            raise RunDataError(f"cannot resume: {run_path} and {first} were run on different publics (world, people "
+                               "or follow graph), so their numbers can't share a table; move one of them out of "
+                               f"{folder}, or start a new folder")
     public.check(sc)
     for res in done.values():
         res.graph_seed = public.graph_seed  # kept in scenario.json if the run is saved again

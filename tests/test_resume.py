@@ -300,3 +300,38 @@ def test_damaged_finished_run_is_named(scenario, tmp_path, capsys):
     (folder / "a" / "agents.json").write_text('[{"id": 0}]', encoding="utf-8")
     assert main(["compare", str(scenario), "--resume", str(folder)]) == 2
     assert "is damaged" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("damage", ["people", "world", "graph"])
+def test_finished_runs_on_different_publics_are_not_resumed(scenario, tmp_path, asked, capsys, damage):
+    assert main(["compare", str(scenario), "--out", str(tmp_path / "o")]) == 0
+    folder = only_folder(tmp_path / "o")
+    if damage == "people":
+        path = folder / "b" / "agents.json"
+        agents = read(path)
+        agents[0]["bio"] = "someone else entirely"
+        path.write_text(json.dumps(agents), encoding="utf-8")
+    elif damage == "world":
+        path = folder / "b" / "world.json"
+        world = read(path)
+        world["summary"] = world["summary"] + " (another world)"
+        path.write_text(json.dumps(world), encoding="utf-8")
+    else:
+        path = folder / "b" / "scenario.json"
+        saved = read(path)
+        saved["graph_seed"] = saved["random_seed"] + 1
+        path.write_text(json.dumps(saved), encoding="utf-8")
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    asked.clear()
+    assert main(["compare", str(scenario), "--resume", str(folder)]) == 2
+    assert "different publics" in capsys.readouterr().err
+    assert asked == [] and {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
+
+
+def test_runs_on_the_same_public_still_resume_after_the_simulation_moved_their_stances(scenario, tmp_path, asked):
+    """Saved agents.json holds each person's end-of-run stance and memory; only the start must match."""
+    assert main(["compare", str(scenario), "--out", str(tmp_path / "o")]) == 0
+    folder = only_folder(tmp_path / "o")
+    asked.clear()
+    assert main(["compare", str(scenario), "--resume", str(folder)]) == 0
+    assert asked == []
