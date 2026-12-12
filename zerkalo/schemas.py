@@ -86,10 +86,13 @@ def _percents(data: dict, keys: tuple[str, ...]) -> None:
 def _unknown(data: dict, keys: tuple[str, ...]) -> None:
     """In place: a number given as null (the model does not know it) becomes NaN, which every caller
     already reads as "unknown" (clamp's midpoint, a share of 0, the agent's current view) instead of
-    failing the whole object over one field."""
+    failing the whole object over one field. A boolean is refused: pydantic would read ``true`` as 1.0,
+    a full swing in favour made up from a yes/no."""
     for key in keys:
         if key in data and data[key] is None:
             data[key] = math.nan
+        elif isinstance(data.get(key), bool):
+            raise ValueError(f"{key} must be a number, not {str(data[key]).lower()}")
 
 
 def _numtext(data: dict, keys: tuple[str, ...]) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 
 import pytest
 from pydantic import BaseModel
@@ -278,7 +279,16 @@ def test_agent_action_accepts_common_model_slips(patch, want):
     assert isinstance(act.reasoning, str)
 
 
-@pytest.mark.parametrize("bad", [{"action": "shout"}, {"target_post_id": "[seven]"}, {"new_stance": None}])
+def test_agent_action_null_stance_means_no_change():
+    # A null new_stance is "I don't know", not garbage: the decision stands and Simulation._apply keeps
+    # the agent's current view (NaN), instead of the whole decision falling back to the rule model.
+    raw = {"action": "comment", "target_post_id": 7, "text": "hm", "new_stance": None, "reasoning": "r"}
+    llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
+    act = run(llm.structured("s", "p", AgentAction, role="agent"))
+    assert act.action == "comment" and math.isnan(act.new_stance)
+
+
+@pytest.mark.parametrize("bad", [{"action": "shout"}, {"target_post_id": "[seven]"}, {"new_stance": "high"}])
 def test_agent_action_still_refuses_real_garbage(bad):
     raw = {"action": "comment", "target_post_id": 7, "text": "hm", "new_stance": 0.1, "reasoning": "r", **bad}
     llm = make([], lambda b: {"choices": [{"message": {"content": json.dumps(raw)}}]})
@@ -324,7 +334,8 @@ def test_persona_draft_slips_do_not_fail_the_batch(patch, check):
 
 
 @pytest.mark.parametrize("bad", [{"age": "thirty"}, {"age": "unknown"}, {"age": "34 years 5 months"}, {"values": 5}, {"city": True}, {"city": ["x"]},
-                                 {"values": [True]}, {"stance": None}])
+                                 {"values": [True]}, {"stance": True},
+                                 {"certainty": False}])
 def test_persona_draft_still_refuses_garbage(bad):
     from zerkalo.schemas import PersonaBatch
 
@@ -351,7 +362,7 @@ def test_segment_slips_do_not_fail_the_world(patch, check):
     assert check(Segment(**{**_SEG, **patch}))
 
 
-@pytest.mark.parametrize("bad", [{"share": "lots"}, {"share": "%"}, {"baseline_stance": None},
+@pytest.mark.parametrize("bad", [{"share": "lots"}, {"share": "%"}, {"baseline_stance": True},
                                  {"susceptibility": "high"}])
 def test_segment_still_refuses_garbage(bad):
     from pydantic import ValidationError
