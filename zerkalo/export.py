@@ -1,5 +1,5 @@
-"""A finished run as spreadsheets: timeline.csv, agents.csv and posts.csv (and interviews.csv once anyone
-in it has been interviewed). A comparison or sweep folder becomes one table, comparison.csv or sweep.csv,
+"""A finished run as spreadsheets: timeline.csv, agents.csv and posts.csv (seeds.csv for a run replayed on
+several seeds, interviews.csv once anyone in it has been interviewed). A comparison or sweep folder becomes one table, comparison.csv or sweep.csv,
 with a row per variant or value."""
 
 from __future__ import annotations
@@ -25,6 +25,9 @@ COMPARISON_COLUMNS = ("rank", "label", "status", "premise", "support_mean", "sup
                       "sharers", "shares", "comments", "likes", "depth")
 SWEEP_COLUMNS = ("run", "status", "best", "support_mean", "support_min", "support_max", "vs_baseline", "wins",
                  "seeds", "oppose", "exposure", "sharers", "shares", "depth", "llm_decisions", "llm_failures")
+SEED_COLUMNS = ("seed", "final_support", "final_oppose", "support_delta", "mean_stance_delta", "final_polarization",
+                "exposure", "tipping_round", "llm_decisions", "llm_failures", "sharers", "shares", "comments", "likes",
+                "depth")
 SPREAD_KEYS = ("sharers", "shares", "comments", "likes", "depth")
 
 # Excel and friends run a cell that starts like this as a formula, and names and posts are written by a model.
@@ -100,6 +103,27 @@ def _posts(run_path: Path):
     return POST_COLUMNS, rows
 
 
+def _seeds(run_path: Path):
+    """replicates.json (written by --seeds N, the first entry being the run itself): a row per seed with its
+    outcome, how the premise spread, and each segment's final mean stance."""
+    path = run_path / "replicates.json"
+    data = scrub(read_json(path, list))
+    segments: dict[str, None] = {}
+    rows = []
+    for i, r in enumerate(data):
+        if not isinstance(r, dict):
+            raise RunDataError(f"{path} entry #{i} must be a JSON object")
+        row = {**r, "seed": r.get("run_seed")}
+        spread = r.get("spread") if isinstance(r.get("spread"), dict) else {}
+        row |= {k: spread[k] for k in SPREAD_KEYS if k in spread}
+        by_segment = r.get("segments") if isinstance(r.get("segments"), dict) else {}
+        for name, seg in by_segment.items():
+            segments[f"final: {name}"] = None
+            row[f"final: {name}"] = seg.get("final") if isinstance(seg, dict) else None
+        rows.append(row)
+    return (*SEED_COLUMNS, *segments), rows
+
+
 def _interviews(run_path: Path, skipped: list[int]):
     """interviews.jsonl is an append-only log that `interview` adds to; a line torn by a crash
     is skipped (its number added to ``skipped``) rather than costing the whole export."""
@@ -114,6 +138,8 @@ def export_run(run_path: Path, out_dir: Path | None = None, skipped: list[int] |
     run_path = Path(run_path)
     # Read everything before writing anything: a damaged file must not leave a partial export.
     tables = {"timeline.csv": _timeline(run_path), "agents.csv": _agents(run_path), "posts.csv": _posts(run_path)}
+    if (run_path / "replicates.json").is_file():
+        tables["seeds.csv"] = _seeds(run_path)
     if (run_path / "interviews.jsonl").is_file():
         tables["interviews.csv"] = _interviews(run_path, skipped if skipped is not None else [])
     texts = {name: to_csv(*table) for name, table in tables.items()}

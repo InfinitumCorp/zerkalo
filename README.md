@@ -124,8 +124,9 @@ zerkalo diff runs/<compare-a> runs/<compare-b>
 # --json prints the listed people as records (id, name, segment, stances, moved, influence, persona, asked)
 zerkalo agents runs/<run-dir>
 
-# the run as spreadsheets: timeline.csv, agents.csv, posts.csv, and interviews.csv once anyone has
-# been interviewed (into the run folder, or --out DIR).
+# the run as spreadsheets: timeline.csv, agents.csv, posts.csv, seeds.csv for a run with --seeds N (a row
+# per seed: outcome, spread, each segment's final stance), and interviews.csv once anyone has been
+# interviewed (into the run folder, or --out DIR).
 # Text that a spreadsheet would run as a formula gets a leading apostrophe.
 zerkalo export runs/<run-dir>
 # a compare or sweep folder becomes one table, comparison.csv or sweep.csv: a row per variant or

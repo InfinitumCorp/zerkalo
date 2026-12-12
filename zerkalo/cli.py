@@ -1038,7 +1038,7 @@ def main(argv: list[str] | None = None) -> int:
     df.add_argument("run_b")
     df.add_argument("--json", action="store_true", help="print the comparison as JSON")
 
-    x = sub.add_parser("export", help="write a finished run as CSV files (timeline, agents, posts, interviews)")
+    x = sub.add_parser("export", help="write a finished run as CSV files (timeline, agents, posts, seeds, interviews)")
     x.add_argument("run")
     x.add_argument("--out", help="folder for the CSV files (default: the run folder)")
 

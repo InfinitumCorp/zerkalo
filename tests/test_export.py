@@ -76,3 +76,30 @@ def test_cli_export_missing_things(run_folder, tmp_path, capsys):
     assert main(["export", str(run_folder)]) == 2
     assert "posts.jsonl" in capsys.readouterr().err
     assert main(["export", str(run_folder), "--out", " "]) == 2
+
+
+def test_export_a_run_on_several_seeds_writes_a_row_per_seed(tmp_path):
+    from zerkalo.ensemble import run_seeds
+    sc = load_scenario(EXAMPLE)
+    sc.n_agents, sc.n_llm_agents, sc.rounds = 30, 4, 4
+    folder = asyncio.run(run_seeds(Simulation(sc, MockLLM()), seeds=3)).save(tmp_path / "run")
+    written = export_run(folder)
+    assert [p.name for p in written] == ["timeline.csv", "agents.csv", "posts.csv", "seeds.csv"]
+    rows = _read(folder / "seeds.csv")
+    saved = json.loads((folder / "replicates.json").read_text(encoding="utf-8"))
+    assert [int(r["seed"]) for r in rows] == [s["run_seed"] for s in saved]
+    assert [float(r["final_support"]) for r in rows] == [s["final_support"] for s in saved]
+    name = next(iter(saved[1]["segments"]))
+    assert float(rows[1][f"final: {name}"]) == saved[1]["segments"][name]["final"]
+    assert rows[0]["sharers"] == str(saved[0]["spread"]["sharers"])
+
+
+def test_a_single_seed_run_has_no_seeds_csv(run_folder):
+    assert "seeds.csv" not in [p.name for p in export_run(run_folder)]
+
+
+def test_damaged_replicates_writes_nothing(run_folder, capsys):
+    (run_folder / "replicates.json").write_text("[1]", encoding="utf-8")
+    assert main(["export", str(run_folder)]) == 2
+    assert "entry #0" in capsys.readouterr().err
+    assert not list(run_folder.glob("*.csv"))
