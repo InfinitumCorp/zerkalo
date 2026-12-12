@@ -1517,3 +1517,32 @@ def test_run_does_not_depend_on_string_hash_randomisation():
         assert p.returncode == 0, p.stderr[-2000:]
         outs.append(p.stdout)
     assert outs[0] == outs[1]
+
+
+def test_one_like_and_one_repost_per_person_and_post():
+    from zerkalo.schemas import AgentAction
+    from zerkalo.simulation import Post
+
+    sim = Simulation(small(), MockLLM())
+    run(sim.setup())
+    a, b = sim.agents[:2]
+    a.memory = []
+    posts = [Post(0, 1, 99, "Ivan", "post", "hello", 0.5, root=0)]
+    act = lambda kind, tgt: AgentAction(action=kind, target_post_id=tgt, text=None, new_stance=0.1, reasoning="")
+    sim._apply(a, act("like", 0), posts, 2, {})
+    sim._apply(a, act("like", 0), posts, 3, {})  # the post is still in the feed a round later
+    sim._apply(a, act("repost", 0), posts, 3, {})
+    sim._apply(b, act("repost", 1), posts, 4, {})
+    sim._apply(a, act("repost", 2), posts, 4, {})  # b's repost leads to the original: a reposted it already
+    sim._apply(a, act("like", 1), posts, 4, {})  # a like through a repost lands on the original: already liked
+    assert (posts[0].likes, posts[0].reposts) == (1, 2) and len(posts) == 3
+    # The refused repeats are not remembered as done (the stance did not move either).
+    assert [m.split(";")[0] for m in a.memory] == ["round 2: you like post [0] by Ivan",
+                                                   "round 3: you repost post [0] by Ivan"]
+    # A new run starts with no one having liked anything.
+    res = run(sim.run())
+    seen = set()
+    for p in res.posts:
+        if p.kind == "repost":
+            assert (p.author, p.parent) not in seen
+            seen.add((p.author, p.parent))

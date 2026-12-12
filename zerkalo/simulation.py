@@ -154,6 +154,9 @@ class Simulation:
         # (compare's variants share one setup, which would otherwise be counted once per variant).
         self.setup_usage: dict[str, int] = {}
         self._posts: list[Post] = []  # the running round's posts, set by run()
+        # (agent id, "like"/"repost", original post id) already done this run: one like and one
+        # repost per post and person, as on X (a post stays in feeds for 4 rounds).
+        self._engaged: set[tuple[int, str, int]] = set()
 
     async def setup(self) -> None:
         before = chain_usage(self.llm)
@@ -186,6 +189,7 @@ class Simulation:
         rng = random.Random(sc.random_seed * 7919 + 1)
         posts: list[Post] = []
         self._posts = posts  # a repost in a feed shows its original's counts (see _llm_decide)
+        self._engaged = set()
         by_id = {a.id: a for a in self.agents}
         source_followers: set[int] = set()
         exposed: set[int] = set()
@@ -367,6 +371,14 @@ Decide what you do next. action is one of post, repost, comment, like, ignore.
             # A feed never shows one's own posts, but a followee's repost of one leads back to it
             # through the redirect above: no liking or reposting oneself (it inflated top posts).
             target = None
+        if target is not None and act.action in ("like", "repost"):
+            key = (a.id, act.action, target.id)
+            if key in self._engaged:
+                # Already liked (reposted) it in an earlier round, while it stayed in the feed:
+                # a second like would count one person twice in the engagement and top posts.
+                target = None
+            else:
+                self._engaged.add(key)
         done = act.action
         if act.action == "post" and act.text:
             posts.append(Post(len(posts), r, a.id, a.name, "post", act.text, a.stance))
