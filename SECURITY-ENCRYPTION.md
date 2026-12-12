@@ -10,9 +10,9 @@ envelope contract is `third_party/inf512-v1/vectors/inf512-v1.json`.
 
 | Data | Where | How |
 |---|---|---|
-| Run artifacts: `scenario.json`, `world.json`, `agents.json`, `timeline.json`, `summary.json`, `posts.jsonl` | run directory (`runs/<stamp>-<slug>/`) | AES-256-GCM envelopes (`zerkalo/inf5.py` `AtRest`) |
+| Run artifacts: `scenario.json`, `world.json`, `agents.json`, `timeline.json`, `summary.json`, `posts.jsonl`, `replicates.json` | run directory (`runs/<stamp>-<slug>/`) | AES-256-GCM envelopes (`zerkalo/inf5.py` `AtRest`) |
 | Forecast artifacts written by `zerkalo report`: `forecast.json`, `report.md`, `report.html` | run directory | AES-256-GCM |
-| Comparison table `comparison.md` from `zerkalo compare` | compare output directory | AES-256-GCM |
+| `comparison.md` / `comparison.json` from `zerkalo compare`, `sweep.md` / `sweep.json` from `zerkalo sweep` | compare or sweep output directory | AES-256-GCM |
 | Geo-routing annotation `geo.json` (when the geo switch is on) | run directory | AES-256-GCM |
 | Generic file/record secrets (tokens, API responses at rest) | any caller of the port | AES-256-GCM; XTS+HMAC available for ≥16-byte blobs |
 
@@ -30,7 +30,7 @@ proves Python and Node produce byte-identical GCM and XTS+HMAC envelopes.
   Generate: `python -c "from zerkalo.inf5 import random_master; print(random_master().hex())"`.
 - One key per user/org/device. Never commit a key — not in scenarios, settings, or tests.
 - No master key configured → **behaviour is unchanged**: artifacts are plaintext and one
-  warning is logged per store. Nothing refuses to start.
+  warning is logged per process. Nothing refuses to start.
 - Reading an INF5-encrypted artifact without a master key fails with a clear
   `Inf5Error` ("encrypted but INF512_MASTER_KEY is not set") rather than silently
   returning ciphertext-as-text.
@@ -39,6 +39,12 @@ Rotation: re-run with a new `INF512_MASTER_KEY` after migrating data — old env
 readable by setting the old key for that read; there is no online rotation service. Since
 each envelope carries its own random salt (and therefore its own HKDF subkey), rotating
 the master only requires re-sealing on write.
+
+`zerkalo export` is the deliberate exception: its CSVs are for spreadsheets and are always
+plaintext, even for an encrypted run. Delete them or keep them somewhere protected.
+
+Sealed files are written beside the target and swapped in, so an interrupted write (or in-place
+sealing of a legacy file) leaves the previous file intact.
 
 ## Migration
 

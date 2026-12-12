@@ -26,7 +26,7 @@ from .public import load_public
 from .report import generate
 from .resume import is_finished, load_finished
 from .roster import SORTS, format_roster, load_roster, select
-from .rundata import RunDataError, ensure_dir
+from .rundata import RunDataError, ensure_dir, read_json, read_text
 from .settings import (
     GeoSettingsError,
     Settings,
@@ -444,7 +444,7 @@ async def cmd_sweep(a) -> int:
     except BaseException:
         _after_stop(out, "sweep.md", "sweep")
         raise
-    print((out / "sweep.md").read_text(encoding="utf-8"))
+    print(read_text(out / "sweep.md"))
     announce(out, sc)
     print(f"Best {a.param}: {format_value(result['best_value'])}  ·  {out}")
     print(_usage_line(llm))
@@ -513,32 +513,32 @@ def _saved_models(run_path: Path):
 
     from .config import Models
     try:
-        data = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))
+        data = read_json(run_path / "scenario.json", dict)
         return Models(**data["models"])
-    except (OSError, ValueError, KeyError, TypeError, ValidationError, RecursionError):
+    except (OSError, RunDataError, ValueError, KeyError, TypeError, ValidationError, RecursionError):
         return Models()
 
 
 def _is_mock_run(run_path: Path) -> bool:
     try:
-        return json.loads((run_path / "summary.json").read_text(encoding="utf-8-sig"))["mock"] is True
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return read_json(run_path / "summary.json", dict)["mock"] is True
+    except (OSError, RunDataError, KeyError, TypeError):
         return False
 
 
 def _stopped_early(run_path: Path) -> int | None:
     """The rounds a stopped run was meant to last; None for a complete (or unreadable) one."""
     try:
-        s = json.loads((run_path / "summary.json").read_text(encoding="utf-8-sig"))
+        s = read_json(run_path / "summary.json", dict)
         return int(s["stopped_early"]["planned_rounds"])
-    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+    except (OSError, RunDataError, ValueError, KeyError, TypeError, OverflowError):
         return None
 
 
 def _saved_scenario_name(run_path: Path) -> str | None:
     try:
-        name = json.loads((run_path / "scenario.json").read_text(encoding="utf-8-sig"))["name"]
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        name = read_json(run_path / "scenario.json", dict)["name"]
+    except (OSError, RunDataError, KeyError, TypeError):
         return None
     return name if isinstance(name, str) else None
 
