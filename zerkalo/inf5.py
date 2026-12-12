@@ -276,7 +276,9 @@ class AtRest:
         return product_info("atrest", name)
 
     def write_bytes(self, path: Path, data: bytes, *, name: str | None = None) -> None:
-        path.write_bytes(seal_gcm(self.master, self.info_for(name or path.name), data))
+        from .rundata import write_bytes_atomic  # here: rundata imports this module
+
+        write_bytes_atomic(path, seal_gcm(self.master, self.info_for(name or path.name), data))
 
     def write_json(self, path: Path, obj: object, *, name: str | None = None) -> None:
         import json as _json
@@ -289,8 +291,10 @@ class AtRest:
         if not has_inf5_header(env):
             # migrate-on-read: legacy plaintext is sealed once, then served from ciphertext.
             env = migrate_to_gcm(self.master, info, env)
+            from .rundata import write_bytes_atomic
+
             try:
-                path.write_bytes(env)
+                write_bytes_atomic(path, env)  # in place would destroy the only copy if interrupted
             except OSError:
                 log.warning("could not re-encrypt %s in place; it stays plaintext on disk", path)
         return open_gcm(self.master, info, env)
@@ -304,8 +308,12 @@ class AtRest:
 
 ARTIFACTS = (
     "scenario.json", "world.json", "agents.json", "timeline.json", "summary.json",
-    "forecast.json", "report.md", "report.html", "geo.json",
+    "forecast.json", "report.md", "report.html", "geo.json", "posts.jsonl", "replicates.json",
+    "comparison.md", "comparison.json", "sweep.md", "sweep.json",
 )
+
+
+_warned_plaintext = False
 
 
 def at_rest() -> AtRest | None:
@@ -314,14 +322,17 @@ def at_rest() -> AtRest | None:
     Configured via INF512_MASTER_KEY (64 bytes hex or base64; generate with
     ``python -c "from zerkalo.inf5 import random_master; print(random_master().hex())"``).
     One key per operator/user/org — never commit it. With no key configured the
-    behaviour is unchanged (plaintext artifacts) and one warning is logged.
+    behaviour is unchanged (plaintext artifacts) and one warning is logged per process.
     """
     master = load_master()
     if master is None:
-        log.warning(
-            "INF512_MASTER_KEY is not set; run artifacts are written as plaintext. "
-            "Set it to a 64-byte hex key to enable inf512-v1 encryption at rest."
-        )
+        global _warned_plaintext
+        if not _warned_plaintext:  # asked once per file written: a compare repeated it dozens of times
+            _warned_plaintext = True
+            log.warning(
+                "INF512_MASTER_KEY is not set; run artifacts are written as plaintext. "
+                "Set it to a 64-byte hex key to enable inf512-v1 encryption at rest."
+            )
         return None
     return AtRest(master)
 

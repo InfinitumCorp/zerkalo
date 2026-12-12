@@ -7,6 +7,7 @@ import json
 import math
 import functools
 import os
+import stat
 from pathlib import Path
 
 from . import inf5
@@ -51,6 +52,21 @@ def ensure_dir(path: Path) -> Path:
 
 def write_text_atomic(path: Path, text: str) -> None:
     """Write beside the target and swap in, so an interrupted write never leaves a half-written file."""
+    _swap_in(Path(path), text, None)
+
+
+def write_bytes_atomic(path: Path, data: bytes) -> None:
+    """``write_text_atomic`` for bytes that replaces a file as writing into it would: a link is
+    followed and an existing file keeps its permissions. For sealed files and in-place sealing."""
+    path = Path(os.path.realpath(path))
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        mode = None
+    _swap_in(path, data, mode)
+
+
+def _swap_in(path: Path, content: str | bytes, mode: int | None) -> None:
     import tempfile
 
     path = Path(path)
@@ -62,15 +78,16 @@ def write_text_atomic(path: Path, text: str) -> None:
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     tmp = Path(name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:  # same newlines as write_text
-            f.write(text)
+        binary = isinstance(content, bytes)
+        with os.fdopen(fd, "wb" if binary else "w", encoding=None if binary else "utf-8") as f:  # text: same newlines as write_text
+            f.write(content)
             f.flush()
             # Without this a crash or power cut can keep the rename but not the data, leaving a
             # blank file where a paid-for result (or the previous good one) was.
             os.fsync(f.fileno())
         # mkstemp creates the file owner-only (0600); give it the mode write_text would (0666 minus
         # the umask) so reports stay readable by whoever could read them before.
-        os.chmod(tmp, 0o666 & ~_umask())
+        os.chmod(tmp, 0o666 & ~_umask() if mode is None else mode)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)

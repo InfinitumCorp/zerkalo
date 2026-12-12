@@ -19,7 +19,7 @@ from .ensemble import check_seeds, mean_support, paired, run_seeds, supports, to
 from .llm import LLM
 from .public import Public
 from .report import md_cell, one_line
-from .rundata import ensure_dir, write_text_atomic
+from .rundata import ensure_dir, write_artifact
 from .simulation import RunResult, Simulation
 
 PARAMS = ("reach", "stance", "inject_round", "audience")
@@ -226,8 +226,8 @@ def write(sc: Scenario, result: dict, out_dir: Path, missing: list | None = None
         title, _, body = text.partition("\n\n")
         names = ", ".join(format_value(v) for v in missing)
         text = f"{title}\n\n**Incomplete:** the sweep stopped before these values finished: {names}.\n\n{body}"
-    write_text_atomic(out_dir / "sweep.md", text)
-    write_text_atomic(out_dir / "sweep.json", json.dumps(result, ensure_ascii=False, indent=2))
+    write_artifact(out_dir / "sweep.md", text)
+    write_artifact(out_dir / "sweep.json", json.dumps(result, ensure_ascii=False, indent=2))
 
 
 def curve(sc: Scenario, premise: Premise, param: str, baseline: RunResult, points: list) -> dict:

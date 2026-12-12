@@ -26,7 +26,7 @@ from .llm import LLM, MockLLM, ZerkaloLLMError, premise_strength
 from .network import build_graph
 from .personas import Agent, build_population
 from .public import Public
-from .rundata import ensure_dir, write_artifact, write_text_atomic
+from .rundata import ensure_dir, write_artifact
 from .schemas import AgentAction, WorldModel, clamp
 from .spread import premise_spread
 from .world import build_world
@@ -193,7 +193,7 @@ class RunResult:
         # added on --resume) that is interrupted between the two must stay readable.
         if self.replicates:
             first = {k: v for k, v in summary.items() if k != "ensemble"}
-            write_text_atomic(d / "replicates.json", json.dumps([first, *self.replicates], ensure_ascii=False, indent=2))
+            write_artifact(d / "replicates.json", json.dumps([first, *self.replicates], ensure_ascii=False, indent=2))
         dump("summary.json", summary)
         write_artifact(d / "posts.jsonl", "".join(json.dumps(_post_dict(p), ensure_ascii=False) + "\n" for p in self.posts))
         maybe_annotate(d, self.scenario, self.posts)
