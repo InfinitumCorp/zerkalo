@@ -108,7 +108,7 @@ zerkalo runs
 
 # two finished runs side by side: support, exposure, each segment, and (when both used the same
 # public) who ends up supporting it after one message but not the other. --json for the numbers.
-# Warns when the comparison isn't like for like: different people, rounds, seeds or models
+# Warns when the comparison isn't like for like: different people, rounds, random seeds, numbers of seeds or models
 zerkalo diff runs/<run-a> runs/<run-b>
 
 # who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)
@@ -135,6 +135,8 @@ people who saw it and who passed it on. A no-premise baseline has no `spread`.
 answers may not come from the models the scenario names.
 With `--seeds N` the folder describes the first seed; `summary.json → ensemble` holds the spread over
 all seeds and `replicates.json` each seed's full summary.
+
+Names, posts and replies are written by a model. Before printing them, `zerkalo` replaces control characters (terminal escape sequences) with `�`; the saved run files are not changed.
 
 ## Scenario file
 

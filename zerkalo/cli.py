@@ -40,6 +40,7 @@ from .simulation import Simulation, chain_answers, chain_usage, run_dir
 from .spread import format_spread
 from .sweep import PARAMS, check_sweep, format_value, parse_values, resolve_audiences, sweep
 from .sweep import plan as plan_sweep
+from .terminal import emit, flush_output, printable, printable_json
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
 MAX_PANEL = 20
@@ -74,6 +75,11 @@ models:
   analyst_effort: high
   concurrency: 8
 """
+
+
+def print(*values, **kwargs) -> None:
+    """Every line this module prints: names, posts, replies and headlines come from a model or a run file."""
+    emit(*(printable(str(v)) for v in values), **kwargs)
 
 
 def _bar(v: float, w: int = 24) -> str:
@@ -288,7 +294,7 @@ async def cmd_run(a) -> int:
         unseen = ""
         if partial.premise and partial.premise.inject_round > done:
             unseen = f" The premise (round {partial.premise.inject_round}) had not been released yet."
-        print(f"stopped early; the {done} of {partial.planned_rounds} rounds that finished are saved: {saved}"
+        print(f"stopped early; the {done} of {partial.planned_rounds or done} rounds that finished are saved: {saved}"
               f"{unseen}\nWrite their forecast with: zerkalo report {saved}", file=sys.stderr)
 
     res = await run_seeds(sim, a.seeds, progress=_progress,
@@ -669,7 +675,7 @@ def cmd_runs(a) -> int:
         return 2
     entries = list_runs(path)
     if a.json:
-        print(json.dumps(entries[:a.limit], ensure_ascii=False, indent=2))
+        print(printable_json(json.dumps(entries[:a.limit], ensure_ascii=False, indent=2)))
         return 0
     if not entries:
         print(f"no runs in {path}")
@@ -714,7 +720,7 @@ def cmd_diff(a) -> int:
             return 2
     result = diff(*runs)
     if a.json:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        print(printable_json(json.dumps(result, ensure_ascii=False, indent=2)))
     else:
         print(format_diff(result), end="")
     return 0
@@ -816,6 +822,13 @@ def _attach_negative_values(argv: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    finally:
+        flush_output()
+
+
+def _main(argv: list[str] | None) -> int:
     for stream in (sys.stdout, sys.stderr):  # Windows consoles (e.g. cp1251) can't print the bars/Cyrillic otherwise
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")

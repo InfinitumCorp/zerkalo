@@ -107,6 +107,10 @@ def _warnings(a: dict, b: dict, shared: bool) -> list[str]:
         out.append(f"The runs lasted different numbers of rounds ({sa['rounds']} and {sb['rounds']}).")
     if sa.get("run_seed") != sb.get("run_seed"):
         out.append("The runs used different random seeds, so small differences may be luck.")
+    counts = [s["ensemble"].get("seeds") if isinstance(s.get("ensemble"), dict) else None for s in (sa, sb)]
+    if all(_number(n) for n in counts) and counts[0] != counts[1]:
+        out.append(f"The runs averaged different numbers of seeds ({counts[0]} and {counts[1]}), so the "
+                   "\"mean of seeds\" row does not compare like with like.")
     if warning := _model_warning(a, b):
         out.append(warning)
     if (sa.get("mock") is True) != (sb.get("mock") is True):
