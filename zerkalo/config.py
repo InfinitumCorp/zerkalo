@@ -274,6 +274,8 @@ def load_scenario(path: str | Path) -> Scenario:
         data = yaml.safe_load(raw)
     except yaml.YAMLError as e:
         raise ScenarioError(f"invalid YAML in {path}: {e}") from e
+    except ValueError as e:  # an impossible date, or an integer past Python's digit limit
+        raise ScenarioError(f"invalid value in {path}: {e}") from e
     if data is None:
         raise ScenarioError(f"scenario file is empty: {path}")
     if not isinstance(data, dict):

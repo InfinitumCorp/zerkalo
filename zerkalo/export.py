@@ -83,7 +83,7 @@ def _posts(run_path: Path):
             continue
         try:
             post = json.loads(line)
-        except (json.JSONDecodeError, RecursionError) as e:
+        except (ValueError, RecursionError) as e:
             raise RunDataError(f"{path} line {n} is not valid JSON") from e
         if not isinstance(post, dict):
             raise RunDataError(f"{path} line {n} must be a JSON object")
