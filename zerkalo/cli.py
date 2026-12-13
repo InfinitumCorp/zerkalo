@@ -288,7 +288,7 @@ async def cmd_run(a) -> int:
         unseen = ""
         if partial.premise and partial.premise.inject_round > done:
             unseen = f" The premise (round {partial.premise.inject_round}) had not been released yet."
-        print(f"stopped early; the {done} of {partial.planned_rounds} rounds that finished are saved: {saved}"
+        print(f"stopped early; the {done} of {partial.planned_rounds or done} rounds that finished are saved: {saved}"
               f"{unseen}\nWrite their forecast with: zerkalo report {saved}", file=sys.stderr)
 
     res = await run_seeds(sim, a.seeds, progress=_progress,

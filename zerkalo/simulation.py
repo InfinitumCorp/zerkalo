@@ -251,7 +251,8 @@ class Simulation:
     async def run(self, progress: Callable[[dict], None] | None = None, run_seed: int | None = None,
                   on_stop: Callable[[RunResult], None] | None = None) -> RunResult:
         """on_stop: called with the rounds that did finish when a later one is stopped (Ctrl+C, an
-        error), so that paid-for rounds can be saved. Not called before the first round finishes.
+        error) or ``progress`` raises, so that paid-for rounds can be saved. Not called before the
+        first round finishes. Its ``planned_rounds`` is None when every round had finished.
 
         run_seed: seed for this run's randomness (who is online, whom the source reaches, the
         crowd's choices); the scenario's random_seed by default. World, public and graph are not
@@ -300,6 +301,13 @@ class Simulation:
                              graph_seed=self.graph_seed, mock=isinstance(self.llm, MockLLM),
                              answered_by={k: v for k, v in answered.items() if v}, planned_rounds=planned)
 
+        def hand_over(*finished, planned: int | None) -> None:
+            if on_stop:
+                try:
+                    on_stop(result(*finished, planned=planned))
+                except OSError:
+                    pass  # the error that stopped the run is the one to report
+
         for r in range(1, sc.rounds + 1):
             # What the finished rounds left behind, in case this one is stopped part-way.
             kept = (len(posts), set(exposed), failures, decisions_asked)
@@ -339,12 +347,9 @@ class Simulation:
             try:
                 decisions = await asyncio.gather(*(decide(a) for a in active))
             except BaseException:  # includes Ctrl+C. Nothing of this round has been applied to anyone yet
-                if on_stop and r > 1:
+                if r > 1:
                     n_posts, seen, failed, asked = kept
-                    try:
-                        on_stop(result(posts[:n_posts], seen, failed, asked, planned=sc.rounds))
-                    except OSError:
-                        pass  # the error that stopped the run is the one to report
+                    hand_over(posts[:n_posts], seen, failed, asked, planned=sc.rounds)
                 raise
             self.calls.check()
             for a, act in decisions:
@@ -353,7 +358,12 @@ class Simulation:
             snap = self._snapshot(r, posts, exposed)
             timeline.append(snap)
             if progress:
-                progress(snap)
+                try:
+                    progress(snap)
+                except BaseException:  # e.g. a closed pipe under `| head`: this round is finished and paid for
+                    hand_over(posts, exposed, failures, decisions_asked,
+                              planned=sc.rounds if r < sc.rounds else None)
+                    raise
 
         return result(posts, exposed, failures, decisions_asked)
 

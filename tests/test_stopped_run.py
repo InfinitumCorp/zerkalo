@@ -124,3 +124,22 @@ def test_report_runs_and_diff_say_it_was_stopped(scenario, tmp_path, monkeypatch
     assert "Run B was stopped early" in capsys.readouterr().out
     assert main(["report", str(whole), "--mock"]) == 0
     assert "stopped before" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("failing_round, rounds", [(3, 3), (5, 5)])
+def test_a_failing_progress_display_keeps_the_finished_rounds(scenario, tmp_path, monkeypatch, capsys,
+                                                              failing_round, rounds):
+    """`zerkalo run … | head` closes the pipe: printing a finished round raises after it was paid for."""
+    def progress(snap):
+        if snap["round"] == failing_round:
+            raise BrokenPipeError(32, "Broken pipe")
+
+    monkeypatch.setattr(cli, "_progress", progress)
+    assert main(["run", scenario, "--out", str(tmp_path / "o")]) == 1
+    (out,) = (tmp_path / "o").iterdir()
+    s = read(out, "summary.json")
+    assert s["rounds"] == rounds
+    # after the last round nothing is missing, so the run is not marked as stopped early
+    assert s.get("stopped_early") == ({"planned_rounds": 5} if rounds < 5 else None)
+    assert [t["round"] for t in read(out, "timeline.json")] == list(range(rounds + 1))
+    assert f"{rounds} of 5 rounds" in capsys.readouterr().err
