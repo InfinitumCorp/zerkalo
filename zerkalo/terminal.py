@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import builtins
+import os
 import re
+import sys
+from typing import Any
 
 # Everything in C0 and C1 except tab and newline, plus DEL. ESC and the one-byte CSI/OSC (U+009B, U+009D)
 # start sequences that can rewrite lines already on screen, retitle the window or set the clipboard.
@@ -19,3 +23,35 @@ def printable(text: str) -> str:
 def printable_json(text: str) -> str:
     """``printable`` for ``json.dumps`` output: escaped rather than replaced, so scripts read the same data."""
     return _JSON_RAW.sub(lambda m: f"\\u{ord(m[0]):04x}", text)
+
+
+def _discard(stream: Any) -> None:
+    """Point a stream whose reader has gone at the null device, so later writes and the exit flush succeed."""
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, stream.fileno())
+        finally:
+            os.close(devnull)
+    except (AttributeError, OSError, ValueError):  # no real file behind the stream: nothing to redirect
+        pass
+
+
+def emit(*values: Any, file: Any = None, **kwargs: Any) -> None:
+    """``print`` that outlives its reader: ``zerkalo compare --report | head`` must still write the reports."""
+    stream = sys.stdout if file is None else file
+    try:
+        builtins.print(*values, file=stream, **kwargs)
+    except BrokenPipeError:
+        _discard(stream)
+
+
+def flush_output() -> None:
+    """Flush what is still buffered; a reader that left early is not an error."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except BrokenPipeError:
+            _discard(stream)
+        except (AttributeError, ValueError):  # no stream (pythonw) or already closed
+            pass

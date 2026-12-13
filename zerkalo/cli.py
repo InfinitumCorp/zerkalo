@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import builtins
 import json
 import os
 import sys
@@ -41,7 +40,7 @@ from .simulation import Simulation, chain_answers, chain_usage, run_dir
 from .spread import format_spread
 from .sweep import PARAMS, check_sweep, format_value, parse_values, resolve_audiences, sweep
 from .sweep import plan as plan_sweep
-from .terminal import printable, printable_json
+from .terminal import emit, flush_output, printable, printable_json
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
 MAX_PANEL = 20
@@ -80,7 +79,7 @@ models:
 
 def print(*values, **kwargs) -> None:
     """Every line this module prints: names, posts, replies and headlines come from a model or a run file."""
-    builtins.print(*(printable(str(v)) for v in values), **kwargs)
+    emit(*(printable(str(v)) for v in values), **kwargs)
 
 
 def _bar(v: float, w: int = 24) -> str:
@@ -823,6 +822,13 @@ def _attach_negative_values(argv: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    finally:
+        flush_output()
+
+
+def _main(argv: list[str] | None) -> int:
     for stream in (sys.stdout, sys.stderr):  # Windows consoles (e.g. cp1251) can't print the bars/Cyrillic otherwise
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
