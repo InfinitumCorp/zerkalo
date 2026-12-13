@@ -7,6 +7,7 @@ import pytest
 from zerkalo.cli import main
 from zerkalo.config import load_scenario
 from zerkalo.llm import MockLLM
+from zerkalo.resume import load_result
 from zerkalo.sweep import MAX_VALUES, check_sweep, parse_values, pick_premise, point, sweep
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "weekend-pedestrian" / "scenario.yaml"
@@ -175,3 +176,28 @@ def test_sweep_reports_how_many_passed_the_message_on(tmp_path):
     assert many["sharers"] > 0 and many["shares"] >= many["sharers"] and many["depth"] >= 1
     text = (tmp_path / "sweep.md").read_text(encoding="utf-8")
     assert "| Exposure | Sharers |" in text
+
+
+@pytest.mark.parametrize("name", ["baseline", "reach-0.2"])
+def test_finished_run_with_more_seeds_than_asked_is_refused_before_running(name, tmp_path):
+    sc = small()
+    run(sweep(sc, MockLLM(), tmp_path / "first", "reach", [0.2], seeds=2))
+    done = {name: load_result(sc, tmp_path / "first" / name)}
+    calls = []
+
+    class Counting(MockLLM):
+        async def structured(self, *a, **k):
+            calls.append(1)
+            return await super().structured(*a, **k)
+
+        async def text(self, *a, **k):
+            calls.append(1)
+            return await super().text(*a, **k)
+
+    with pytest.raises(ValueError, match="more than 1"):
+        run(sweep(sc, Counting(), tmp_path / "second", "reach", [0.2], seeds=1, done=done))
+    assert not calls and not (tmp_path / "second").exists()
+    # A saved run this sweep does not use is no reason to refuse it.
+    result = run(sweep(sc, MockLLM(), tmp_path / "third", "reach", [0.4], seeds=1,
+                       done={"reach-0.2": load_result(sc, tmp_path / "first" / "reach-0.2")}))
+    assert [p["seeds"] for p in result["points"]] == [1]
