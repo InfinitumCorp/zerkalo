@@ -41,7 +41,8 @@ Python 3.10+. To use Claude, set `ANTHROPIC_API_KEY` or sign in with `ant auth l
 open-weight models (no API key, no spend): point `ZERKALO_OPEN_WEIGHTS_URL` at any OpenAI-compatible
 server you control — Ollama `http://localhost:11434/v1` by default, llama.cpp, vLLM, LM Studio — and
 name that server's models in the scenario's `models:` block (e.g. `agent: qwen3:8b`). If that
-server wants a bearer token, set `ZERKALO_OPEN_WEIGHTS_KEY`.
+server wants a bearer token, set `ZERKALO_OPEN_WEIGHTS_KEY`
+(use `https://` unless the server is on this machine; otherwise a warning says the key is unencrypted).
 
 ## Use
 
@@ -268,7 +269,8 @@ only one and it serves both roles),
 optional `headers` and `enabled` (`true`/`false`, unquoted). Field names are case-sensitive; an unknown one (e.g. `base_url`) is named in a warning. Entries with a literal key (`apiKey`, auth headers, a key
 in `apiKeyEnv`, `user:password@` in `baseUrl`) are rejected; a bad entry (or a non-`gemini` one with neither `smart` nor `fast`) is skipped with one warning; a `name` given twice (case-insensitive, across both sources) keeps the first entry and warns. Providers fail over
 with the same cool-downs as Google (24 h for a zero-quota 429, `Retry-After` or ~60 s
-otherwise), then the next provider answers. A provider whose `apiKeyEnv` is unset is skipped.
+otherwise), then the next provider answers. A provider whose `apiKeyEnv` is unset is skipped. A key sent to a plain `http://` address on
+another machine is used as configured but warned about, since it travels unencrypted.
 A `gemini` entry uses only its key and `priority`: models come from Google's live list (or the
 `GEMINI_*` settings above), not from `smart` / `fast` / `baseUrl`.
 
