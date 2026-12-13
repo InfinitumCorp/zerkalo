@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from .terminal import emit, printable
+
 KINDS = ("openai", "anthropic", "gemini")
 GOOGLE_PRIORITY = 10
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -143,7 +145,7 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
 
 def parse_specs(text: str, warn: Any = None) -> list[ProviderSpec]:
     """Parse a JSON array. A bad entry is skipped with one warning, never a crash."""
-    warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
+    warn = warn or (lambda m: emit(printable(f"zerkalo: {m}"), file=sys.stderr))
     try:
         data = json.loads(text.lstrip("﻿"))  # BOM from a file pasted into AI_PROVIDERS_JSON
     except (ValueError, RecursionError):  # RecursionError: JSON nested thousands deep
@@ -176,7 +178,7 @@ def parse_specs(text: str, warn: Any = None) -> list[ProviderSpec]:
 
 def load_specs(environ: Any = None, warn: Any = None) -> list[ProviderSpec]:
     env = os.environ if environ is None else environ
-    warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
+    warn = warn or (lambda m: emit(printable(f"zerkalo: {m}"), file=sys.stderr))
     specs: list[ProviderSpec] = []
     if env.get("AI_PROVIDERS_JSON"):
         specs += parse_specs(env["AI_PROVIDERS_JSON"], warn)
