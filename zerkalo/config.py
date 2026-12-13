@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
 from .schemas import scrub
+from .terminal import emit, printable
 
 
 class ScenarioError(ValueError):
@@ -284,7 +285,8 @@ def load_scenario(path: str | Path) -> Scenario:
     # first prompt or, in a premise label, the save after every paid round.
     data = scrub(data)
     for where, unknown in _unknown_keys(data):
-        print(f"warning: {path}: unknown {where} field(s) ignored: {', '.join(unknown)}", file=sys.stderr)
+        # The names come from the file, which may be someone else's: no escape sequences on screen.
+        emit(printable(f"warning: {path}: unknown {where} field(s) ignored: {', '.join(unknown)}"), file=sys.stderr)
     try:
         sc = Scenario.model_validate(data, context={"from_file": True})
     except ValidationError as e:

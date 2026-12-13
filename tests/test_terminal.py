@@ -3,12 +3,14 @@
 import asyncio
 import json
 import re
+from pathlib import Path
 
 import pytest
 
 from zerkalo.cli import main
 from zerkalo.config import load_scenario
 from zerkalo.llm import MockLLM
+from zerkalo.provider_config import load_specs
 from zerkalo.simulation import Simulation
 from zerkalo.terminal import printable, printable_json
 
@@ -68,3 +70,22 @@ def test_a_model_reply_cannot_drive_the_terminal(evil_run, capsys, monkeypatch):
     assert main(["interview", str(evil_run), "--agent", "1", "--ask", "why?", "--mock"]) == 0
     out = capsys.readouterr().out
     assert "I agree" in out and not RAW.search(out)
+
+
+def test_scenario_field_name_warning_is_filtered(tmp_path, capsys):
+    scenario = tmp_path / "scenario.yaml"
+    text = Path(EXAMPLE).read_text(encoding="utf-8")
+    scenario.write_text(text + "\n" + json.dumps(f"x{EVIL}") + ": 1\n", encoding="utf-8")
+    load_scenario(scenario)
+    err = capsys.readouterr().err
+    assert "unknown scenario field(s) ignored" in err
+    assert not RAW.search(err)
+
+
+def test_provider_config_warnings_are_filtered(capsys):
+    entry = {"name": "p", "kind": "openai", "baseUrl": "https://example.invalid/v1",
+             "apiKeyEnv": "P_KEY", "smart": ["m"], f"x{EVIL}": 1}
+    assert load_specs({"AI_PROVIDERS_JSON": json.dumps([entry])})
+    err = capsys.readouterr().err
+    assert "unknown field(s) ignored" in err
+    assert not RAW.search(err)

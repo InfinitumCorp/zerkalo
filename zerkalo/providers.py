@@ -17,6 +17,7 @@ from typing import Any
 
 from .google_ai import _EXCLUDE, BAD_KEY_COOLDOWN, REJECTED, GoogleAPIError, strip_thoughts
 from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, read_capped, urlopen
+from .terminal import emit, printable
 
 CACHE_SECONDS = 6 * 3600
 DEFAULT_COOLDOWN = 60.0
@@ -222,7 +223,7 @@ def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = N
     from .google_ai import GoogleLLM, GoogleRouter
     from .provider_config import GOOGLE_PRIORITY, _latin1
 
-    warn = warn or (lambda m: print(f"zerkalo: {m}", file=sys.stderr))
+    warn = warn or (lambda m: emit(printable(f"zerkalo: {m}"), file=sys.stderr))
     items: list[tuple[float, int, Any]] = [(GOOGLE_PRIORITY, 0, "google")] if google else []
     for i, s in enumerate(specs):
         if s.api_key_env and not s.key:
