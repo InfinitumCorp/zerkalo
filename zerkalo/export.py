@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from . import inf5
-from .rundata import (AGENT_KEYS, RunDataError, _swap_in, check_timeline, ensure_dir, read_json, read_text,
+from .rundata import (AGENT_KEYS, RunDataError, _is_number, _swap_in, check_timeline, ensure_dir, read_json, read_text,
                       require_keys, write_text_atomic)
 from .schemas import scrub
 
@@ -19,7 +19,8 @@ POST_COLUMNS = ("id", "round", "author", "author_name", "kind", "stance", "paren
                 "reposts", "comments", "text")
 
 # Excel and friends run a cell that starts like this as a formula, and names and posts are written by a model.
-_FORMULA = ("=", "+", "-", "@", "\t", "\r")
+# The full-width forms count too: some spreadsheet locales read them as the ASCII signs.
+_FORMULA = ("=", "+", "-", "@", "\t", "\r", "\n", "\uff1d", "\uff0b", "\uff0d", "\uff20")
 
 
 def _cell(v):
@@ -62,10 +63,9 @@ def _agents(run_path: Path):
     rows = []
     for i, a in enumerate(scrub(read_json(path, list))):
         require_keys(a, AGENT_KEYS, f"{path} agent #{i}")
-        try:
-            change = round(a["stance"] - a["initial_stance"], 4)
-        except TypeError:
-            raise RunDataError(f"{path} agent #{i}: stance and initial_stance must be numbers") from None
+        if not _is_number(a["stance"]) or not _is_number(a["initial_stance"]):
+            raise RunDataError(f"{path} agent #{i}: stance and initial_stance must be numbers")
+        change = round(a["stance"] - a["initial_stance"], 4)
         rows.append({**a, "change": change})
     return AGENT_COLUMNS, rows
 

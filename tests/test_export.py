@@ -76,3 +76,21 @@ def test_cli_export_missing_things(run_folder, tmp_path, capsys):
     assert main(["export", str(run_folder)]) == 2
     assert "posts.jsonl" in capsys.readouterr().err
     assert main(["export", str(run_folder), "--out", " "]) == 2
+
+
+@pytest.mark.parametrize("value", ["\n=1+1", "＝1+1", "＋1", "－1", "＠SUM(1)"])
+def test_line_feed_and_full_width_formulas_are_neutralised(value):
+    text = to_csv(("a",), [{"a": value}])
+    assert list(csv.reader(text[1:].splitlines(keepends=True))) == [["a"], ["'" + value]]
+
+
+@pytest.mark.parametrize("stance", ["1" + "0" * 400, "NaN", "Infinity", "true", '"0.5"', "null"])
+def test_cli_export_refuses_a_stance_that_is_not_a_finite_number(run_folder, capsys, stance):
+    path = run_folder / "agents.json"
+    agents = json.loads(path.read_text(encoding="utf-8"))
+    agents[0]["stance"] = "STANCE"
+    path.write_text(json.dumps(agents).replace('"STANCE"', stance), encoding="utf-8")
+    assert main(["export", str(run_folder)]) == 2
+    err = capsys.readouterr().err
+    assert "stance and initial_stance must be numbers" in err and "Traceback" not in err
+    assert not list(run_folder.glob("*.csv"))
