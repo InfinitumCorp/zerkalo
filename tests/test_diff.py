@@ -151,3 +151,18 @@ def test_a_run_without_a_readable_scenario_still_diffs(compared, tmp_path):
     (copy / "scenario.json").unlink()
     assert load_run(copy)["agent_model"] is None
     assert diff(load_run(copy), load_run(folder / "a"))["warnings"] == []
+
+
+def test_means_over_different_numbers_of_seeds_are_warned_about(compared):
+    _, folder = compared
+    run = load_run(folder / "a")
+
+    def seeds(n):
+        ensemble = {"seeds": n, "final_support_mean": 0.5}
+        return {**run, "summary": {**run["summary"], "ensemble": ensemble}}
+
+    (warning,) = diff(seeds(3), seeds(5))["warnings"]
+    assert "3 and 5" in warning and "mean of seeds" in warning
+    assert diff(seeds(3), seeds(3))["warnings"] == []
+    # With one run on a single seed there is no "mean of seeds" row to mislead.
+    assert diff(seeds(3), run)["warnings"] == []

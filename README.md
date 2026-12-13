@@ -108,7 +108,7 @@ zerkalo runs
 
 # two finished runs side by side: support, exposure, each segment, and (when both used the same
 # public) who ends up supporting it after one message but not the other. --json for the numbers.
-# Warns when the comparison isn't like for like: different people, rounds, seeds or models
+# Warns when the comparison isn't like for like: different people, rounds, random seeds, numbers of seeds or models
 zerkalo diff runs/<run-a> runs/<run-b>
 
 # who is worth talking to? biggest movers first (--sort influence|support|oppose, --segment, --llm-only)
