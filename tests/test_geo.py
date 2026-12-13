@@ -590,3 +590,38 @@ def test_fetch_names_a_folder_in_the_way_of_the_data_file(tmp_path):
 
     with pytest.raises(IsADirectoryError, match="folder is in the way"):
         install_datasets(lock, tmp_path / "geo", opener)
+
+
+def test_saving_settings_keeps_unknown_keys():
+    """A key written by a newer release (or by hand) must survive `zerkalo settings --geo-routing`."""
+    from zerkalo.settings import load_settings, settings_path
+
+    path = settings_path()
+    path.write_text('{"geo_routing": false, "future_option": {"a": 1}}', encoding="utf-8")
+    save_settings(Settings(geo_routing=True))
+    assert json.loads(path.read_text(encoding="utf-8")) == {"geo_routing": True, "future_option": {"a": 1}}
+    assert load_settings(strict=True).geo_routing is True
+    path.write_text("[1, 2]", encoding="utf-8")  # not an object: replaced, as the repair path promises
+    save_settings(Settings(geo_routing=False))
+    assert json.loads(path.read_text(encoding="utf-8")) == {"geo_routing": False}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks and POSIX modes")
+def test_saving_settings_follows_a_symlink_and_keeps_permissions(tmp_path, monkeypatch):
+    """Dotfile managers symlink settings.json; a save must write through the link, not replace it."""
+    from zerkalo.settings import load_settings
+
+    real = tmp_path / "dotfiles" / "settings.json"
+    real.parent.mkdir()
+    real.write_text('{"geo_routing": false}', encoding="utf-8")
+    os.chmod(real, 0o600)
+    link = tmp_path / "config" / "settings.json"
+    link.parent.mkdir()
+    link.symlink_to(real)
+    monkeypatch.setenv("ZERKALO_SETTINGS_PATH", str(link))
+    save_settings(Settings(geo_routing=True))
+    assert link.is_symlink()
+    assert json.loads(real.read_text(encoding="utf-8")) == {"geo_routing": True}
+    assert (real.stat().st_mode & 0o777) == 0o600
+    assert load_settings(strict=True).geo_routing is True
+    assert not list(link.parent.glob(".*.tmp")) and not list(real.parent.glob(".*.tmp"))

@@ -507,3 +507,22 @@ def test_entry_with_no_models_is_skipped_with_a_warning():
     assert len(warned) == 2 and all("nomodels" in w and "smart or fast" in w for w in warned)
     # one tier is enough (it serves both roles); a gemini entry takes its models from Google's list
     assert [s.name for s in parse_specs(json.dumps([{**base, "fast": ["m"]}, {"name": "g", "kind": "gemini"}]))] == ["nomodels", "g"]
+
+
+def test_repeated_model_ids_are_tried_once_per_call(monkeypatch):
+    # A model id listed twice was retried back-to-back on each failure: double billed calls and wait.
+    (parsed,) = parse_specs(json.dumps([{**OPENAI, "smart": ["big", " big", "alt", "big\n"], "fast": ["s", "s"]}]))
+    assert parsed.smart == ["big", "alt"] and parsed.fast == ["s"]
+    calls = []
+
+    def post(url, headers, body):
+        calls.append(body["model"])
+        raise GoogleAPIError(503, "overloaded")
+
+    nxt = Base()
+    llm = ConfiguredLLM(spec(OPENAI, monkeypatch), M, nxt, post=post)
+    llm.spec.smart = ["big", "alt", "big"]  # hand-built spec, not through the parser
+    assert asyncio.run(llm.text("s", [], role="analyst")) == "base" and calls == ["big", "alt"]
+    auto = ConfiguredLLM(spec(ANTH, monkeypatch), M, Base(), post=post,
+                         get=lambda u, h: {"data": [{"id": "c-small"}, {"id": "c-big"}, {"id": "c-small"}]})
+    assert auto.candidates("agent") == ["c-small", "c-big"]  # a /models listing that repeats an id
