@@ -81,10 +81,16 @@ async def compare(sc: Scenario, llm: LLM, out_dir: Path, include_baseline: bool 
     made with."""
     check_seeds(seeds)
     check_labels(sc, out_dir, include_baseline)
-    base = Simulation(sc, llm)
-    await base.prepare(public)
     planned = plan(sc, include_baseline)
     have = {label: r for label, _ in planned if (r := (done or {}).get(label))}
+    for label, r in have.items():
+        # Its mean would cover seeds the new variants never ran on: the ranking and the paired
+        # "vs baseline" columns would compare different random streams. Checked before any paid run.
+        if (had := len(supports(r))) > seeds:
+            raise ValueError(f"variant {label!r} already ran on {had} seed(s), more than {seeds}; "
+                             f"compare with seeds={had}")
+    base = Simulation(sc, llm)
+    await base.prepare(public)
 
     def complete(label: str) -> bool:
         return label in have and len(supports(have[label])) >= seeds
