@@ -137,7 +137,9 @@ class ConfiguredLLM:
         if want == "auto":
             want = self._auto(role)
         now = self._clock()
-        return [m for m in want if self._cool.get(m, 0) <= now]
+        # Once each, in order: a /models listing (or a hand-built spec) that repeats an id would otherwise
+        # send the same failing request twice in one call, since cooling only applies to the next call.
+        return [m for m in dict.fromkeys(want) if self._cool.get(m, 0) <= now]
 
     def _auto(self, role: Role) -> list[str]:
         now = self._clock()

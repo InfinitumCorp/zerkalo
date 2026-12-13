@@ -59,7 +59,8 @@ def _models(v: Any, label: str) -> list[str] | str:
         return "auto"
     # Ids are stripped (a pasted trailing newline names a model that never exists); blank ones are refused.
     if isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v):
-        return [x.strip() for x in v]
+        # Deduplicated in order: a repeated id was tried twice in a row on each failure (double cost and wait).
+        return list(dict.fromkeys(x.strip() for x in v))
     raise ValueError(f'{label} must be "auto" or a list of model ids')
 
 
