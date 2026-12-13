@@ -165,11 +165,15 @@ async def sweep(sc: Scenario, llm: LLM, out_dir: Path, param: str, values: list,
     ``done``: runs a stopped sweep already finished, by folder name (see ``resume``); any seeds they
     are short of are added."""
     premise = check_sweep(sc, param, values, label, seeds)
+    have = dict(done or {})
+    for name, _ in plan(sc, param, values, label):
+        # Its mean would cover seeds the new points never ran on: the curve, the best value and the
+        # paired "vs baseline" column would compare different random streams. Checked before any paid run.
+        if name in have and (had := len(supports(have[name]))) > seeds:
+            raise ValueError(f"run {name!r} already ran on {had} seed(s), more than {seeds}; sweep with seeds={had}")
     out_dir = ensure_dir(Path(out_dir))
     base = Simulation(sc, llm)
     await base.prepare(public)
-
-    have = dict(done or {})
 
     def complete(name: str) -> bool:
         return name in have and len(supports(have[name])) >= seeds
