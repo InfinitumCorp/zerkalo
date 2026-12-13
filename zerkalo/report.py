@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from pathlib import Path
 
 from . import inf5
@@ -42,14 +43,25 @@ Fill every field. narrative: 3-6 short paragraphs of Markdown explaining how opi
     return await llm.structured(SYSTEM, prompt, ForecastReport, role="analyst", hint={"metrics": summary})
 
 
+# "<" that could open a tag, comment or autolink, with the backslashes already in front of it.
+_TAG_OPEN = re.compile(r"(\\*)<(?=[A-Za-z/!?])")
+
+
+def md_safe(value) -> str:
+    """Model- or file-written text for a Markdown report: no raw HTML and no images. A viewer
+    would run the one and fetch the other (telling a remote server the report was opened)."""
+    text = _TAG_OPEN.sub(lambda m: m[0] if len(m[1]) % 2 else m[1] + r"\<", str(value))
+    return text.replace("![", "!\\[")
+
+
 def one_line(value) -> str:
     """Text for a Markdown heading or line: a newline in a scenario name must not end the heading."""
-    return " ".join(str(value).split())
+    return md_safe(" ".join(str(value).split()))
 
 
 def md_cell(value) -> str:
     """Text safe inside one Markdown table cell: no row-breaking newlines or column-splitting pipes."""
-    return " ".join(str(value).split()).replace("|", r"\|")
+    return one_line(value).replace("|", r"\|")
 
 
 def to_markdown(summary: dict, fc: ForecastReport) -> str:
@@ -78,7 +90,7 @@ def to_markdown(summary: dict, fc: ForecastReport) -> str:
 | Public | {summary['agents']} agents ({summary['llm_agents']} LLM-driven), {summary['rounds']} rounds |
 
 ## Predicted outcome
-{fc.predicted_outcome}
+{md_safe(fc.predicted_outcome)}
 
 ## Key drivers
 {bl(fc.key_drivers)}
@@ -101,7 +113,7 @@ def to_markdown(summary: dict, fc: ForecastReport) -> str:
 {segs}
 
 ## Analysis
-{fc.narrative}
+{md_safe(fc.narrative)}
 
 ---
 *Simulated forecast of a synthetic public. Treat as directional evidence, not a poll.*

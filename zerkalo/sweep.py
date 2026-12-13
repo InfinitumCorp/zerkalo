@@ -228,7 +228,7 @@ def write(sc: Scenario, result: dict, out_dir: Path, missing: list | None = None
     if missing:
         result = {**result, "missing": missing}
         title, _, body = text.partition("\n\n")
-        names = ", ".join(format_value(v) for v in missing)
+        names = ", ".join(md_cell(format_value(v)) for v in missing)
         text = f"{title}\n\n**Incomplete:** the sweep stopped before these values finished: {names}.\n\n{body}"
     write_artifact(out_dir / "sweep.md", text)
     write_artifact(out_dir / "sweep.json", json.dumps(result, ensure_ascii=False, indent=2))
