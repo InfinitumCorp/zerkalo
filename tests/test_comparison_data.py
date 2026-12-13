@@ -81,3 +81,22 @@ def test_label_comparison_json_is_reserved(tmp_path):
     sc.premise = Premise(label="comparison.JSON", text="one")
     with pytest.raises(ValueError, match="reserved"):
         asyncio.run(compare(sc, MockLLM(), tmp_path))
+
+
+def test_finished_variant_with_more_seeds_than_asked_is_refused_before_running(compared, tmp_path):
+    sc, results, _ = compared
+    done = {("baseline" if r.premise is None else r.premise.label): r for r in results}
+    calls = []
+
+    class Counting(MockLLM):
+        async def structured(self, *a, **k):
+            calls.append(1)
+            return await super().structured(*a, **k)
+
+        async def text(self, *a, **k):
+            calls.append(1)
+            return await super().text(*a, **k)
+
+    with pytest.raises(ValueError, match="more than 1"):
+        asyncio.run(compare(sc, Counting(), tmp_path, seeds=1, done=done))
+    assert not calls and not any(tmp_path.iterdir())
