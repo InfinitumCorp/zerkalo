@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import builtins
 import json
 import os
 import sys
@@ -40,6 +41,7 @@ from .simulation import Simulation, chain_answers, chain_usage, run_dir
 from .spread import format_spread
 from .sweep import PARAMS, check_sweep, format_value, parse_values, resolve_audiences, sweep
 from .sweep import plan as plan_sweep
+from .terminal import printable, printable_json
 
 BANNER = "ZERKALO™ — reflexive simulation engine"
 MAX_PANEL = 20
@@ -74,6 +76,11 @@ models:
   analyst_effort: high
   concurrency: 8
 """
+
+
+def print(*values, **kwargs) -> None:
+    """Every line this module prints: names, posts, replies and headlines come from a model or a run file."""
+    builtins.print(*(printable(str(v)) for v in values), **kwargs)
 
 
 def _bar(v: float, w: int = 24) -> str:
@@ -669,7 +676,7 @@ def cmd_runs(a) -> int:
         return 2
     entries = list_runs(path)
     if a.json:
-        print(json.dumps(entries[:a.limit], ensure_ascii=False, indent=2))
+        print(printable_json(json.dumps(entries[:a.limit], ensure_ascii=False, indent=2)))
         return 0
     if not entries:
         print(f"no runs in {path}")
@@ -714,7 +721,7 @@ def cmd_diff(a) -> int:
             return 2
     result = diff(*runs)
     if a.json:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        print(printable_json(json.dumps(result, ensure_ascii=False, indent=2)))
     else:
         print(format_diff(result), end="")
     return 0

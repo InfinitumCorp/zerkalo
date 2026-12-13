@@ -136,6 +136,8 @@ answers may not come from the models the scenario names.
 With `--seeds N` the folder describes the first seed; `summary.json → ensemble` holds the spread over
 all seeds and `replicates.json` each seed's full summary.
 
+Names, posts and replies are written by a model. Before printing them, `zerkalo` replaces control characters (terminal escape sequences) with `�`; the saved run files are not changed.
+
 ## Scenario file
 
 ```yaml

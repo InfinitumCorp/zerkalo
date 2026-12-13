@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .rundata import read_text, write_artifact
 from .settings import geo_routing_enabled
+from .terminal import printable
 
 log = logging.getLogger("zerkalo.geo")
 
@@ -414,6 +415,6 @@ def announce(out: Path, scenario=None) -> None:
         label = path.parent.name if path.parent != out else ""
         prefix = f"cyber geo-routing ({label}): " if label else "cyber geo-routing: "
         if data.get("error"):
-            print(prefix + str(data["error"]), file=sys.stderr)
+            print(printable(prefix + str(data["error"])), file=sys.stderr)
         else:
-            print(prefix + f"annotated {len(data.get('matches') or [])} match(es)")
+            print(printable(prefix) + f"annotated {len(data.get('matches') or [])} match(es)")
