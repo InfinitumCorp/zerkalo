@@ -21,11 +21,19 @@ def _given_numbers(s: SegmentSpec) -> str:
     return "".join(f"; {g}" for g in given)
 
 
+# Prompt-only limit on a client segment description. The scenario keeps the full text.
+MAX_PROMPT_DESC = 600
+
+
 def _prompt(sc: Scenario, seed_text: str) -> str:
     segs = ""
     if sc.segments:
+        # One line per segment: a name or description with embedded newlines (YAML block text)
+        # would otherwise add fake list items or headings to the analyst prompt.
         segs = "\nThe client has defined these audience segments; keep their names and shares:\n" + "\n".join(
-            f"- {s.name} (share {s.share}{_given_numbers(s)}): {s.description}" for s in sc.segments
+            f"- {' '.join(s.name.split())} (share {s.share}{_given_numbers(s)}): "
+            f"{_cut(s.description, MAX_PROMPT_DESC)}"
+            for s in sc.segments
         )
     return f"""Build a world model for this simulation.
 
