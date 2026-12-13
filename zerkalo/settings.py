@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .rundata import ensure_dir, write_text_atomic
+from .rundata import ensure_dir, write_bytes_atomic
 
 log = logging.getLogger("zerkalo.settings")
 
@@ -70,12 +70,27 @@ def load_settings(*, strict: bool = False) -> Settings:
         return Settings()
 
 
+def _existing_object(path: Path) -> dict:
+    """The settings file's JSON object, or {} when it is missing or unreadable (a save repairs it)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def save_settings(settings: Settings) -> Path:
     path = settings_path()
     ensure_dir(path.parent)
+    # Keys this version does not know (written by a newer release, or added by hand) survive a
+    # save; only geo_routing is replaced.
+    data = _existing_object(path)
+    data["geo_routing"] = settings.geo_routing
     # Swapped in whole via a unique temp file: an interrupted save never leaves a half-written
     # file, and two `zerkalo settings` processes cannot write into each other's temp file.
-    write_text_atomic(path, json.dumps({"geo_routing": settings.geo_routing}, indent=2) + "\n")
+    # Bytes variant: a symlinked settings file (dotfile managers) is followed rather than
+    # replaced by a plain file, and a file someone made private (chmod 600) stays private.
+    write_bytes_atomic(path, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
     return path
 
 
