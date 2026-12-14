@@ -48,10 +48,12 @@ _TAG_OPEN = re.compile(r"(\\*)<(?=[A-Za-z/!?])")
 
 
 def md_safe(value) -> str:
-    """Model- or file-written text for a Markdown report: no raw HTML and no images. A viewer
-    would run the one and fetch the other (telling a remote server the report was opened)."""
+    """Model- or file-written text for a Markdown report: no raw HTML, images or links. A viewer
+    would run the first, fetch the second (telling a remote server the report was opened) and
+    show the third as harmless words over any address. A bare URL still shows where it goes."""
     text = _TAG_OPEN.sub(lambda m: m[0] if len(m[1]) % 2 else m[1] + r"\<", str(value))
-    return text.replace("![", "!\\[")
+    # "](" opens a link's destination and "]:" defines one for "[text][1]" to use.
+    return text.replace("![", "!\\[").replace("](", "]\\(").replace("]:", "]\\:")
 
 
 def one_line(value) -> str:

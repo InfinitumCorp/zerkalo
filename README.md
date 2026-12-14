@@ -138,8 +138,9 @@ With `--seeds N` the folder describes the first seed; `summary.json → ensemble
 all seeds and `replicates.json` each seed's full summary.
 
 Names, posts and replies are written by a model. Before printing them, `zerkalo` replaces control characters (terminal escape sequences) with `�`; the saved run files are not changed.
-In the Markdown reports (`report.md`, `comparison.md`, `sweep.md`) raw HTML and images in such text are
-escaped, so opening a report in a Markdown viewer does not run or fetch anything from it.
+In the Markdown reports (`report.md`, `comparison.md`, `sweep.md`) raw HTML, images and links in such text are
+escaped, so opening a report in a Markdown viewer does not run or fetch anything from it, and no link can
+hide its address behind other words (a bare URL still shows as written).
 
 ## Scenario file
 
