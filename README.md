@@ -176,6 +176,9 @@ models:
   concurrency: 8
 ```
 
+`stance` and `baseline_stance` run from -1 to +1, `reach` and `susceptibility` from 0 to 1. A number outside
+its range is moved to the nearest end, with a warning (`reach: 15` is not 15%: it reaches everyone).
+
 See [`examples/weekend-pedestrian`](examples/weekend-pedestrian) for a complete, fictional example.
 
 ## Cost and scale
