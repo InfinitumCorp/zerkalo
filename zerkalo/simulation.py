@@ -22,7 +22,7 @@ import networkx as nx
 
 from .config import Premise, Scenario, segment_key
 from .geo import maybe_annotate
-from .llm import LLM, MockLLM, ZerkaloLLMError, premise_strength
+from .llm import LLM, MockLLM, ZerkaloLLMError, gather_or_cancel, premise_strength
 from .network import build_graph
 from .personas import Agent, build_population
 from .public import Public
@@ -345,7 +345,7 @@ class Simulation:
                 return a, self._rule_decide(a, feed, random.Random(f"{seed}:{r}:{a.id}"))
 
             try:
-                decisions = await asyncio.gather(*(decide(a) for a in active))
+                decisions = await gather_or_cancel(*(decide(a) for a in active))
             except BaseException:  # includes Ctrl+C. Nothing of this round has been applied to anyone yet
                 if r > 1:
                     n_posts, seen, failed, asked = kept

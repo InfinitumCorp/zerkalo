@@ -23,6 +23,7 @@ from .history import format_runs, list_runs
 from .interview import ask, load_agent, load_proposition
 from .llm import MockLLM, ZerkaloLLMError, backend_order, make_llm
 from .public import load_public
+from .rank import format_ranking, load_drafts, rank_drafts
 from .report import generate
 from .resume import is_finished, load_finished
 from .roster import SORTS, format_roster, load_roster, select
@@ -726,6 +727,16 @@ def cmd_diff(a) -> int:
     return 0
 
 
+def cmd_rank(a) -> int:
+    drafts, weights = load_drafts(a.drafts)
+    rows = rank_drafts(drafts, weights, oon_weight=a.oon_weight, author_diversity=a.author_diversity)
+    if a.json:
+        print(printable_json(json.dumps(rows, ensure_ascii=False, indent=2)))
+    else:
+        print(format_ranking(rows))
+    return 0
+
+
 def cmd_export(a) -> int:
     path = Path(a.run)
     if _run_dir_problem(path):
@@ -921,6 +932,14 @@ def _main(argv: list[str] | None) -> int:
     x.add_argument("run")
     x.add_argument("--out", help="folder for the CSV files (default: the run folder)")
 
+    rk = sub.add_parser("rank", help="order draft posts from their predicted actions (offline, spends nothing)")
+    rk.add_argument("drafts", help="YAML or JSON file: a list of drafts, or `candidates` and optional `weights`")
+    rk.add_argument("--oon-weight", type=float, default=1.0,
+                    help="multiply the score of out-of-network drafts (default: 1)")
+    rk.add_argument("--author-diversity", action="store_true",
+                    help="mark down an author's second and later drafts")
+    rk.add_argument("--json", action="store_true", help="print the ranking as JSON, with every contribution")
+
     n = sub.add_parser("init", help="scaffold a scenario folder")
     n.add_argument("dir")
 
@@ -936,6 +955,8 @@ def _main(argv: list[str] | None) -> int:
             return cmd_runs(a)
         if a.cmd == "agents":
             return cmd_agents(a)
+        if a.cmd == "rank":
+            return cmd_rank(a)
         if a.cmd == "export":
             return cmd_export(a)
         if a.cmd == "diff":

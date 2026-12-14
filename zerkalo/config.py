@@ -260,6 +260,68 @@ def _unknown_keys(data: dict) -> list[tuple[str, list[str]]]:
     return [(w, u) for w, u in found if u]
 
 
+# A real scenario is a few thousand values nested a handful deep. Far past that is a mistake or a
+# file built to hang or crash the loader: a few lines of nested aliases expand to billions of values.
+MAX_YAML_VALUES = 200_000
+MAX_YAML_DEPTH = 50
+
+
+def _yaml_problem(root: yaml.Node) -> str | None:
+    """Why a composed YAML document must not be built: it contains itself, or is too big or too deep
+    once every alias is written out. Aliases are still shared nodes here, so each is measured once."""
+    def children(node):
+        if isinstance(node, yaml.MappingNode):
+            return [n for pair in node.value for n in pair]
+        return node.value if isinstance(node, yaml.SequenceNode) else []
+
+    done: dict[int, tuple[int, int]] = {}  # node id -> (values when expanded, depth)
+    open_ids: set[int] = set()  # nodes on the path from the root: meeting one again is a loop
+    stack = [(root, False)]  # a list, not recursion: an alias chain can be deeper than Python allows
+    while stack:
+        node, measured = stack.pop()
+        if measured:
+            open_ids.discard(id(node))
+            below = [done[id(c)] for c in children(node)]
+            size = 1 + sum(n for n, _ in below)
+            depth = 1 + max((d for _, d in below), default=0)
+            if size > MAX_YAML_VALUES:
+                return f"more than {MAX_YAML_VALUES:,} values once its aliases are expanded"
+            if depth > MAX_YAML_DEPTH:
+                return f"nested more than {MAX_YAML_DEPTH} levels deep"
+            done[id(node)] = size, depth
+        elif id(node) in open_ids:
+            return "an alias that contains itself"
+        elif id(node) not in done:
+            open_ids.add(id(node))
+            stack.append((node, True))
+            stack.extend((c, False) for c in children(node))
+    return None
+
+
+def _parse_yaml(raw: str, path: Path):
+    """``yaml.safe_load``, refusing a document `_yaml_problem` rejects before it is built."""
+    loader = None
+    try:
+        loader = yaml.SafeLoader(raw)
+        node = loader.get_single_node()
+        if node is None:
+            return None
+        if problem := _yaml_problem(node):
+            raise ScenarioError(f"invalid YAML in {path}: {problem}")
+        return loader.construct_document(node)
+    except yaml.YAMLError as e:
+        raise ScenarioError(f"invalid YAML in {path}: {e}") from e
+    except RecursionError as e:  # brackets nested thousands deep fail inside the parser itself
+        raise ScenarioError(f"invalid YAML in {path}: nested too deeply") from e
+    except ScenarioError:
+        raise
+    except ValueError as e:  # an impossible date, or an integer past Python's digit limit
+        raise ScenarioError(f"invalid value in {path}: {e}") from e
+    finally:
+        if loader is not None:
+            loader.dispose()
+
+
 def load_scenario(path: str | Path) -> Scenario:
     path = Path(path)
     if path.is_dir():  # Windows reports a folder as "Permission denied", which sends people the wrong way
@@ -270,10 +332,7 @@ def load_scenario(path: str | Path) -> Scenario:
         raise ScenarioError(f"scenario not readable: {path}: {e.strerror or e}") from e
     except UnicodeDecodeError as e:
         raise ScenarioError(f"scenario is not UTF-8 text: {path}") from e
-    try:
-        data = yaml.safe_load(raw)
-    except yaml.YAMLError as e:
-        raise ScenarioError(f"invalid YAML in {path}: {e}") from e
+    data = _parse_yaml(raw, path)
     if data is None:
         raise ScenarioError(f"scenario file is empty: {path}")
     if not isinstance(data, dict):

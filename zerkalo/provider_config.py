@@ -135,7 +135,7 @@ def parse_entry(raw: Any) -> ProviderSpec | None:
         if isinstance(raw_prio, bool):
             raise TypeError
         prio = float(raw_prio)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError("priority must be a number") from None
     if not math.isfinite(prio):
         raise ValueError("priority must be a finite number")

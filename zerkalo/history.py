@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .rundata import RunDataError, read_json
+from .rundata import RunDataError, _is_number, read_json
 
 
 def _read(path: Path) -> dict | None:
@@ -15,7 +15,7 @@ def _read(path: Path) -> dict | None:
 
 
 def _percent(v) -> str:
-    return f"{v:.0%}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"
+    return f"{v:.0%}" if _is_number(v) else "?"
 
 
 def _run(folder: Path) -> dict:

@@ -16,7 +16,7 @@ import time
 from typing import Any
 
 from .google_ai import _EXCLUDE, BAD_KEY_COOLDOWN, REJECTED, GoogleAPIError, strip_thoughts
-from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, read_capped, urlopen
+from .llm import MAX_ERROR_BODY_BYTES, Role, Usage, key_sent_in_clear, read_capped, urlopen
 from .terminal import emit, printable
 
 CACHE_SECONDS = 6 * 3600
@@ -233,6 +233,10 @@ def build_chain(base: Any, models: Any, specs: list[Any], google: Any | None = N
             # every request failed inside the per-model handler and the provider silently never answered.
             warn(f"provider {s.name!r}: the key in ${s.api_key_env} has characters an HTTP header cannot carry; skipped")
             continue
+        # gemini entries never use baseUrl; a LAN server over http stays usable, so warn rather than skip.
+        if s.kind != "gemini" and s.key and key_sent_in_clear(s.base_url):
+            warn(f"provider {s.name!r}: the key in ${s.api_key_env} will be sent unencrypted "
+                 "(baseUrl is plain http to another machine); use https")
         items.append((s.priority, i + 1, s))
     chain = base
     for _, _, item in sorted(items, key=lambda t: (t[0], t[1]), reverse=True):

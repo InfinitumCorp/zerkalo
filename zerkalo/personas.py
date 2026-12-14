@@ -6,12 +6,11 @@ The rest of the crowd is procedural: cheap, fast agents that follow an opinion-d
 
 from __future__ import annotations
 
-import asyncio
 import random
 from dataclasses import dataclass, field, fields
 
 from .config import Scenario
-from .llm import CITIES, FIRST, JOBS, LAST, LLM, ZerkaloLLMError
+from .llm import CITIES, FIRST, JOBS, LAST, LLM, ZerkaloLLMError, gather_or_cancel
 from .schemas import PersonaBatch, WorldModel, clamp
 
 SYSTEM = (
@@ -138,7 +137,7 @@ async def build_population(sc: Scenario, world: WorldModel, llm: LLM) -> list[Ag
             out.extend(got)
         return [(seg, p) for p in out]
 
-    drafts = [d for chunk in await asyncio.gather(*(llm_batch(s, c) for s, c in zip(segs, llm_counts))) for d in chunk]
+    drafts = [d for chunk in await gather_or_cancel(*(llm_batch(s, c) for s, c in zip(segs, llm_counts))) for d in chunk]
     # Whatever the LLM failed to deliver is made up by the procedural crowd, so the
     # public always totals n_agents even when persona batches come back short.
     # Each segment is topped up to its own target, so one segment's failed batch does not

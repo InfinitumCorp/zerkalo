@@ -39,7 +39,10 @@ class _ModelOutput(BaseModel):
 def clamp(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
     """Clamp into [lo, hi]. NaN (a model can emit it; JSON parsers accept it) maps to the
     midpoint instead of silently becoming ``hi`` the way ``min``/``max`` would make it."""
-    x = float(x)
+    try:
+        x = float(x)
+    except OverflowError:  # an integer too large for a float is still out of range on one side
+        return hi if x > 0 else lo
     if math.isnan(x):
         return (lo + hi) / 2
     return max(lo, min(hi, x))
@@ -64,7 +67,8 @@ def _listify(data: Any, keys: tuple[str, ...]) -> Any:
 
 def _textnum(v: Any) -> Any:
     """A bare finite number becomes its text; anything else (booleans included) is returned unchanged."""
-    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+    # Integers are always finite, and math.isfinite overflows on a very large one.
+    if not isinstance(v, bool) and (isinstance(v, int) or (isinstance(v, float) and math.isfinite(v))):
         return str(v)
     return v
 

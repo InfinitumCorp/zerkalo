@@ -412,6 +412,25 @@ def test_announce_skips_a_damaged_geo_json(tmp_path, monkeypatch, capsys):
     assert "annotated 1 match(es)" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("body", ['{"matches": 5}', '{"matches": true}', '{"matches": "abc"}', '{"matches": {"a": 1}}', "{}"])
+def test_announce_skips_matches_that_are_not_a_list(tmp_path, monkeypatch, capsys, body):
+    from zerkalo.geo import announce
+
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    (tmp_path / "geo.json").write_text(body, encoding="utf-8")
+    announce(tmp_path)  # no crash and no made-up count
+    assert capsys.readouterr().out == ""
+
+
+def test_invalid_geosite_regex_warning_hides_control_characters(caplog):
+    from zerkalo.geo import SiteIndex
+
+    SiteIndex().add("bad\x1b[2J\nforged line", 1, "(")
+    message = caplog.records[-1].getMessage()
+    assert "skipping invalid geosite regex" in message
+    assert "\x1b" not in message and "\n" not in message
+
+
 def test_settings_file_with_bom_and_tilde_path(monkeypatch, tmp_path):
     from zerkalo.settings import load_settings, settings_path
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -625,3 +644,36 @@ def test_saving_settings_follows_a_symlink_and_keeps_permissions(tmp_path, monke
     assert (real.stat().st_mode & 0o777) == 0o600
     assert load_settings(strict=True).geo_routing is True
     assert not list(link.parent.glob(".*.tmp")) and not list(real.parent.glob(".*.tmp"))
+
+
+@pytest.mark.parametrize("failure", ["tampered", "offline", "official"])
+def test_fetch_installs_nothing_unless_every_dataset_passes(tmp_path, failure):
+    payloads = {"geoip.dat": b"new-ip", "geosite.dat": b"new-site"}
+    lock = tmp_path / "geo.lock.json"
+    lock.write_text(json.dumps({"datasets": [
+        {"name": name, "tag": "t", "url": f"https://example.test/{name}",
+         "sha256sum_url": f"https://example.test/{name}.sha256sum", "sha256": sha256_bytes(body)}
+        for name, body in payloads.items()
+    ]}), encoding="utf-8")
+    dest = tmp_path / "geo"
+    dest.mkdir()
+    for name in payloads:
+        (dest / name).write_bytes(b"old " + name.encode())
+
+    def opener(url: str):
+        name = url.rsplit("/", 1)[1].removesuffix(".sha256sum")
+        if url.endswith(".sha256sum"):
+            bad = failure == "official" and name == "geosite.dat"
+            digest = "ab" * 32 if bad else sha256_bytes(payloads[name])
+            return _Body(f"{digest}  {name}\n".encode())
+        if name == "geosite.dat":
+            if failure == "offline":
+                raise OSError("network unreachable")
+            return _Body(b"tampered")
+        return _Body(payloads[name])
+
+    with pytest.raises((ChecksumMismatch, OSError)):
+        install_datasets(lock, dest, opener)
+    assert sorted(p.name for p in dest.iterdir()) == ["geoip.dat", "geosite.dat"]
+    for name in payloads:
+        assert (dest / name).read_bytes() == b"old " + name.encode()

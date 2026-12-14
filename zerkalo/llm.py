@@ -67,8 +67,43 @@ def urlopen(req, timeout: float):
     return urllib.request.build_opener(_Redirect).open(req, timeout=timeout)
 
 
+def key_sent_in_clear(url: str) -> bool:
+    """True when a request to ``url`` would carry its API key unencrypted off this machine:
+    plain http to anything but localhost / a loopback address."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:  # not a URL the request can be sent to either
+        return False
+    if parts.scheme.lower() != "http" or host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:  # a host name
+        return True
+    return not (ip.is_loopback or ip.is_unspecified)
+
+
 class ZerkaloLLMError(RuntimeError):
     pass
+
+
+async def gather_or_cancel(*coros):
+    """``asyncio.gather``, but the first failure (or a cancellation) also stops the other calls.
+
+    Plain gather leaves them running: in a caller whose event loop lives on, every queued model
+    call would still be sent, and billed, for a result nobody reads."""
+    tasks = [asyncio.ensure_future(c) for c in coros]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)  # let them unwind before the caller goes on
+        raise
 
 
 class LLM(Protocol):
@@ -238,6 +273,13 @@ class OpenWeightsLLM:
         self.models = models
         self.url = (url or os.environ.get("ZERKALO_OPEN_WEIGHTS_URL", "").strip() or OPEN_WEIGHTS_URL).rstrip("/")
         self._key = os.environ.get("ZERKALO_OPEN_WEIGHTS_KEY", "").strip()
+        if self._key and key_sent_in_clear(self.url):
+            import sys
+
+            from .terminal import emit
+
+            emit("zerkalo: ZERKALO_OPEN_WEIGHTS_KEY will be sent unencrypted (ZERKALO_OPEN_WEIGHTS_URL "
+                 "is plain http to another machine); use https", file=sys.stderr)
         # POST json -> json. Injectable for tests; default uses urllib in a thread.
         self._post = post or self._post_json
         self.sem = asyncio.Semaphore(models.concurrency)

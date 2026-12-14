@@ -17,7 +17,7 @@ from .compare import variant_dir
 from .config import Premise, Scenario
 from .export import _posts
 from .public import Public, load_public
-from .rundata import RunDataError, check_summary, check_timeline, read_json, require_keys
+from .rundata import RunDataError, _numbers, check_summary, check_timeline, read_json, require_keys
 from .schemas import WorldModel, scrub
 from .personas import Agent
 from .simulation import Post, RunResult
@@ -26,7 +26,11 @@ from .simulation import Post, RunResult
 SETTINGS = ("proposition", "goal", "rounds", "active_fraction", "language", "random_seed", "n_agents",
             "n_llm_agents")
 MODEL_SETTINGS = ("agent", "agent_effort")
-_REPLICATE_KEYS = ("run_seed", "final_support", "final_oppose", "llm_failures", "llm_decisions", "segments")
+_REPLICATE_NUMBERS = ("run_seed", "final_support", "final_oppose", "llm_failures", "llm_decisions")
+# Beyond what `report` needs: what the tables of a resumed compare or sweep compute with.
+_SUMMARY_NUMBERS = ("run_seed", "llm_decisions", "llm_failures")
+_TIMELINE_NUMBERS = ("mean", "polarization")
+_SPREAD_NUMBERS = ("sharers", "shares", "depth")
 
 
 def is_finished(run_path: Path) -> bool:
@@ -44,21 +48,37 @@ def _check_settings(sc: Scenario, run_path: Path) -> None:
                            "Put the old settings back, or start a new folder (--public reuses the same people)")
 
 
+def _check_numbers(item, keys: tuple[str, ...], where: str) -> None:
+    require_keys(item, keys, where)
+    _numbers(item, keys, where)
+
+
+def _check_replicate(replicate, where: str) -> None:
+    require_keys(replicate, (*_REPLICATE_NUMBERS, "segments"), where)
+    _numbers(replicate, _REPLICATE_NUMBERS, where)
+    if not isinstance(replicate["segments"], dict):
+        raise RunDataError(f"{where}: segments must be an object")
+    for name, segment in replicate["segments"].items():
+        _check_numbers(segment, ("initial", "final"), f"{where} segment {name!r}")
+
+
 def load_result(sc: Scenario, run_path: Path) -> RunResult:
     """A saved run as the RunResult it was, for the tables (not for continuing the simulation)."""
     summary_path = run_path / "summary.json"
     summary = scrub(read_json(summary_path, dict))
     check_summary(summary, str(summary_path))
-    require_keys(summary, ("run_seed", "llm_decisions", "llm_failures"), str(summary_path))
+    _check_numbers(summary, _SUMMARY_NUMBERS, str(summary_path))
     timeline_path = run_path / "timeline.json"
     timeline = scrub(read_json(timeline_path, list))
     check_timeline(timeline, str(timeline_path))
+    for i, t in enumerate(timeline):
+        _check_numbers(t, _TIMELINE_NUMBERS, f"{timeline_path} round {i}")
     replicates: list[dict] = []
     if "ensemble" in summary:
         replicates_path = run_path / "replicates.json"
         replicates = scrub(read_json(replicates_path, list))[1:]  # the first entry is this run itself
-        for r in replicates:
-            require_keys(r, _REPLICATE_KEYS, str(replicates_path))
+        for i, r in enumerate(replicates, 2):
+            _check_replicate(r, f"{replicates_path} seed {i}")
     _, rows = _posts(run_path)
     try:
         premise = Premise.model_validate(summary["premise"]) if summary["premise"] is not None else None
@@ -69,8 +89,10 @@ def load_result(sc: Scenario, run_path: Path) -> RunResult:
         err = e.errors()[0]
         where = ".".join(str(x) for x in err["loc"]) or "value"
         raise RunDataError(f"{run_path} is damaged ({where}: {err['msg']}); delete that folder to run it again") from e
-    if premise is not None and not isinstance(summary.get("spread"), dict):
-        raise RunDataError(f"{summary_path} is missing: spread; delete that run's folder to run it again")
+    if premise is not None:
+        if not isinstance(summary.get("spread"), dict):
+            raise RunDataError(f"{summary_path} is missing: spread; delete that run's folder to run it again")
+        _check_numbers(summary["spread"], _SPREAD_NUMBERS, f"{summary_path} spread")
     return RunResult(sc, premise, world, agents, posts, timeline, usage=summary.get("usage") or {},
                      failures=summary["llm_failures"], decisions=summary["llm_decisions"],
                      seed=summary["run_seed"], replicates=replicates, spread=summary.get("spread"),

@@ -125,7 +125,7 @@ def read_json(path: Path, kind: type):
         raise
     except OSError as exc:  # a folder where the file should be, or no permission to read it
         raise RunDataError(f"{path} cannot be read: {exc.strerror or exc}") from exc
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except ValueError as exc:  # bad JSON or UTF-8, or an integer past Python's digit limit
         raise RunDataError(f"{path} is not valid JSON: {exc}") from exc
     except RecursionError as exc:  # json raises this (not a ValueError) for arrays/objects nested thousands deep
         raise RunDataError(f"{path} is not valid JSON: nested too deeply") from exc
@@ -150,7 +150,12 @@ _POST_NUMBERS = ("round", "engagement", "stance")
 
 
 def _is_number(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:  # a hand-edited integer too large for a float: no sum or percentage can use it
+        return False
 
 
 def _numbers(item: dict, keys: tuple[str, ...], where: str) -> None:

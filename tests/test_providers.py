@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from zerkalo.config import Models
 from zerkalo.google_ai import GoogleAPIError
+from zerkalo.llm import OpenWeightsLLM, key_sent_in_clear
 from zerkalo.provider_config import load_specs, parse_specs
 from zerkalo.providers import ConfiguredLLM, build_chain
 
@@ -526,3 +527,38 @@ def test_repeated_model_ids_are_tried_once_per_call(monkeypatch):
     auto = ConfiguredLLM(spec(ANTH, monkeypatch), M, Base(), post=post,
                          get=lambda u, h: {"data": [{"id": "c-small"}, {"id": "c-big"}, {"id": "c-small"}]})
     assert auto.candidates("agent") == ["c-small", "c-big"]  # a /models listing that repeats an id
+
+
+@pytest.mark.parametrize(("url", "clear"), [
+    ("http://api.example.com/v1", True),
+    ("HTTP://10.0.0.5:8000/v1", True),
+    ("http://ollama:11434/v1", True),
+    ("http://127.0.0.1.example.com/v1", True),
+    ("https://api.example.com/v1", False),
+    ("http://localhost:11434/v1", False),
+    ("http://127.0.0.2/v1", False),
+    ("http://[::1]:8000/v1", False),
+    ("http://0.0.0.0:8000/v1", False),
+])
+def test_which_urls_send_a_key_unencrypted(url, clear):
+    assert key_sent_in_clear(url) is clear
+
+
+@pytest.mark.parametrize(("url", "warns"), [("http://api.example.com/v1", True), ("https://api.example.com/v1", False)])
+def test_a_provider_key_over_plain_http_is_warned_about(monkeypatch, url, warns):
+    monkeypatch.setenv("CLEAR_TEST_KEY", "not-a-real-key")
+    spec = {"name": "lan", "kind": "openai", "baseUrl": url, "apiKeyEnv": "CLEAR_TEST_KEY", "smart": ["m"]}
+    warned, base = [], object()
+    chain = build_chain(base, M, parse_specs(json.dumps([spec])), warn=warned.append)
+    assert chain is not base  # warned, not dropped
+    assert any("unencrypted" in w for w in warned) is warns
+    assert not any("not-a-real-key" in w for w in warned)
+
+
+@pytest.mark.parametrize(("key", "warns"), [("not-a-real-key", True), ("", False)])
+def test_open_weights_key_over_plain_http_is_warned_about(monkeypatch, capsys, key, warns):
+    monkeypatch.setenv("ZERKALO_OPEN_WEIGHTS_KEY", key)
+    OpenWeightsLLM(M, url="http://models.example.com/v1")
+    err = capsys.readouterr().err
+    assert ("unencrypted" in err) is warns
+    assert "not-a-real-key" not in err
