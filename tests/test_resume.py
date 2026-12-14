@@ -300,3 +300,34 @@ def test_damaged_finished_run_is_named(scenario, tmp_path, capsys):
     (folder / "a" / "agents.json").write_text('[{"id": 0}]', encoding="utf-8")
     assert main(["compare", str(scenario), "--resume", str(folder)]) == 2
     assert "is damaged" in capsys.readouterr().err
+
+
+def damage(path, change):
+    data = read(path)
+    change(data)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("name, change, message", [
+    ("replicates.json", lambda d: d[1].update(final_support="0.5"), "final_support"),
+    ("replicates.json", lambda d: d[1].update(llm_failures=None), "llm_failures"),
+    ("replicates.json", lambda d: d[1].update(segments=[]), "segments"),
+    ("replicates.json", lambda d: d[1].update(segments={"x": {"initial": 0.1}}), "final"),
+    ("summary.json", lambda d: d.update(llm_decisions="3"), "llm_decisions"),
+    ("summary.json", lambda d: d.update(run_seed=None), "run_seed"),
+    ("summary.json", lambda d: d["spread"].pop("sharers"), "sharers"),
+    ("timeline.json", lambda d: d[-1].pop("polarization"), "polarization"),
+    ("timeline.json", lambda d: d[0].update(mean="0"), "mean"),
+])
+def test_damaged_numbers_are_refused_before_the_missing_runs_are_paid_for(scenario, tmp_path, asked, capsys,
+                                                                          name, change, message):
+    argv = ["compare", str(scenario), "--seeds", "2"]
+    assert main([*argv, "--out", str(tmp_path / "o")]) == 0
+    folder = only_folder(tmp_path / "o")
+    (folder / "b" / "posts.jsonl").unlink()  # still to be run
+    damage(folder / "a" / name, change)
+    asked.clear()
+    capsys.readouterr()
+    assert main([*argv, "--resume", str(folder)]) == 2
+    assert message in capsys.readouterr().err
+    assert asked == []
