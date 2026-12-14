@@ -59,8 +59,15 @@ def write_text_atomic(path: Path, text: str) -> None:
 
 def write_bytes_atomic(path: Path, data: bytes) -> None:
     """``write_text_atomic`` for bytes that replaces a file as writing into it would: a link is
-    followed and an existing file keeps its permissions. For sealed files and in-place sealing."""
+    followed and an existing file keeps its permissions. For settings and in-place sealing."""
     path = Path(os.path.realpath(path))
+    _swap_in(path, data, _file_mode(path))
+
+
+def replace_bytes_atomic(path: Path, data: bytes) -> None:
+    """``write_text_atomic`` for bytes: a link is replaced, not written through. For sealed run
+    files, so a link planted in a run folder cannot point a rewrite at a file outside it."""
+    path = Path(path)
     _swap_in(path, data, _file_mode(path))
 
 
