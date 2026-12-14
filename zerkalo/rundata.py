@@ -51,19 +51,26 @@ def ensure_dir(path: Path) -> Path:
 
 
 def write_text_atomic(path: Path, text: str) -> None:
-    """Write beside the target and swap in, so an interrupted write never leaves a half-written file."""
-    _swap_in(Path(path), text, None)
+    """Write beside the target and swap in, so an interrupted write never leaves a half-written file.
+    An existing file keeps its permissions: a rewrite must not open up one someone made private."""
+    path = Path(path)
+    _swap_in(path, text, _file_mode(path))
 
 
 def write_bytes_atomic(path: Path, data: bytes) -> None:
     """``write_text_atomic`` for bytes that replaces a file as writing into it would: a link is
     followed and an existing file keeps its permissions. For sealed files and in-place sealing."""
     path = Path(os.path.realpath(path))
+    _swap_in(path, data, _file_mode(path))
+
+
+def _file_mode(path: Path) -> int | None:
+    """The permissions of the regular file at ``path`` (through a link); None when there is none."""
     try:
-        mode = stat.S_IMODE(path.stat().st_mode)
+        mode = path.stat().st_mode
     except FileNotFoundError:
-        mode = None
-    _swap_in(path, data, mode)
+        return None
+    return stat.S_IMODE(mode) if stat.S_ISREG(mode) else None
 
 
 def _swap_in(path: Path, content: str | bytes, mode: int | None) -> None:
