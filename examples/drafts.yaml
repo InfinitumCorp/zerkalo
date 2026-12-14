@@ -1,0 +1,17 @@
+# Drafts for `zerkalo rank`. Fictional; the predictions are made-up probabilities.
+# Each prediction is the chance that one reader takes that action (dwell_time is in seconds).
+# Add `weights:` to override the published For You weights name by name, e.g. {reply: 10}.
+candidates:
+  - id: facts
+    text: "Summer weekends on the boulevard ring: what changes, and when."
+    author: City news outlet
+    predictions: { favorite: 0.06, reply: 0.01, retweet: 0.015, dwell: 0.4, dwell_time: 6 }
+  - id: question
+    text: "Would you walk the boulevard ring if it had no cars on Saturdays?"
+    author: City news outlet
+    predictions: { favorite: 0.04, reply: 0.05, share: 0.01, dwell: 0.35, dwell_time: 5 }
+  - id: outrage
+    text: "Drivers have had the city long enough."
+    author: Campaign account
+    in_network: false
+    predictions: { favorite: 0.05, reply: 0.06, not_interested: 0.02, block_author: 0.005, report: 0.001 }

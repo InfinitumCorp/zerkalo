@@ -119,6 +119,10 @@ zerkalo agents runs/<run-dir>
 # Text that a spreadsheet would run as a formula gets a leading apostrophe.
 zerkalo export runs/<run-dir>
 
+# which draft would the For You ranking put first? offline: the file gives each draft's predicted
+# action probabilities (see examples/drafts.yaml), so no model is called (--json for every contribution)
+zerkalo rank examples/drafts.yaml
+
 # question an agent from a finished run (--ask for one question instead of a chat)
 zerkalo interview runs/<run-dir> --agent 3
 # a focus group: the same question to several people, each in their own conversation (up to 20)
