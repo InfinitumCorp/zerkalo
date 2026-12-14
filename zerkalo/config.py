@@ -260,6 +260,26 @@ def _unknown_keys(data: dict) -> list[tuple[str, list[str]]]:
     return [(w, u) for w, u in found if u]
 
 
+# The ranges values are held to (Premise clamps its own; the world model's `normalise` clamps segments).
+_PREMISE_RANGES = {"stance": (-1, 1), "reach": (0, 1)}
+_SEGMENT_RANGES = {"baseline_stance": (-1, 1), "susceptibility": (0, 1)}
+
+
+def _clamped_values(data: dict) -> list[str]:
+    """Numbers in a validated scenario file that are outside their range, so are not used as written
+    (`reach: 15` meaning 15% would otherwise quietly reach the whole public)."""
+    items = [("premise", data.get("premise"), _PREMISE_RANGES)]
+    for key, ranges in (("variants", _PREMISE_RANGES), ("segments", _SEGMENT_RANGES)):
+        items += [(f"{key}[{i}]", item, ranges) for i, item in enumerate(data.get(key) or [])]
+    found = []
+    for where, item, ranges in items:
+        for field, (low, high) in ranges.items():
+            if isinstance(item, dict) and field in item and not low <= (value := float(item[field])) <= high:
+                found.append(f"{where}.{field} is outside {low}…{high} (got {value:g}); "
+                             f"{max(low, min(high, value)):g} is used")
+    return found
+
+
 # A real scenario is a few thousand values nested a handful deep. Far past that is a mistake or a
 # file built to hang or crash the loader: a few lines of nested aliases expand to billions of values.
 MAX_YAML_VALUES = 200_000
@@ -357,5 +377,7 @@ def load_scenario(path: str | Path) -> Scenario:
             msg = str(err.get("msg", "invalid")).removeprefix("Value error, ")
             lines.append(f"  {where}: {msg}")
         raise ScenarioError("scenario is missing/invalid fields:\n" + "\n".join(lines)) from e
+    for problem in _clamped_values(data):
+        emit(printable(f"warning: {path}: {problem}"), file=sys.stderr)
     sc.base_dir = path.parent
     return sc
