@@ -644,3 +644,36 @@ def test_saving_settings_follows_a_symlink_and_keeps_permissions(tmp_path, monke
     assert (real.stat().st_mode & 0o777) == 0o600
     assert load_settings(strict=True).geo_routing is True
     assert not list(link.parent.glob(".*.tmp")) and not list(real.parent.glob(".*.tmp"))
+
+
+@pytest.mark.parametrize("failure", ["tampered", "offline", "official"])
+def test_fetch_installs_nothing_unless_every_dataset_passes(tmp_path, failure):
+    payloads = {"geoip.dat": b"new-ip", "geosite.dat": b"new-site"}
+    lock = tmp_path / "geo.lock.json"
+    lock.write_text(json.dumps({"datasets": [
+        {"name": name, "tag": "t", "url": f"https://example.test/{name}",
+         "sha256sum_url": f"https://example.test/{name}.sha256sum", "sha256": sha256_bytes(body)}
+        for name, body in payloads.items()
+    ]}), encoding="utf-8")
+    dest = tmp_path / "geo"
+    dest.mkdir()
+    for name in payloads:
+        (dest / name).write_bytes(b"old " + name.encode())
+
+    def opener(url: str):
+        name = url.rsplit("/", 1)[1].removesuffix(".sha256sum")
+        if url.endswith(".sha256sum"):
+            bad = failure == "official" and name == "geosite.dat"
+            digest = "ab" * 32 if bad else sha256_bytes(payloads[name])
+            return _Body(f"{digest}  {name}\n".encode())
+        if name == "geosite.dat":
+            if failure == "offline":
+                raise OSError("network unreachable")
+            return _Body(b"tampered")
+        return _Body(payloads[name])
+
+    with pytest.raises((ChecksumMismatch, OSError)):
+        install_datasets(lock, dest, opener)
+    assert sorted(p.name for p in dest.iterdir()) == ["geoip.dat", "geosite.dat"]
+    for name in payloads:
+        assert (dest / name).read_bytes() == b"old " + name.encode()

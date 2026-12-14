@@ -1,7 +1,8 @@
 """Download the pinned v2fly geoip.dat and geosite.dat files.
 
 Each asset is checked against data/geo.lock.json and the official `.sha256sum`
-published with that release. A mismatch stops the install and leaves no data file.
+published with that release. Every file in the lockfile is downloaded and checked before any of
+them is installed, so a mismatch or failed download leaves the data folder as it was.
 The binaries are written under data/geo/, which git ignores, or into ZERKALO_GEO_DIR
 when that is set (the folder the simulator reads them from).
 """
@@ -37,7 +38,7 @@ class ChecksumMismatch(RuntimeError):
         ]
         if downloaded is not None:
             lines.append(f"  downloaded: {downloaded}")
-        lines.append("stopped; the data file was not installed")
+        lines.append("stopped; no data file was installed")
         super().__init__("\n".join(lines))
 
 
@@ -110,7 +111,7 @@ def load_lock(path: Path) -> list[dict]:
 def install_datasets(lock_path: Path, dest_dir: Path, opener=default_opener) -> list[tuple[str, str]]:
     dest_dir = Path(dest_dir)
     ensure_dir(dest_dir)  # a file in the way is named, not Windows' "file already exists"
-    installed: list[tuple[str, str]] = []
+    verified: list[tuple[str, str, bytes]] = []
     for item in load_lock(lock_path):
         name = item["name"]
         lock_hash = item["sha256"]
@@ -122,6 +123,11 @@ def install_datasets(lock_path: Path, dest_dir: Path, opener=default_opener) -> 
         downloaded = sha256_bytes(payload)
         if downloaded != official or downloaded != lock_hash:
             raise ChecksumMismatch(name, lock=lock_hash, official=official, downloaded=downloaded)
+        verified.append((name, downloaded, payload))
+    # Installed only once all have passed: an upgrade that fails on the second file used to leave
+    # the new geoip.dat next to the old geosite.dat.
+    installed: list[tuple[str, str]] = []
+    for name, downloaded, payload in verified:
         # Swap in through a fresh, uniquely named temp file (O_EXCL, fsynced): the old fixed
         # ".<name>.partial" path followed a link planted there and wrote the download wherever it
         # pointed, and a power cut could keep the rename without the data. A link at the final
