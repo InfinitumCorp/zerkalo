@@ -412,6 +412,25 @@ def test_announce_skips_a_damaged_geo_json(tmp_path, monkeypatch, capsys):
     assert "annotated 1 match(es)" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("body", ['{"matches": 5}', '{"matches": true}', '{"matches": "abc"}', '{"matches": {"a": 1}}', "{}"])
+def test_announce_skips_matches_that_are_not_a_list(tmp_path, monkeypatch, capsys, body):
+    from zerkalo.geo import announce
+
+    monkeypatch.setenv("INFINITUM_GEO_ENABLED", "1")
+    (tmp_path / "geo.json").write_text(body, encoding="utf-8")
+    announce(tmp_path)  # no crash and no made-up count
+    assert capsys.readouterr().out == ""
+
+
+def test_invalid_geosite_regex_warning_hides_control_characters(caplog):
+    from zerkalo.geo import SiteIndex
+
+    SiteIndex().add("bad\x1b[2J\nforged line", 1, "(")
+    message = caplog.records[-1].getMessage()
+    assert "skipping invalid geosite regex" in message
+    assert "\x1b" not in message and "\n" not in message
+
+
 def test_settings_file_with_bom_and_tilde_path(monkeypatch, tmp_path):
     from zerkalo.settings import load_settings, settings_path
     monkeypatch.setenv("HOME", str(tmp_path))

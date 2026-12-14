@@ -139,7 +139,8 @@ class SiteIndex:
             try:
                 self.regex.append((re.compile(pattern, re.IGNORECASE), category))
             except re.error:
-                log.warning("skipping invalid geosite regex in %s", category)
+                # the name comes from the data file: keep it on one line and unable to drive the terminal
+                log.warning("skipping invalid geosite regex in %s", printable(category).replace("\n", " "))
             return
         value = value.strip().lower().rstrip(".")
         if not category or not value:
@@ -416,5 +417,5 @@ def announce(out: Path, scenario=None) -> None:
         prefix = f"cyber geo-routing ({label}): " if label else "cyber geo-routing: "
         if data.get("error"):
             emit(printable(prefix + str(data["error"])), file=sys.stderr)
-        else:
-            emit(printable(prefix) + f"annotated {len(data.get('matches') or [])} match(es)")
+        elif isinstance(data.get("matches"), list):  # anything else is a damaged file: no count to report
+            emit(printable(prefix) + f"annotated {len(data['matches'])} match(es)")
