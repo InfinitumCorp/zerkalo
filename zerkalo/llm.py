@@ -91,6 +91,21 @@ class ZerkaloLLMError(RuntimeError):
     pass
 
 
+async def gather_or_cancel(*coros):
+    """``asyncio.gather``, but the first failure (or a cancellation) also stops the other calls.
+
+    Plain gather leaves them running: in a caller whose event loop lives on, every queued model
+    call would still be sent, and billed, for a result nobody reads."""
+    tasks = [asyncio.ensure_future(c) for c in coros]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)  # let them unwind before the caller goes on
+        raise
+
+
 class LLM(Protocol):
     async def structured(self, system: str, prompt: str, schema: type[T], *, role: Role, hint: dict | None = None) -> T: ...
     async def text(self, system: str, messages: list[dict], *, role: Role, hint: dict | None = None) -> str: ...
