@@ -677,3 +677,51 @@ def test_fetch_installs_nothing_unless_every_dataset_passes(tmp_path, failure):
     assert sorted(p.name for p in dest.iterdir()) == ["geoip.dat", "geosite.dat"]
     for name in payloads:
         assert (dest / name).read_bytes() == b"old " + name.encode()
+
+
+@pytest.mark.parametrize("target", ["http://127.0.0.1:{port}/plain", "ftp://127.0.0.1/geoip.dat"])
+def test_fetch_refuses_a_redirect_away_from_https(monkeypatch, target):
+    import threading
+    import urllib.error
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import zerkalo.geo_fetch as gf
+
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            if self.path == "/start":
+                self.send_response(302)
+                self.send_header("Location", target.format(port=self.server.server_port))
+            else:
+                self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setenv("no_proxy", "*")  # stay on this machine even where a proxy is configured
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(urllib.error.URLError, match="not https"):
+            gf.default_opener(f"http://127.0.0.1:{server.server_port}/start")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert seen == ["/start"]
+
+
+def test_fetch_follows_an_https_redirect():
+    import urllib.request
+
+    import zerkalo.geo_fetch as gf
+
+    req = urllib.request.Request("https://example.invalid/geoip.dat")
+    new = gf._HttpsRedirects().redirect_request(req, None, 302, "Found", {}, "https://cdn.example.invalid/geoip.dat")
+    assert new.full_url == "https://cdn.example.invalid/geoip.dat"

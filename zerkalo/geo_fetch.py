@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -60,9 +61,20 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+class _HttpsRedirects(urllib.request.HTTPRedirectHandler):
+    """The lockfile only accepts https:// URLs, but urllib would follow a redirect from one of
+    them to plain http or ftp. Checksums would still catch altered bytes; the request itself
+    would be readable and changeable on the way."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise urllib.error.URLError("refusing a redirect to an address that is not https://")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def default_opener(url: str):
     req = urllib.request.Request(url, headers={"User-Agent": "zerkalo-geo-fetch"})
-    return urllib.request.urlopen(req, timeout=120)
+    return urllib.request.build_opener(_HttpsRedirects).open(req, timeout=120)
 
 
 def _read_limited(resp) -> bytes:
