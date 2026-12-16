@@ -25,25 +25,33 @@ _FORMULA = ("=", "+", "-", "@", "\t", "\r", "\n", "\uff1d", "\uff0b", "\uff0d", 
 # Where the list separator is ";" (Russian and most European Excel) a comma-separated file is split
 # on ";", and a tab or line end can start a new cell too: a formula in mid-text needs the same guard.
 _INNER_FORMULA = re.compile("([;\\t\\r\\n])(?=[=+@\\uff1d\\uff0b\\uff0d\\uff20-])")
+# A file separated by ";" or tab may still be opened where the separator is ",", so "," counts there too.
+_INNER_FORMULA_OR_COMMA = re.compile("([,;\\t\\r\\n])(?=[=+@\\uff1d\\uff0b\\uff0d\\uff20-])")
+
+DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t"}
 
 
-def _cell(v):
+def _cell(v, delimiter=","):
     if v is None:
         return ""
     if isinstance(v, (dict, list)):
         v = json.dumps(v, ensure_ascii=False)
+    # Spreadsheets that separate with ";" use a decimal comma, and read 1.5 as a date or as text.
+    if delimiter == ";" and isinstance(v, float):
+        return str(v).replace(".", ",")
     if isinstance(v, str):
-        v = _INNER_FORMULA.sub(r"\1'", v)
+        guard = _INNER_FORMULA if delimiter == "," else _INNER_FORMULA_OR_COMMA
+        v = guard.sub(r"\1'", v)
         if v.startswith(_FORMULA):
             return "'" + v
     return v
 
 
-def to_csv(columns, rows) -> str:
+def to_csv(columns, rows, delimiter: str = ",") -> str:
     buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\n")
-    w.writerow([_cell(c) for c in columns])
-    w.writerows([_cell(row.get(c)) for c in columns] for row in rows)
+    w = csv.writer(buf, delimiter=delimiter, lineterminator="\n")
+    w.writerow([_cell(c, delimiter) for c in columns])
+    w.writerows([_cell(row.get(c), delimiter) for c in columns] for row in rows)
     # The byte-order mark makes Excel read the file as UTF-8 instead of garbling Cyrillic.
     return "\ufeff" + buf.getvalue()
 
@@ -118,7 +126,7 @@ def export_is_private(run_path: Path) -> bool:
     return run_is_sealed(run_path) or inf5.load_master() is not None
 
 
-def export_run(run_path: Path, out_dir: Path | None = None) -> list[Path]:
+def export_run(run_path: Path, out_dir: Path | None = None, delimiter: str = ",") -> list[Path]:
     """Write the three CSV files into ``out_dir`` (the run folder by default).
 
     The CSVs are plaintext by design. For an encrypted run (or with INF512_MASTER_KEY set) they are
@@ -127,7 +135,7 @@ def export_run(run_path: Path, out_dir: Path | None = None) -> list[Path]:
     private = export_is_private(run_path)
     # Read everything before writing anything: a damaged file must not leave a partial export.
     tables = {"timeline.csv": _timeline(run_path), "agents.csv": _agents(run_path), "posts.csv": _posts(run_path)}
-    texts = {name: to_csv(*table) for name, table in tables.items()}
+    texts = {name: to_csv(*table, delimiter=delimiter) for name, table in tables.items()}
     out = ensure_dir(Path(out_dir) if out_dir else run_path)
     for name, text in texts.items():
         if private:

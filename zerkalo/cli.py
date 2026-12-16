@@ -17,7 +17,7 @@ from .config import MAX_ROUNDS, ScenarioError, load_scenario
 from .diff import diff, format_diff, load_run
 from .ensemble import MAX_SEEDS, fallback_note, run_seeds, supports, total_decisions, total_failures
 from .estimate import estimate
-from .export import export_is_private, export_run
+from .export import DELIMITERS, export_is_private, export_run
 from .geo import announce, annotate_saved_run
 from .history import format_runs, list_runs
 from .interview import ask, load_agent, load_proposition
@@ -745,7 +745,7 @@ def cmd_export(a) -> int:
         print("--out needs a folder name", file=sys.stderr)
         return 2
     try:
-        written = export_run(path, a.out)
+        written = export_run(path, a.out, DELIMITERS[a.delimiter])
     except FileNotFoundError as e:
         _not_found(path, e)
         return 2
@@ -940,6 +940,9 @@ def _main(argv: list[str] | None) -> int:
     x = sub.add_parser("export", help="write a finished run as CSV files (timeline, agents, posts)")
     x.add_argument("run")
     x.add_argument("--out", help="folder for the CSV files (default: the run folder)")
+    x.add_argument("--delimiter", choices=tuple(DELIMITERS), default="comma",
+                   help="column separator (default: comma); semicolon also writes decimal commas, "
+                        "as Russian and most European Excel expect")
 
     rk = sub.add_parser("rank", help="order draft posts from their predicted actions (offline, spends nothing)")
     rk.add_argument("drafts", help="YAML or JSON file: a list of drafts, or `candidates` and optional `weights`")
