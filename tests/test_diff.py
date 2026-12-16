@@ -166,3 +166,24 @@ def test_means_over_different_numbers_of_seeds_are_warned_about(compared):
     assert diff(seeds(3), seeds(3))["warnings"] == []
     # With one run on a single seed there is no "mean of seeds" row to mislead.
     assert diff(seeds(3), run)["warnings"] == []
+
+
+@pytest.mark.parametrize("bad", ["1" + "0" * 400, "NaN", "Infinity", '"high"'])
+def test_an_unusable_optional_number_is_left_out(compared, tmp_path, capsys, bad):
+    _, folder = compared
+    run = shutil.copytree(folder / "a", tmp_path / "a")
+    summary = read(run / "summary.json")
+    summary["final_polarization"] = "@"
+    summary["spread"]["sharers"] = "@"
+    summary["ensemble"] = {"final_support_mean": "@", "seeds": "@"}
+    (run / "summary.json").write_text(json.dumps(summary).replace('"@"', bad), encoding="utf-8")
+
+    assert main(["diff", str(run), str(folder / "b")]) == 0
+    assert "| Polarization |" not in capsys.readouterr().out
+
+    def reject(constant):
+        raise AssertionError(f"{constant} is not valid JSON")
+
+    assert main(["diff", str(run), str(folder / "b"), "--json"]) == 0
+    a = json.loads(capsys.readouterr().out, parse_constant=reject)["a"]
+    assert [a[k] for k in ("polarization", "sharers", "support_mean", "seeds")] == [None] * 4
