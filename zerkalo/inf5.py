@@ -276,9 +276,9 @@ class AtRest:
         return product_info("atrest", name)
 
     def write_bytes(self, path: Path, data: bytes, *, name: str | None = None) -> None:
-        from .rundata import write_bytes_atomic  # here: rundata imports this module
+        from .rundata import replace_bytes_atomic  # here: rundata imports this module
 
-        write_bytes_atomic(path, seal_gcm(self.master, self.info_for(name or path.name), data))
+        replace_bytes_atomic(path, seal_gcm(self.master, self.info_for(name or path.name), data))
 
     def write_json(self, path: Path, obj: object, *, name: str | None = None) -> None:
         import json as _json

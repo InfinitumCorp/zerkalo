@@ -7,7 +7,7 @@ import stat
 
 import pytest
 
-from zerkalo.rundata import write_artifact, write_text_atomic
+from zerkalo.rundata import read_text, write_artifact, write_text_atomic
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
 
@@ -43,4 +43,19 @@ def test_a_link_is_replaced_not_written_through(tmp_path):
     write_text_atomic(link, "new")
     assert target.read_text(encoding="utf-8") == "untouched"
     assert not link.is_symlink()
+    assert _mode(link) == 0o600
+
+
+def test_a_sealed_artifact_replaces_a_link_and_does_not_write_through_it(tmp_path, monkeypatch):
+    """A run folder from someone else may hold report.md as a link to one of your own files."""
+    monkeypatch.setenv("INF512_MASTER_KEY", "ab" * 64)
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("untouched", encoding="utf-8")
+    target.chmod(0o600)
+    link = tmp_path / "report.md"
+    link.symlink_to(target)
+    write_artifact(link, "new")
+    assert target.read_text(encoding="utf-8") == "untouched"
+    assert not link.is_symlink()
+    assert read_text(link) == "new"
     assert _mode(link) == 0o600

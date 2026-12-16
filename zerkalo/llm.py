@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import random
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, TypeVar
@@ -257,6 +258,26 @@ def _choice_text(out: dict) -> str:
 
 # ---------------------------------------------------------------------------- Open weights
 
+MAX_REASON_CHARS = 200
+
+
+def _server_reason(body: str, key: str) -> str:
+    """``": <what the server said>"`` from an error body, on one line and short; "" when it said nothing."""
+    try:
+        data = json.loads(body)
+        error = data.get("error", data)
+        said = error if isinstance(error, str) else error["message"]
+        if not isinstance(said, str):
+            said = body
+    except (ValueError, RecursionError, AttributeError, KeyError, TypeError):  # not the usual JSON shape
+        said = body
+    if key:  # some servers echo the token they refused; cut after this, so no part of it survives
+        said = said.replace(key, "[key]")
+    said = " ".join(said.split())
+    if len(said) > MAX_REASON_CHARS:
+        said = said[:MAX_REASON_CHARS - 1] + "…"
+    return f": {said}" if said else ""
+
 OPEN_WEIGHTS_URL = "http://localhost:11434/v1"
 
 
@@ -290,6 +311,7 @@ class OpenWeightsLLM:
 
     def _post_json(self, path: str, body: dict) -> dict:
         import json as _json
+        import urllib.error
         import urllib.request
 
         # urllib also speaks file:// and ftp://; only an HTTP(S) model server is meant here,
@@ -307,8 +329,18 @@ class OpenWeightsLLM:
             headers={"content-type": "application/json", **({"authorization": f"Bearer {self._key}"} if self._key else {})},
             method="POST",
         )
-        with urlopen(req, timeout=600) as res:
-            return _json.loads(read_capped(res))
+        try:
+            with urlopen(req, timeout=600) as res:
+                return _json.loads(read_capped(res))
+        except urllib.error.HTTPError as e:
+            # "HTTP Error 404: Not Found" alone hides what the server said, e.g. which model is missing.
+            try:
+                said = e.read(MAX_ERROR_BODY_BYTES).decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001 - the status is still worth reporting
+                said = ""
+            finally:
+                e.close()
+            raise RuntimeError(f"HTTP {e.code} {e.reason}{_server_reason(said, self._key)}") from None
 
     async def _chat(self, model: str, messages: list[dict], response_format: dict | None = None) -> dict:
         body: dict[str, Any] = {"model": model, "max_tokens": 16000, "messages": messages}

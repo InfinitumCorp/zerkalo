@@ -800,6 +800,17 @@ def cmd_check(a) -> int:
     return 0
 
 
+def _create(path: Path, text: str) -> bool:
+    """Write a new file; False when something is already there. Exclusive mode, so a link whose
+    target does not exist (which `exists()` calls absent) is not written through."""
+    try:
+        with path.open("x", encoding="utf-8") as f:
+            f.write(text)
+    except FileExistsError:
+        return False
+    return True
+
+
 def cmd_init(a) -> int:
     if not a.dir.strip():  # Path("") is the current folder: a blank argument from a script is a mistake
         print("init needs a folder name", file=sys.stderr)
@@ -807,15 +818,13 @@ def cmd_init(a) -> int:
     d = Path(a.dir)
     ensure_dir(d / "seed")
     f = d / "scenario.yaml"
-    if f.exists():
-        print(f"{f} already exists", file=sys.stderr)
-        return 1
     # `init .` has no d.name; quote the name so folders like "yes" or "2026" stay YAML strings.
     name = d.resolve().name or "my-scenario"
-    f.write_text(SCENARIO_TEMPLATE.format(name=json.dumps(name, ensure_ascii=False)), encoding="utf-8")
-    brief = d / "seed" / "brief.md"
-    if not brief.exists():  # seed material the user already gathered must survive `init`
-        brief.write_text("# Seed material\n\nPaste news, research and context here.\n", encoding="utf-8")
+    if not _create(f, SCENARIO_TEMPLATE.format(name=json.dumps(name, ensure_ascii=False))):
+        print(f"{f} already exists", file=sys.stderr)
+        return 1
+    # Seed material the user already gathered must survive `init`.
+    _create(d / "seed" / "brief.md", "# Seed material\n\nPaste news, research and context here.\n")
     print(f"created {f}")
     return 0
 
