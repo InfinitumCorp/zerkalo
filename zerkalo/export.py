@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from pathlib import Path
 
 from . import inf5
@@ -21,6 +22,9 @@ POST_COLUMNS = ("id", "round", "author", "author_name", "kind", "stance", "paren
 # Excel and friends run a cell that starts like this as a formula, and names and posts are written by a model.
 # The full-width forms count too: some spreadsheet locales read them as the ASCII signs.
 _FORMULA = ("=", "+", "-", "@", "\t", "\r", "\n", "\uff1d", "\uff0b", "\uff0d", "\uff20")
+# Where the list separator is ";" (Russian and most European Excel) a comma-separated file is split
+# on ";", and a tab or line end can start a new cell too: a formula in mid-text needs the same guard.
+_INNER_FORMULA = re.compile("([;\\t\\r\\n])(?=[=+@\\uff1d\\uff0b\\uff0d\\uff20-])")
 
 
 def _cell(v):
@@ -28,8 +32,10 @@ def _cell(v):
         return ""
     if isinstance(v, (dict, list)):
         v = json.dumps(v, ensure_ascii=False)
-    if isinstance(v, str) and v.startswith(_FORMULA):
-        return "'" + v
+    if isinstance(v, str):
+        v = _INNER_FORMULA.sub(r"\1'", v)
+        if v.startswith(_FORMULA):
+            return "'" + v
     return v
 
 
