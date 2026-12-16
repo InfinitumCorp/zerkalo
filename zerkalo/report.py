@@ -139,6 +139,12 @@ def _chart(timeline: list[dict], w: int = 720, h: int = 260) -> str:
             f'<path d="{path("support")}" class="sp"/></svg>')
 
 
+# The report is one self-contained file that gets mailed around. Escaping is what keeps model- and
+# file-written text inert; this is the second lock: should anything slip past it, a browser still
+# runs no script, fetches nothing from a server and submits no form. Inline styles are the only need.
+HTML_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+
+
 def to_html(summary: dict, fc: ForecastReport, timeline: list[dict]) -> str:
     e = html.escape
     li = lambda xs: "".join(f"<li>{e(x)}</li>" for x in xs)
@@ -151,6 +157,7 @@ def to_html(summary: dict, fc: ForecastReport, timeline: list[dict]) -> str:
     pr = summary["premise"] or {}
     narrative = "".join(f"<p>{e(par)}</p>" for par in fc.narrative.split("\n\n") if par.strip())
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{HTML_CSP}">
 <title>Zerkalo forecast</title><style>
 :root{{--p:#f7f7f7;--i:#0b0b0b;--n:#cfcfcf;--m:#6e6e6e;--l:#d9d9d9}}
 *{{box-sizing:border-box}}body{{margin:0;background:var(--p);color:var(--i);font:16px/1.5 system-ui,sans-serif}}
