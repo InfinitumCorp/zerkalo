@@ -145,6 +145,8 @@ Names, posts and replies are written by a model. Before printing them, `zerkalo`
 In the Markdown reports (`report.md`, `comparison.md`, `sweep.md`) raw HTML, images and links in such text are
 escaped, so opening a report in a Markdown viewer does not run or fetch anything from it, and no link can
 hide its address behind other words (a bare URL still shows as written).
+`report.html` escapes that text and also carries a Content-Security-Policy: a browser opening it runs no script,
+loads nothing from a server and submits no form. Reports written earlier get it from `zerkalo report` (which asks the analyst model again).
 
 ## Scenario file
 
