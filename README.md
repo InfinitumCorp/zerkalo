@@ -116,7 +116,10 @@ zerkalo diff runs/<run-a> runs/<run-b>
 zerkalo agents runs/<run-dir>
 
 # the run as spreadsheets: timeline.csv, agents.csv, posts.csv (into the run folder, or --out DIR).
-# Text that a spreadsheet would run as a formula gets a leading apostrophe.
+# Text that a spreadsheet would run as a formula gets a leading apostrophe, also after a ";", tab or
+# line end inside a cell (spreadsheets that split on ";" would start a new cell there).
+# If everything lands in one column (Russian and most European Excel), use --delimiter semicolon:
+# numbers then get decimal commas, and formulas are also guarded after ",". --delimiter tab also works.
 zerkalo export runs/<run-dir>
 
 # which draft would the For You ranking put first? offline: the file gives each draft's predicted

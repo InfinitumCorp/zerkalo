@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,13 +45,16 @@ def set_cli_geo_override(value: bool | None) -> None:
 
 def load_settings(*, strict: bool = False) -> Settings:
     path = settings_path()
-    if not path.is_file():
-        if path.is_dir():  # `zerkalo settings` used to report "off" and point at a folder
-            if strict:
-                raise GeoSettingsError(f"cannot read settings {path}: it is a folder, not a file")
-            log.warning("cyber geo-routing settings path %s is a folder; staying off", path)
-        return Settings()
     try:
+        try:
+            # stat, not is_file(): a locked folder or an over-long name is an error, not "no file".
+            mode = path.stat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            return Settings()
+        if stat.S_ISDIR(mode):  # `zerkalo settings` used to report "off" and point at a folder
+            raise ValueError("it is a folder, not a file")
+        if not stat.S_ISREG(mode):  # a pipe or device: reading one could block forever
+            return Settings()
         raw = path.read_text(encoding="utf-8-sig")  # hand-edited on Windows: PowerShell 5 writes a BOM
         if not raw.strip():  # an empty file (created by hand, or truncated) holds no settings
             return Settings()
@@ -66,7 +70,7 @@ def load_settings(*, strict: bool = False) -> Settings:
     except (OSError, ValueError, RecursionError) as exc:  # RecursionError: JSON nested thousands deep
         if strict:
             raise GeoSettingsError(f"cannot read settings {path}: {exc}") from exc
-        log.warning("cyber geo-routing settings unreadable (%s); staying off", exc)
+        log.warning("cyber geo-routing settings %s unreadable (%s); staying off", path, exc)
         return Settings()
 
 

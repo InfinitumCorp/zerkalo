@@ -81,7 +81,8 @@ def test_cli_export_missing_things(run_folder, tmp_path, capsys):
 @pytest.mark.parametrize("value", ["\n=1+1", "＝1+1", "＋1", "－1", "＠SUM(1)"])
 def test_line_feed_and_full_width_formulas_are_neutralised(value):
     text = to_csv(("a",), [{"a": value}])
-    assert list(csv.reader(text[1:].splitlines(keepends=True))) == [["a"], ["'" + value]]
+    # after a line end the formula is guarded once more: a ";"-separated spreadsheet may start a row there
+    assert list(csv.reader(text[1:].splitlines(keepends=True))) == [["a"], ["'" + value.replace("\n=", "\n'=")]]
 
 
 @pytest.mark.parametrize("stance", ["1" + "0" * 400, "NaN", "Infinity", "true", '"0.5"', "null"])

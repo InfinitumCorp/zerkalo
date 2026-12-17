@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .report import md_cell, one_line
-from .rundata import RunDataError, check_summary, check_timeline, read_json
+from .rundata import RunDataError, _is_number, check_summary, check_timeline, read_json
 from .roster import load_roster
 from .schemas import scrub
 from .simulation import SUPPORT
@@ -46,7 +46,7 @@ def _backend(summary: dict) -> str | None:
     counts = summary.get("answered_by")
     if not isinstance(counts, dict):
         return None
-    counts = {k: v for k, v in counts.items() if _number(v) and v > 0}
+    counts = {k: v for k, v in counts.items() if _is_number(v) and v > 0}
     return max(counts, key=counts.get) if counts else None
 
 
@@ -92,7 +92,9 @@ def _metrics(run: dict) -> dict:
     if ensemble:
         out["support_mean"] = ensemble.get("final_support_mean")
         out["seeds"] = ensemble.get("seeds")
-    return out
+    # The optional numbers are not covered by check_summary: a hand-edited NaN, Infinity or oversized
+    # integer would crash the table, or make --json output that no JSON parser accepts.
+    return {k: v if _is_number(v) else None for k, v in out.items()}
 
 
 def _warnings(a: dict, b: dict, shared: bool) -> list[str]:
@@ -108,7 +110,7 @@ def _warnings(a: dict, b: dict, shared: bool) -> list[str]:
     if sa.get("run_seed") != sb.get("run_seed"):
         out.append("The runs used different random seeds, so small differences may be luck.")
     counts = [s["ensemble"].get("seeds") if isinstance(s.get("ensemble"), dict) else None for s in (sa, sb)]
-    if all(_number(n) for n in counts) and counts[0] != counts[1]:
+    if all(_is_number(n) for n in counts) and counts[0] != counts[1]:
         out.append(f"The runs averaged different numbers of seeds ({counts[0]} and {counts[1]}), so the "
                    "\"mean of seeds\" row does not compare like with like.")
     if warning := _model_warning(a, b):
@@ -187,16 +189,16 @@ def format_diff(d: dict) -> str:
             ("Oppose", "oppose"), ("Exposure", "exposure")]
     for title, key in rows:
         x, y = a.get(key), b.get(key)
-        if not _number(x) or not _number(y):
+        if not _is_number(x) or not _is_number(y):
             continue
         signed = key == "support_delta"
         show = (lambda v: f"{v:+.0%}") if signed else (lambda v: f"{v:.0%}")
         lines.append(f"| {title} | {show(x)} | {show(y)} | {(y - x) * 100:+.1f} points |")
-    if _number(a["polarization"]) and _number(b["polarization"]):
+    if _is_number(a["polarization"]) and _is_number(b["polarization"]):
         lines.append(f"| Polarization | {a['polarization']:.2f} | {b['polarization']:.2f} | "
                      f"{b['polarization'] - a['polarization']:+.2f} |")
-    if _number(a["sharers"]) or _number(b["sharers"]):
-        x, y = (side["sharers"] if _number(side["sharers"]) else 0 for side in (a, b))
+    if _is_number(a["sharers"]) or _is_number(b["sharers"]):
+        x, y = (side["sharers"] if _is_number(side["sharers"]) else 0 for side in (a, b))
         lines.append(f"| People who passed it on | {x:,} | {y:,} | {y - x:+,} |")
 
     lines += ["", "Change in each segment's mean stance (-1 against to +1 for):", "",
@@ -213,7 +215,3 @@ def format_diff(d: dict) -> str:
             lines += [f"  #{p['id']} {one_line(p['name'])} ({one_line(p['segment'])})  "
                       f"A {p['a']:+.2f}, B {p['b']:+.2f}" for p in group["top"]]
     return "\n".join(lines) + "\n"
-
-
-def _number(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
