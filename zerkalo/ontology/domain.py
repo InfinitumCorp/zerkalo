@@ -74,7 +74,9 @@ def seed_zerkalo_ontology() -> OntologyRegistry:
         parameters={"device_id": "string"},
         preconditions=["device_id exists"],
         policies=[lambda p, c: c.get("role") in ["admin", "operator"]],
-        handler=reset_device_handler
+        handler=reset_device_handler,
+        target_param="device_id",
+        description="Set a device's status to 'reset'.",
     ))
 
     # 6. The simulation domain itself: runs, segments, agents, posts, rounds, forecasts.

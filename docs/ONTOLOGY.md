@@ -21,11 +21,19 @@ Tracks upstream data sources, transformations, ontology objects, and downstream 
 
 ## 3. Governed Action Types and Agent Bindings
 
-Declarative action types (e.g., `ResetDevice`) bound to object types, featuring:
-- Typed parameter validation.
-- RBAC/ABAC role policy checks.
-- Dry-run simulation mode returning planned changes without state commitment.
-- Immutable, cryptographically hash-chained audit logging (`audit_log` with SHA-256 prev_hash chaining).
+Declarative action types (`ActionType`) are bound to one object type. Examples: `ResetDevice` (Device) and `SetForecastConfidence` (Forecast, Zerkalo domain: analysts re-grade a run forecast to low/medium/high).
+
+- **Parameters** map name -> property type. Every value is type-checked with the same rules as object properties, and unknown or missing parameters are rejected.
+- **Preconditions** come in two forms. Callables `(registry, params, ctx) -> True | "reason"`, or declarative strings: `"<param> exists"` (an object of the bound type with that primary key exists) and `"role in a,b"`. Unsupported strings are rejected when the action is built, so a precondition is never silently ignored. Failures raise `PreconditionError`.
+- **Action policies** (`policies=[fn(params, ctx) -> bool]`) give RBAC/ABAC on the call itself.
+- **Row policies** (`registry.register_row_policy(type, name, fn(obj, ctx) -> bool)`) decide which rows a caller may see or change. They apply to the action's `target_param` object, to both the before and after state of every planned write, and to `read_object` / `read_objects`.
+- **Column policies** (`registry.register_column_policy(type, prop, read_roles=[...], write_roles=[...])`) control per-property access. Reads drop columns the caller may not see; an action that would change a write-protected column is denied. The primary key can't be hidden. Roles come from `ctx["role"]` and/or `ctx["roles"]`. Column policies are saved by `serialize()`.
+- **Execution order:** parameter types -> action policies -> target row policies -> preconditions -> handler runs in a **sandbox** (a deep copy of the data) -> the change set is diffed -> column/row write checks.
+- **Dry run** (`dry_run=True`) returns `{"status": "dry_run_success", "changes": {"objects": [{op, type, pk, changed, before, after}], "links": [...]}, "result": ...}` and changes nothing, including the audit log.
+- **Commit** validates the whole change set first, then applies it through `put_object` (plus link and delete events). It is all-or-nothing: a handler exception or an invalid write leaves the registry unchanged.
+- **Audit:** `PUT_OBJECT` / `DELETE_OBJECT` / `PUT_LINK` / `DELETE_LINK` entries are written, followed by `EXECUTE_ACTION` (params, result, change summary, actor). Denials are recorded as `ACTION_DENIED` and failed preconditions as `ACTION_REJECTED`.
+- **Immutable, hash-chained audit log:** every entry stores a deep copy of its details and a SHA-256 hash over the entry plus `prev_hash`. `registry.verify_audit_chain()` returns `None` when the chain is intact, or the index of the first tampered entry.
+- `ActionType.descriptor()` returns a JSON-safe, tool-style description (name, parameters, preconditions, target) for agent/MCP surfaces.
 
 ## 4. Query and Indexing Engine
 

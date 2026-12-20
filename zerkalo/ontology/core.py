@@ -4,6 +4,7 @@ Provides typed Object Types, Link Types, Property/Metric definitions, schema val
 lineage, policy checks, actions, and query/traversal engine.
 """
 
+import copy
 import json
 import hashlib
 import math
@@ -18,6 +19,9 @@ class SchemaValidationError(OntologyError):
     pass
 
 class PolicyViolationError(OntologyError):
+    pass
+
+class PreconditionError(OntologyError):
     pass
 
 PROPERTY_TYPES = frozenset({"string", "int", "float", "bool", "datetime", "list", "dict"})
@@ -184,26 +188,99 @@ class MetricDefinition:
             return min(values)
         return max(values)
 
+_EXISTS_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s+exists\s*$")
+_ROLE_RE = re.compile(r"^\s*role\s+in\s+([A-Za-z0-9_,\s-]+)$")
+
+
 class ActionType:
+    """A governed, declarative operation bound to one object type.
+
+    ``parameters`` maps name -> ontology property type; every value is type-checked and
+    unknown parameters are rejected. ``preconditions`` are either callables
+    ``(registry, params, ctx) -> bool | str`` (a string is the failure reason) or
+    declarative strings: ``"<param> exists"`` (an object of ``object_type`` whose primary
+    key is that parameter exists) and ``"role in a,b"``. Unknown strings are rejected when
+    the action is built, so a precondition can never be silently ignored.
+    ``policies`` are callables ``(params, ctx) -> bool`` (RBAC/ABAC). ``target_param`` names
+    the parameter holding the target object's primary key, so row policies of the object
+    type apply to it.
+    """
+
     def __init__(self, name: str, object_type: str, parameters: Dict[str, str],
-                 preconditions: List[str] = None, policies: List[Callable[[Dict[str, Any], Dict[str, Any]], bool]] = None,
-                 handler: Optional[Callable[..., Any]] = None):
+                 preconditions: List[Any] = None, policies: List[Callable[[Dict[str, Any], Dict[str, Any]], bool]] = None,
+                 handler: Optional[Callable[..., Any]] = None, target_param: Optional[str] = None,
+                 description: str = ""):
+        if not isinstance(name, str) or not name:
+            raise SchemaValidationError("Action type name must be a non-empty string.")
+        for p, ptype in parameters.items():
+            if ptype not in PROPERTY_TYPES:
+                raise SchemaValidationError(f"Action '{name}': parameter '{p}' has unknown type '{ptype}'.")
         self.name = name
         self.object_type = object_type
-        self.parameters = parameters # param_name -> type_str
-        self.preconditions = preconditions or []
+        self.parameters = dict(parameters)  # param_name -> type_str
+        self.preconditions = list(preconditions or [])
+        for pre in self.preconditions:
+            if callable(pre):
+                continue
+            if not isinstance(pre, str):
+                raise SchemaValidationError(f"Action '{name}': precondition {pre!r} must be a string or callable.")
+            m = _EXISTS_RE.match(pre)
+            if m:
+                if m.group(1) not in self.parameters:
+                    raise SchemaValidationError(
+                        f"Action '{name}': precondition '{pre}' names unknown parameter '{m.group(1)}'.")
+            elif not _ROLE_RE.match(pre):
+                raise SchemaValidationError(f"Action '{name}': unsupported precondition '{pre}'.")
+        if target_param is not None and target_param not in self.parameters:
+            raise SchemaValidationError(f"Action '{name}': target_param '{target_param}' is not a parameter.")
         self.policies = policies or []
         self.handler = handler
+        self.target_param = target_param
+        self.description = description
 
     def validate_params(self, params: Dict[str, Any]) -> None:
+        if not isinstance(params, dict):
+            raise SchemaValidationError(f"Action '{self.name}' parameters must be a dict.")
+        unknown = sorted(set(params) - set(self.parameters))
+        if unknown:
+            raise SchemaValidationError(f"Action '{self.name}' got unknown parameters: {', '.join(unknown)}.")
         for p, ptype in self.parameters.items():
             if p not in params:
                 raise SchemaValidationError(f"Action '{self.name}' missing parameter '{p}'.")
-            val = params[p]
-            if ptype == "int" and not isinstance(val, int):
-                raise SchemaValidationError(f"Parameter '{p}' must be int.")
-            elif ptype == "string" and not isinstance(val, str):
-                raise SchemaValidationError(f"Parameter '{p}' must be string.")
+            if not check_value(ptype, params[p]):
+                raise SchemaValidationError(f"Parameter '{p}' must be {ptype}.")
+
+    def check_preconditions(self, registry: "OntologyRegistry", params: Dict[str, Any],
+                            ctx: Dict[str, Any]) -> List[str]:
+        """Return the list of failed preconditions (empty when all hold)."""
+        failed = []
+        for pre in self.preconditions:
+            if callable(pre):
+                ok = pre(registry, params, ctx)
+                if ok is not True:
+                    failed.append(ok if isinstance(ok, str) and ok else getattr(pre, "__name__", "precondition"))
+                continue
+            m = _EXISTS_RE.match(pre)
+            if m:
+                if registry.get_object(self.object_type, params.get(m.group(1))) is None:
+                    failed.append(pre)
+                continue
+            roles = {r.strip() for r in _ROLE_RE.match(pre).group(1).split(",") if r.strip()}
+            if ctx.get("role") not in roles:
+                failed.append(pre)
+        return failed
+
+    def descriptor(self) -> Dict[str, Any]:
+        """Tool-style description an agent can read (no callables)."""
+        return {
+            "name": self.name,
+            "object_type": self.object_type,
+            "description": self.description,
+            "parameters": dict(self.parameters),
+            "preconditions": [p if isinstance(p, str) else getattr(p, "__name__", "callable")
+                              for p in self.preconditions],
+            "target_param": self.target_param,
+        }
 
 class LineageGraph:
     def __init__(self):
@@ -249,6 +326,10 @@ class OntologyRegistry:
         self.lineage = LineageGraph()
         self.audit_log: List[Dict[str, Any]] = []
         self.schema_history: Dict[str, List[Dict[str, Any]]] = {}
+        # type -> prop -> {"read": [roles] | None, "write": [roles] | None}; None = everyone.
+        self.column_policies: Dict[str, Dict[str, Dict[str, Optional[List[str]]]]] = {}
+        # type -> [(name, fn(obj, ctx) -> bool)]: which rows a caller may see or change.
+        self.row_policies: Dict[str, List[Any]] = {}
 
     def register_object_type(self, obj_type: ObjectType) -> None:
         """Register an object type, or a new schema version of one.
@@ -378,29 +459,192 @@ class OntologyRegistry:
             self.links.append(link_entry)
             self._record_audit("PUT_LINK", link_type_name, f"{source_pk}->{target_pk}", link_entry)
 
+    # ------------------------------------------------------------------ policies
+    def register_column_policy(self, type_name: str, prop: str,
+                               read_roles: Optional[List[str]] = None,
+                               write_roles: Optional[List[str]] = None) -> None:
+        """Restrict who may read or write one property (column) of an object type."""
+        ot = self.object_types.get(type_name)
+        if ot is None:
+            raise SchemaValidationError(f"Unknown object type '{type_name}'.")
+        if prop not in ot.properties:
+            raise SchemaValidationError(f"'{type_name}' has no property '{prop}'.")
+        if prop == ot.primary_key and read_roles is not None:
+            raise SchemaValidationError("The primary key cannot be hidden by a column policy.")
+        self.column_policies.setdefault(type_name, {})[prop] = {
+            "read": sorted(read_roles) if read_roles is not None else None,
+            "write": sorted(write_roles) if write_roles is not None else None,
+        }
+
+    def register_row_policy(self, type_name: str, name: str,
+                            predicate: Callable[[Dict[str, Any], Dict[str, Any]], bool]) -> None:
+        """Add a row-level (ABAC) rule: ``predicate(obj, ctx)`` must hold to see or change ``obj``."""
+        if type_name not in self.object_types:
+            raise SchemaValidationError(f"Unknown object type '{type_name}'.")
+        self.row_policies.setdefault(type_name, []).append((name, predicate))
+
+    @staticmethod
+    def _roles(ctx: Dict[str, Any]) -> Set[str]:
+        roles = set(ctx.get("roles") or [])
+        if ctx.get("role"):
+            roles.add(ctx["role"])
+        return roles
+
+    def _column_allowed(self, type_name: str, prop: str, mode: str, ctx: Dict[str, Any]) -> bool:
+        rule = self.column_policies.get(type_name, {}).get(prop)
+        if rule is None or rule[mode] is None:
+            return True
+        return bool(self._roles(ctx) & set(rule[mode]))
+
+    def _row_denials(self, type_name: str, obj: Dict[str, Any], ctx: Dict[str, Any]) -> List[str]:
+        return [name for name, pred in self.row_policies.get(type_name, []) if not pred(obj, ctx)]
+
+    def read_object(self, type_name: str, pk: Any, ctx: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """Policy-aware read: None when the row is hidden; columns the caller may not read are dropped."""
+        obj = self.get_object(type_name, pk)
+        ctx = ctx or {}
+        if obj is None or self._row_denials(type_name, obj, ctx):
+            return None
+        return {k: v for k, v in obj.items() if self._column_allowed(type_name, k, "read", ctx)}
+
+    def read_objects(self, type_name: str, ctx: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        if type_name not in self.objects:
+            raise OntologyError(f"Unknown object type '{type_name}'.")
+        out = []
+        for pk in list(self.objects[type_name]):
+            row = self.read_object(type_name, pk, ctx)
+            if row is not None:
+                out.append(row)
+        return out
+
+    # ------------------------------------------------------------------ actions
+    def _sandbox(self) -> "OntologyRegistry":
+        """A scratch registry sharing the (read-only) schema but owning copies of all data."""
+        sb = OntologyRegistry()
+        sb.object_types = self.object_types
+        sb.link_types = self.link_types
+        sb.metrics = self.metrics
+        sb.actions = self.actions
+        sb.column_policies = self.column_policies
+        sb.row_policies = self.row_policies
+        sb.lineage = self.lineage
+        sb.schema_history = self.schema_history
+        sb.objects = copy.deepcopy(self.objects)
+        sb.links = copy.deepcopy(self.links)
+        return sb
+
+    def _diff(self, other: "OntologyRegistry") -> Dict[str, List[Dict[str, Any]]]:
+        objects = []
+        for tname in sorted(set(self.objects) | set(other.objects)):
+            before_all = self.objects.get(tname, {})
+            after_all = other.objects.get(tname, {})
+            for pk in sorted(set(before_all) | set(after_all), key=repr):
+                before, after = before_all.get(pk), after_all.get(pk)
+                if before == after:
+                    continue
+                op = "create" if before is None else ("delete" if after is None else "update")
+                changed = sorted(k for k in set(before or {}) | set(after or {})
+                                 if (before or {}).get(k) != (after or {}).get(k))
+                objects.append({"op": op, "type": tname, "pk": pk, "changed": changed,
+                                "before": copy.deepcopy(before), "after": copy.deepcopy(after)})
+        links = [{"op": "add", **l} for l in other.links if l not in self.links]
+        links += [{"op": "remove", **l} for l in self.links if l not in other.links]
+        return {"objects": objects, "links": links}
+
+    def _deny(self, event: str, action: str, reason: str, params: Dict[str, Any], exc=PolicyViolationError):
+        self._record_audit(event, action, None, {"params": params, "reason": reason})
+        raise exc(f"Action '{action}': {reason}")
+
     def execute_action(self, action_name: str, params: Dict[str, Any], context: Optional[Dict[str, Any]] = None, dry_run: bool = False) -> Dict[str, Any]:
+        """Run a governed action.
+
+        Order: parameter types -> action policies (RBAC/ABAC) -> row policies on the target
+        -> preconditions -> handler in a sandbox -> column/row write checks on the planned
+        change. A dry run stops there and returns the planned change set; otherwise the
+        change set is validated and applied through the normal write path, so every write
+        is schema-checked and lands in the hash-chained audit log. Denials are audited too.
+        """
         if action_name not in self.actions:
             raise OntologyError(f"Action '{action_name}' not found.")
         action = self.actions[action_name]
         action.validate_params(params)
         ctx = context or {}
-        
-        # Policy checks
+
         for policy in action.policies:
             if not policy(params, ctx):
-                raise PolicyViolationError(f"Policy check failed for action '{action_name}'.")
+                self._deny("ACTION_DENIED", action_name, "policy check failed", params)
 
-        # Dry run simulation
+        if action.target_param is not None:
+            target = self.get_object(action.object_type, params[action.target_param])
+            if target is not None:
+                denied = self._row_denials(action.object_type, target, ctx)
+                if denied:
+                    self._deny("ACTION_DENIED", action_name,
+                               f"row policy {', '.join(denied)} denies the target", params)
+
+        failed = action.check_preconditions(self, params, ctx)
+        if failed:
+            self._deny("ACTION_REJECTED", action_name,
+                       f"precondition failed: {'; '.join(failed)}", params, PreconditionError)
+
+        sandbox = self._sandbox()
+        result = action.handler(sandbox, params, ctx) if action.handler else None
+        changes = self._diff(sandbox)
+
+        for ch in changes["objects"]:
+            for prop in ch["changed"]:
+                if not self._column_allowed(ch["type"], prop, "write", ctx):
+                    self._deny("ACTION_DENIED", action_name,
+                               f"column policy forbids writing {ch['type']}.{prop}", params)
+            for state in (ch["before"], ch["after"]):
+                if state is not None:
+                    denied = self._row_denials(ch["type"], state, ctx)
+                    if denied:
+                        self._deny("ACTION_DENIED", action_name,
+                                   f"row policy {', '.join(denied)} denies {ch['type']} {ch['pk']!r}", params)
+
         if dry_run:
-            return {"status": "dry_run_success", "action": action_name, "params": params}
+            return {"status": "dry_run_success", "action": action_name, "params": params,
+                    "changes": changes, "result": result}
 
-        # Execute handler if present
-        result = None
-        if action.handler:
-            result = action.handler(self, params, ctx)
+        # Validate the whole change set before writing anything, so a commit is all-or-nothing.
+        for ch in changes["objects"]:
+            if ch["after"] is not None:
+                self.object_types[ch["type"]].validate_instance(ch["after"])
+        for ch in changes["objects"]:
+            if ch["op"] == "delete":
+                del self.objects[ch["type"]][ch["pk"]]
+                self._record_audit("DELETE_OBJECT", ch["type"], ch["pk"], ch["before"])
+            else:
+                self.put_object(ch["type"], ch["after"])
+        for lc in changes["links"]:
+            entry = {"link_type": lc["link_type"], "source": lc["source"], "target": lc["target"]}
+            if lc["op"] == "add":
+                self.links.append(entry)
+                self._record_audit("PUT_LINK", lc["link_type"], f"{lc['source']}->{lc['target']}", entry)
+            else:
+                self.links.remove(entry)
+                self._record_audit("DELETE_LINK", lc["link_type"], f"{lc['source']}->{lc['target']}", entry)
 
-        self._record_audit("EXECUTE_ACTION", action.name, None, {"params": params, "result": result})
-        return {"status": "success", "action": action_name, "result": result}
+        summary = {"objects": [(c["op"], c["type"], c["pk"]) for c in changes["objects"]],
+                   "links": len(changes["links"])}
+        self._record_audit("EXECUTE_ACTION", action.name, None,
+                           {"params": params, "result": result, "changes": summary,
+                            "actor": ctx.get("user") or ctx.get("role")})
+        return {"status": "success", "action": action_name, "result": result, "changes": changes}
+
+    def verify_audit_chain(self) -> Optional[int]:
+        """Recompute the hash chain; return the index of the first bad entry, or None if intact."""
+        prev = "0" * 64
+        for i, entry in enumerate(self.audit_log):
+            body = {k: v for k, v in entry.items() if k != "hash"}
+            if body.get("prev_hash") != prev:
+                return i
+            h = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
+            if h != entry.get("hash"):
+                return i
+            prev = h
+        return None
 
     def _record_audit(self, event_type: str, target_type: str, target_id: Any, details: Any):
         prev_hash = self.audit_log[-1]["hash"] if self.audit_log else "0" * 64
@@ -409,7 +653,7 @@ class OntologyRegistry:
             "event_type": event_type,
             "target_type": target_type,
             "target_id": target_id,
-            "details": details,
+            "details": copy.deepcopy(details),
             "prev_hash": prev_hash
         }
         canonical_str = json.dumps(payload, sort_keys=True)
@@ -424,6 +668,7 @@ class OntologyRegistry:
             "lineage": self.lineage.edges,
             "audit_log": self.audit_log,
             "schema_history": self.schema_history,
+            "column_policies": self.column_policies,
         }
         return json.dumps(data, indent=2)
 
@@ -434,3 +679,4 @@ class OntologyRegistry:
         self.lineage.edges = data.get("lineage", [])
         self.audit_log = data.get("audit_log", [])
         self.schema_history = data.get("schema_history", {})
+        self.column_policies = data.get("column_policies", {})
