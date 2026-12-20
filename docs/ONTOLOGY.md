@@ -17,7 +17,7 @@ Rules enforced by `OntologyRegistry` (`zerkalo/ontology/core.py`):
 
 ## 2. Lineage and Provenance Graph
 
-Tracks upstream data sources, transformations, ontology objects, and downstream consumers. Supports automated impact analysis (`impact_analysis(node)`) to determine all dependent objects when an upstream schema or entity changes.
+Tracks upstream data sources, transformations, ontology objects, and downstream consumers. Supports automated impact analysis (`impact_analysis(node)`) to determine all dependent objects when an upstream schema or entity changes. The inverse, `upstream_of(node)`, returns provenance: every file field, ontology field or metric a node is derived from.
 
 ## 3. Governed Action Types and Agent Bindings
 
@@ -30,6 +30,22 @@ Declarative action types (e.g., `ResetDevice`) bound to object types, featuring:
 ## 4. Query and Indexing Engine
 
 Provides filtered object search, multi-hop link traversal, and semantic metric aggregations with real file/JSON serialization and persistence.
+
+`OntologyQueryEngine` (`zerkalo/ontology/domain.py`):
+
+- `search_objects(type, filters, order_by=None, descending=False, limit=None)`: a filter value is a literal (equality) or `{op: arg}` with `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `contains`. Filtering or sorting on a property the type doesn't declare raises `ValueError`, so a misspelt field never quietly returns nothing. Values that can't be compared simply don't match.
+- `traverse_links(type, pk, link_type, direction="out"|"in")`: one hop over one link type, in either direction.
+- `neighbors(type, pk, direction="both", link_types=None)`: every object one hop away as `{link_type, direction, type, pk, object}`. Self-links such as `PostReplyTo` work both ways.
+- `find_paths(type, pk, max_depth=2, direction, link_types, target_type, limit=1000)`: breadth-first multi-hop paths that never revisit a node. `max_depth` must be 1..`MAX_DEPTH` (6), and partial paths per hop are capped at `MAX_FRONTIER`.
+- `reachable(type, pk, max_depth=2, ...)`: distinct reachable objects with their shortest hop distance, using a single visited-set BFS, so cost grows linearly with the graph.
+
+```python
+engine = OntologyQueryEngine(reg)
+engine.find_paths("Post", "run1:post:1", max_depth=2, target_type="Segment",
+                  link_types=["PostAuthor", "AgentSegment"])   # post -> author -> segment
+engine.reachable("Segment", "run1:segment:students", 2, target_type="Post")
+engine.search_objects("Agent", {"stance": {"gte": 0.5}}, order_by="stance_shift", descending=True)
+```
 
 ## 5. Domain Seeding and API Access
 
