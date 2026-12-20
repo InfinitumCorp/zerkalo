@@ -34,3 +34,35 @@ Provides filtered object search, multi-hop link traversal, and semantic metric a
 ## 5. Domain Seeding and API Access
 
 Pre-seeded with real Zerkalo domain models. Usable via Python API, CLI, and agent tool bindings.
+
+## 6. The Zerkalo Run Domain (`zerkalo/ontology/zerkalo_domain.py`)
+
+`register_zerkalo_domain(registry)` declares what a simulation run writes to disk
+(`seed_zerkalo_ontology()` calls it too, next to the Device types):
+
+| Object type | Primary key | Source file |
+|---|---|---|
+| `Run` | `run_id` (the run folder name) | `summary.json` |
+| `Segment` | `<run>:segment:<name>` | `summary.json#segments` (`shift` = final - initial) |
+| `Agent` | `<run>:agent:<id>` | `agents.json` (`stance_shift` = stance - initial_stance) |
+| `Post` | `<run>:post:<id>` | `posts.jsonl` (`engagement` = likes + 2·reposts + 2·comments) |
+| `RoundSnapshot` | `<run>:round:<n>` | `timeline.json` |
+| `Forecast` | `<run>:forecast` | `forecast.json` |
+
+Links: `RunSegments`, `RunAgents`, `RunPosts`, `RunTimeline` (one-to-many), `AgentSegment`,
+`PostAuthor`, `PostReplyTo` (many-to-one), `RunForecast` (one-to-one).
+
+Governed metrics: `AverageFinalSupport`, `AverageSupportDelta`, `RunCount`, `RealRunCount`
+(`mock == False`), `AgentCount`, `AverageStanceShift`, `AverageSegmentShift`, `TotalEngagement`,
+`PostCount`, `PeakExposure`. All accept `group_by` and `filters`, e.g.
+`registry.compute_metric("AverageStanceShift", group_by="segment", filters={"run_id": "baseline"})`.
+
+Field-level lineage runs from file fields (`file:agents.json#stance`) through ontology fields
+(`Agent.stance` → `Agent.stance_shift`) to metrics (`metric:AverageStanceShift`) and consumers
+(`consumer:report.md`, `consumer:compare`, `consumer:agent`); `lineage.impact_analysis(node)` lists
+everything downstream.
+
+`ingest_run(registry, run_folder)` loads a saved run (plaintext or inf512-encrypted, via
+`zerkalo.rundata`) through `put_object`/`put_link`, so every row is schema-checked and lands in the
+hash-chained audit log. `summary.json` is required; the other files are optional. Damaged files raise
+`RunDataError`. `ingest_runs(registry, folder)` loads every run folder in `folder`.

@@ -77,6 +77,10 @@ def seed_zerkalo_ontology() -> OntologyRegistry:
         handler=reset_device_handler
     ))
 
+    # 6. The simulation domain itself: runs, segments, agents, posts, rounds, forecasts.
+    from zerkalo.ontology.zerkalo_domain import register_zerkalo_domain
+    register_zerkalo_domain(registry)
+
     return registry
 
 class OntologyQueryEngine:
