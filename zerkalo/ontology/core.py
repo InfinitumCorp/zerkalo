@@ -225,6 +225,19 @@ class LineageGraph:
                     queue.append(edge["downstream"])
         return impacted
 
+    def upstream_of(self, node: str) -> Set[str]:
+        """Provenance: every node this one is (transitively) derived from."""
+        sources = set()
+        queue = [node]
+        while queue:
+            current = queue.pop(0)
+            for edge in self.edges:
+                if edge["downstream"] == current and edge["upstream"] not in sources:
+                    sources.add(edge["upstream"])
+                    queue.append(edge["upstream"])
+        sources.discard(node)
+        return sources
+
 class OntologyRegistry:
     def __init__(self):
         self.object_types: Dict[str, ObjectType] = {}
