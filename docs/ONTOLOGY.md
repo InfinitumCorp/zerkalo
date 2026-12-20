@@ -21,11 +21,19 @@ Tracks upstream data sources, transformations, ontology objects, and downstream 
 
 ## 3. Governed Action Types and Agent Bindings
 
-Declarative action types (e.g., `ResetDevice`) bound to object types, featuring:
-- Typed parameter validation.
-- RBAC/ABAC role policy checks.
-- Dry-run simulation mode returning planned changes without state commitment.
-- Immutable, cryptographically hash-chained audit logging (`audit_log` with SHA-256 prev_hash chaining).
+Declarative action types (`ActionType`) are bound to one object type. Examples: `ResetDevice` (Device) and `SetForecastConfidence` (Forecast, Zerkalo domain: analysts re-grade a run forecast to low/medium/high).
+
+- **Parameters** map name -> property type. Every value is type-checked with the same rules as object properties, and unknown or missing parameters are rejected.
+- **Preconditions** come in two forms. Callables `(registry, params, ctx) -> True | "reason"`, or declarative strings: `"<param> exists"` (an object of the bound type with that primary key exists) and `"role in a,b"`. Unsupported strings are rejected when the action is built, so a precondition is never silently ignored. Failures raise `PreconditionError`.
+- **Action policies** (`policies=[fn(params, ctx) -> bool]`) give RBAC/ABAC on the call itself.
+- **Row policies** (`registry.register_row_policy(type, name, fn(obj, ctx) -> bool)`) decide which rows a caller may see or change. They apply to the action's `target_param` object, to both the before and after state of every planned write, and to `read_object` / `read_objects`.
+- **Column policies** (`registry.register_column_policy(type, prop, read_roles=[...], write_roles=[...])`) control per-property access. Reads drop columns the caller may not see; an action that would change a write-protected column is denied. The primary key can't be hidden. Roles come from `ctx["role"]` and/or `ctx["roles"]`. Column policies are saved by `serialize()` and by the file store (§7).
+- **Execution order:** parameter types -> action policies -> target row policies -> preconditions -> handler runs in a **sandbox** (a deep copy of the data) -> the change set is diffed -> column/row write checks.
+- **Dry run** (`dry_run=True`) returns `{"status": "dry_run_success", "changes": {"objects": [{op, type, pk, changed, before, after}], "links": [...]}, "result": ...}` and changes nothing, including the audit log.
+- **Commit** validates the whole change set first, then applies it through `put_object` (plus link and delete events). It is all-or-nothing: a handler exception or an invalid write leaves the registry unchanged.
+- **Audit:** `PUT_OBJECT` / `DELETE_OBJECT` / `PUT_LINK` / `DELETE_LINK` entries are written, followed by `EXECUTE_ACTION` (params, result, change summary, actor). Denials are recorded as `ACTION_DENIED` and failed preconditions as `ACTION_REJECTED`.
+- **Immutable, hash-chained audit log:** every entry stores a deep copy of its details and a SHA-256 hash over the entry plus `prev_hash`. `registry.verify_audit_chain()` returns `None` when the chain is intact, or the index of the first tampered entry.
+- `ActionType.descriptor()` returns a JSON-safe, tool-style description (name, parameters, preconditions, target) for agent/MCP surfaces.
 
 ## 4. Query and Indexing Engine
 
@@ -82,3 +90,16 @@ everything downstream.
 `zerkalo.rundata`) through `put_object`/`put_link`, so every row is schema-checked and lands in the
 hash-chained audit log. `summary.json` is required; the other files are optional. Damaged files raise
 `RunDataError`. `ingest_runs(registry, folder)` loads every run folder in `folder`.
+
+## 7. Persistence (`zerkalo/ontology/store.py`)
+
+The ontology state is kept in one JSON store file, `ontology.json` by default (`default_store_path(runs_folder)`). It is a file, so `ingest_runs` never mistakes it for a run folder.
+
+- `save_registry(registry, path)` writes atomically: a temp file in the same folder, fsync, then rename, using the same `rundata` helpers as run artifacts. It is sealed with inf512-v1 when `INF512_MASTER_KEY` is set. Parent folders are created. It refuses to save a registry whose audit chain is already broken.
+- The document holds `format` (`zerkalo-ontology-store`), `version` (1), a `schemas` snapshot (object/link types with schema versions, metric and action names), a SHA-256 `checksum` of the canonical state, and `state`: objects, links, lineage, the hash-chained audit log, schema history and column policies.
+- `load_registry(path, registry=None)` / `loads_registry(text, registry=None)` load into a registry that already has its types registered (by default a fresh `seed_zerkalo_ontology()`). They reject an unknown format or version, a checksum mismatch (the file was edited by hand), a broken audit hash chain, objects of unregistered types or objects that no longer fit the current schema, rows stored under the wrong primary key, and links with an unknown type or a missing endpoint. Nothing in the target registry changes unless the whole document checks out. Int primary keys come back as ints, not JSON strings. Rows of a type that was deprecated after they were saved still load, but new writes to that type stay blocked.
+- `open_registry(path)` returns the stored registry, or a fresh seeded one if there is no file yet.
+- Code is never persisted: action handlers, row policies and metric computations come from the registered domain at load time.
+- After a load, new writes continue the same audit chain (the first new entry's `prev_hash` is the stored tail hash).
+
+Tests: `tests/test_ontology_store.py`.

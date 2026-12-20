@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from zerkalo.ontology.core import (LinkType, MetricDefinition, ObjectType, OntologyError,
+from zerkalo.ontology.core import (ActionType, LinkType, MetricDefinition, ObjectType, OntologyError,
                                    OntologyRegistry, SchemaValidationError)
 from zerkalo.rundata import RunDataError, check_summary, check_timeline, read_json, read_text
 
@@ -125,7 +125,36 @@ def register_zerkalo_domain(registry: Optional[OntologyRegistry] = None) -> Onto
         reg.register_metric(m)
     for up, down, kind in FIELD_LINEAGE:
         reg.lineage.add_edge(up, down, kind)
+    reg.register_action(_set_forecast_confidence_action())
     return reg
+
+
+FORECAST_CONFIDENCE = ("low", "medium", "high")
+
+
+def _confidence_is_known(registry: OntologyRegistry, params: Dict[str, Any], ctx: Dict[str, Any]):
+    if params["confidence"] in FORECAST_CONFIDENCE:
+        return True
+    return f"confidence must be one of {', '.join(FORECAST_CONFIDENCE)}"
+
+
+def _set_forecast_confidence(registry: OntologyRegistry, params: Dict[str, Any], ctx: Dict[str, Any]):
+    fc = registry.get_object("Forecast", params["forecast_id"])
+    registry.put_object("Forecast", {**fc, "confidence": params["confidence"]})
+    return {"forecast_id": fc["forecast_id"], "from": fc.get("confidence"), "to": params["confidence"]}
+
+
+def _set_forecast_confidence_action() -> ActionType:
+    """Analyst review of a run forecast: re-grade its confidence (governed, audited)."""
+    return ActionType(
+        name="SetForecastConfidence",
+        object_type="Forecast",
+        parameters={"forecast_id": "string", "confidence": "string"},
+        preconditions=["forecast_id exists", "role in analyst,admin", _confidence_is_known],
+        handler=_set_forecast_confidence,
+        target_param="forecast_id",
+        description="Re-grade a run forecast's confidence to low, medium or high after analyst review.",
+    )
 
 
 def _post_row(run_id: str, p: Dict[str, Any], where: str) -> Dict[str, Any]:

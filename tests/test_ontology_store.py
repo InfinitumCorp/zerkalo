@@ -1,0 +1,191 @@
+"""Ontology file persistence: atomic save, verified load, tamper/schema rejection, round-trips."""
+import json
+
+import pytest
+
+from zerkalo.ontology.core import ObjectType, LinkType, OntologyRegistry
+from zerkalo.ontology.domain import OntologyQueryEngine, seed_zerkalo_ontology
+from zerkalo.ontology.store import (DEFAULT_STORE_NAME, OntologyStoreError, default_store_path, dump_registry,
+                                   load_registry, loads_registry, open_registry, save_registry)
+from zerkalo.ontology.zerkalo_domain import ingest_run, ingest_runs
+
+from tests.test_ontology_zerkalo_domain import make_run
+
+
+def _int_registry():
+    reg = OntologyRegistry()
+    reg.register_object_type(ObjectType("Box", "box_id", {"box_id": "int", "label": "string"}))
+    reg.register_link_type(LinkType("Next", "Box", "Box", cardinality="many-to-many"))
+    return reg
+
+
+def test_zerkalo_round_trip_keeps_objects_links_metrics_and_audit(tmp_path):
+    make_run(tmp_path, "run1")
+    reg = seed_zerkalo_ontology()
+    ingest_runs(reg, tmp_path)
+    reg.execute_action("SetForecastConfidence", {"forecast_id": next(iter(reg.objects["Forecast"])),
+                                                 "confidence": "high"}, {"role": "analyst"})
+    path = save_registry(reg, default_store_path(tmp_path / "store"))
+    assert path.name == DEFAULT_STORE_NAME and path.is_file()
+    assert not list(path.parent.glob("*.tmp"))  # atomic swap leaves no temp file
+
+    back = load_registry(path)
+    assert back.objects == reg.objects
+    assert back.links == reg.links
+    # JSON turns tuples in audit details into lists; the hashes (computed over JSON) still match.
+    assert back.audit_log == json.loads(json.dumps(reg.audit_log)) and back.verify_audit_chain() is None
+    assert back.lineage.edges == reg.lineage.edges
+    assert back.compute_metric("AverageFinalSupport") == reg.compute_metric("AverageFinalSupport")
+    run_id = next(iter(back.objects["Run"]))
+    eng_a, eng_b = OntologyQueryEngine(reg), OntologyQueryEngine(back)
+    assert eng_b.neighbors("Run", run_id) == eng_a.neighbors("Run", run_id)
+    # The store file is not a run folder: re-ingesting the folder still sees one run.
+    save_registry(back, default_store_path(tmp_path))
+    assert list(ingest_runs(seed_zerkalo_ontology(), tmp_path)) == ["run1"]
+
+
+def test_loaded_registry_keeps_writing_on_the_same_chain(tmp_path):
+    reg = seed_zerkalo_ontology()
+    reg.put_object("Device", {"device_id": "d1", "name": "Hall", "status": "online", "rssi": -40})
+    path = save_registry(reg, tmp_path / "o.json")
+    back = load_registry(path)
+    back.put_object("Device", {"device_id": "d2", "name": "Lab", "status": "offline", "rssi": -70})
+    assert back.verify_audit_chain() is None
+    assert back.audit_log[-1]["prev_hash"] == reg.audit_log[-1]["hash"]
+    save_registry(back, path)
+    assert set(load_registry(path).objects["Device"]) == {"d1", "d2"}
+
+
+def test_int_primary_keys_survive_json(tmp_path):
+    reg = _int_registry()
+    for i in (2, 10, 1):
+        reg.put_object("Box", {"box_id": i, "label": f"b{i}"})
+    reg.put_link("Next", 1, 2)
+    reg.put_link("Next", 2, 10)
+    back = load_registry(save_registry(reg, tmp_path / "o.json"), _int_registry())
+    assert back.get_object("Box", 10) == {"box_id": 10, "label": "b10"}
+    assert back.objects == reg.objects
+    paths = OntologyQueryEngine(back).find_paths("Box", 1, max_depth=3, direction="out")
+    assert [[s["pk"] for s in p] for p in paths] == [[2], [2, 10]]
+
+
+def test_checksum_detects_edits_outside_the_ontology(tmp_path):
+    reg = seed_zerkalo_ontology()
+    reg.put_object("Device", {"device_id": "d1", "name": "Hall", "status": "online", "rssi": -40})
+    path = save_registry(reg, tmp_path / "o.json")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["state"]["objects"]["Device"]["d1"]["status"] = "offline"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(OntologyStoreError, match="checksum"):
+        load_registry(path)
+
+
+def test_broken_audit_chain_is_rejected_even_with_a_fixed_checksum(tmp_path):
+    reg = seed_zerkalo_ontology()
+    reg.put_object("Device", {"device_id": "d1", "name": "Hall", "status": "online", "rssi": -40})
+    doc = json.loads(dump_registry(reg))
+    doc["state"]["audit_log"][-1]["details"]["rssi"] = -1
+    import hashlib
+    doc["checksum"] = hashlib.sha256(json.dumps(doc["state"], sort_keys=True, separators=(",", ":"))
+                                     .encode("utf-8")).hexdigest()
+    with pytest.raises(OntologyStoreError, match="hash chain"):
+        loads_registry(json.dumps(doc))
+
+
+def test_save_refuses_a_tampered_registry(tmp_path):
+    reg = seed_zerkalo_ontology()
+    reg.put_object("Device", {"device_id": "d1", "name": "Hall", "status": "online", "rssi": -40})
+    reg.audit_log[0]["event_type"] = "FORGED"
+    with pytest.raises(OntologyStoreError):
+        save_registry(reg, tmp_path / "o.json")
+    assert not (tmp_path / "o.json").exists()
+
+
+def _rehash(doc):
+    import hashlib
+    doc["checksum"] = hashlib.sha256(json.dumps(doc["state"], sort_keys=True, separators=(",", ":"))
+                                     .encode("utf-8")).hexdigest()
+    return json.dumps(doc)
+
+
+def test_schema_and_link_violations_are_rejected_and_target_untouched():
+    reg = _int_registry()
+    reg.put_object("Box", {"box_id": 1, "label": "a"})
+    reg.put_object("Box", {"box_id": 2, "label": "b"})
+    reg.put_link("Next", 1, 2)
+    good = json.loads(dump_registry(reg))
+
+    target = _int_registry()
+    target.put_object("Box", {"box_id": 9, "label": "keep"})
+    before = json.loads(json.dumps(target.objects))
+
+    bad_type = json.loads(json.dumps(good))
+    bad_type["state"]["objects"]["Box"]["1"]["label"] = 5
+    with pytest.raises(OntologyStoreError, match="schema"):
+        loads_registry(_rehash(bad_type), target)
+
+    unknown = json.loads(json.dumps(good))
+    unknown["state"]["objects"]["Ghost"] = {}
+    with pytest.raises(OntologyStoreError, match="unregistered type"):
+        loads_registry(_rehash(unknown), target)
+
+    dangling = json.loads(json.dumps(good))
+    dangling["state"]["links"].append({"link_type": "Next", "source": 1, "target": 99})
+    with pytest.raises(OntologyStoreError, match="missing"):
+        loads_registry(_rehash(dangling), target)
+
+    wrong_key = json.loads(json.dumps(good))
+    wrong_key["state"]["objects"]["Box"]["7"] = {"box_id": 1, "label": "a"}
+    with pytest.raises(OntologyStoreError, match="primary key"):
+        loads_registry(_rehash(wrong_key), target)
+
+    assert json.loads(json.dumps(target.objects)) == before  # nothing half-loaded
+
+
+def test_format_version_and_garbage_are_rejected(tmp_path):
+    with pytest.raises(OntologyStoreError):
+        loads_registry("not json")
+    with pytest.raises(OntologyStoreError, match="Not a Zerkalo"):
+        loads_registry(json.dumps({"objects": {}}))
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    doc["version"] = 99
+    with pytest.raises(OntologyStoreError, match="version"):
+        loads_registry(json.dumps(doc))
+    with pytest.raises(FileNotFoundError):
+        load_registry(tmp_path / "missing.json")
+
+
+def test_open_registry_starts_fresh_then_reloads(tmp_path):
+    path = tmp_path / "deep" / "o.json"
+    reg = open_registry(path)
+    assert reg.objects["Device"] == {} and not path.exists()
+    reg.put_object("Device", {"device_id": "d1", "name": "Hall", "status": "online", "rssi": -40})
+    save_registry(reg, path)
+    assert open_registry(path).get_object("Device", "d1")["name"] == "Hall"
+
+
+def test_deprecated_type_rows_still_load(tmp_path):
+    reg = _int_registry()
+    reg.put_object("Box", {"box_id": 1, "label": "a"})
+    text = dump_registry(reg)
+    target = _int_registry()
+    target.object_types["Box"].deprecated = True
+    assert loads_registry(text, target).get_object("Box", 1) == {"box_id": 1, "label": "a"}
+
+
+def test_column_policies_persist(tmp_path):
+    reg = seed_zerkalo_ontology()
+    reg.register_column_policy("Device", "rssi", read_roles=["admin"])
+    reg.put_object("Device", {"device_id": "d1", "name": "Hall", "status": "online", "rssi": -40})
+    back = load_registry(save_registry(reg, tmp_path / "o.json"))
+    assert "rssi" not in back.read_object("Device", "d1", {"role": "viewer"})
+    assert back.read_object("Device", "d1", {"role": "admin"})["rssi"] == -40
+
+
+def test_ingested_run_store_reloads_into_engine(tmp_path):
+    run = make_run(tmp_path, "r")
+    reg = seed_zerkalo_ontology()
+    ingest_run(reg, run)
+    back = load_registry(save_registry(reg, tmp_path / "s" / "o.json"))
+    eng = OntologyQueryEngine(back)
+    assert eng.aggregate_metric("TotalEngagement") == OntologyQueryEngine(reg).aggregate_metric("TotalEngagement")
