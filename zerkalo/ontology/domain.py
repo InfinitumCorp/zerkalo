@@ -64,7 +64,7 @@ def seed_zerkalo_ontology() -> OntologyRegistry:
         dev_id = params["device_id"]
         dev = reg.get_object("Device", dev_id)
         if dev:
-            dev["status"] = "reset"
+            reg.put_object("Device", {**dev, "status": "reset"})
             return {"device_id": dev_id, "new_status": "reset"}
         return {"error": "device_not_found"}
 
@@ -113,15 +113,8 @@ class OntologyQueryEngine:
                 target_objs.append(obj)
         return target_objs
 
-    def aggregate_metric(self, metric_name: str) -> float:
-        metric = self.registry.metrics.get(metric_name)
-        if not metric:
+    def aggregate_metric(self, metric_name: str, group_by: str = None, filters: dict = None):
+        """Evaluate a governed metric through its one canonical computation."""
+        if metric_name not in self.registry.metrics:
             raise ValueError(f"Unknown metric '{metric_name}'")
-        
-        if metric.name == "AverageSignalStrength":
-            devices = self.registry.objects.get("Device", {}).values()
-            if not devices:
-                return 0.0
-            total = sum(d.get("rssi", 0) for d in devices)
-            return total / len(devices)
-        return 0.0
+        return self.registry.compute_metric(metric_name, group_by=group_by, filters=filters)
