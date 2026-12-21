@@ -440,3 +440,22 @@ def test_deprecated_type_is_flagged_in_describe_and_blocks_writes(api):
     assert res["object_types"]["Run"]["deprecated"] is False
     with pytest.raises(SchemaValidationError, match="deprecated"):
         api.registry.put_object("Device", {ot.primary_key: "d-new"})
+
+
+def test_tool_descriptors_are_unique_and_strict():
+    api = OntologyAgentAPI(seed_zerkalo_ontology())
+    names = [t["name"] for t in api.tools()]
+    assert len(names) == len(set(names))
+    assert all(n.startswith("ontology.") for n in names)
+    for t in api.tools():
+        assert t["inputSchema"]["additionalProperties"] is False
+        assert t["description"]
+
+
+def test_http_router_rejects_bad_integer_and_wrong_method(api):
+    status, payload = handle_http(api, "GET", "/ontology/paths?type=Post&pk=run1:post:0&max_depth=abc", None, GUEST)
+    assert status == 400 and payload["error"]["code"] == "invalid_argument"
+    status, payload = handle_http(api, "DELETE", "/ontology/types", None, GUEST)
+    assert status == 404 and payload["ok"] is False
+    status, payload = handle_http(api, "GET", "/ontology/search", None, GUEST)
+    assert status == 404
