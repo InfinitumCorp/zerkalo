@@ -440,3 +440,13 @@ def test_deprecated_type_is_flagged_in_describe_and_blocks_writes(api):
     assert res["object_types"]["Run"]["deprecated"] is False
     with pytest.raises(SchemaValidationError, match="deprecated"):
         api.registry.put_object("Device", {ot.primary_key: "d-new"})
+
+
+def test_tool_descriptors_are_unique_and_strict():
+    api = OntologyAgentAPI(seed_zerkalo_ontology())
+    names = [t["name"] for t in api.tools()]
+    assert len(names) == len(set(names))
+    assert all(n.startswith("ontology.") for n in names)
+    for t in api.tools():
+        assert t["inputSchema"]["additionalProperties"] is False
+        assert t["description"]
