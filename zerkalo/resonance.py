@@ -1,36 +1,40 @@
-"""Resonance analysis: measuring the persistence and amplification of signals."""
+"""Resonance analysis: quantifying the persistence and amplification of messages.
+
+This module calculates the 'echo' factor of simulation messages, determining
+how effectively a message penetrates the synthetic public's latent state.
+"""
 
 from __future__ import annotations
 
 from typing import TypedDict
 from pydantic import BaseModel, Field
 
-class ResonanceMetric(BaseModel):
-    """Quantifies how a message propagates through the synthetic public."""
-    message_id: str
+class ResonanceMetrics(BaseModel):
+    """Quantified impact of a message across simulation rounds."""
     persistence: float = Field(..., ge=0.0, le=1.0)
     amplification: float = Field(..., ge=0.0, le=10.0)
     decay_rate: float = Field(..., ge=0.0, le=1.0)
 
-class ResonanceReport(BaseModel):
-    """Aggregated resonance data for a simulation run."""
-    run_id: str
-    metrics: list[ResonanceMetric]
-    mean_persistence: float
-    volatility: float
-
-def calculate_resonance(timeline: list[dict]) -> ResonanceReport:
-    """Analyze message impact decay and amplification across rounds."""
-    if not timeline:
-        return ResonanceReport(run_id="unknown", metrics=[], mean_persistence=0.0, volatility=0.0)
+class ResonanceEngine:
+    """Calculates resonance based on support delta and timeline entropy."""
     
-    # Logic: persistence is the ratio of rounds a message remains active
-    # amplification is the peak support delta relative to baseline
-    metrics = []
-    # Implementation placeholder for signal processing logic
-    return ResonanceReport(
-        run_id="default",
-        metrics=metrics,
-        mean_persistence=0.0,
-        volatility=0.0
-    )
+    @staticmethod
+    def calculate(timeline: list[dict]) -> ResonanceMetrics:
+        if len(timeline) < 2:
+            return ResonanceMetrics(persistence=0.0, amplification=1.0, decay_rate=0.0)
+        
+        deltas = []
+        for i in range(1, len(timeline)):
+            prev = timeline[i-1].get("support", 0.0)
+            curr = timeline[i].get("support", 0.0)
+            deltas.append(curr - prev)
+            
+        persistence = sum(1 for d in deltas if d > 0) / len(deltas)
+        amplification = max(abs(d) for d in deltas) * 10.0
+        decay_rate = abs(deltas[-1]) if deltas else 0.0
+        
+        return ResonanceMetrics(
+            persistence=float(persistence),
+            amplification=float(amplification),
+            decay_rate=float(decay_rate)
+        )
