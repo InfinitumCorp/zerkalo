@@ -166,7 +166,7 @@ def loads_registry(text: str, registry: Optional[OntologyRegistry] = None) -> On
         raise OntologyStoreError(f"Store is not valid JSON: {exc}") from exc
     if not isinstance(doc, dict) or doc.get("format") != STORE_FORMAT:
         raise OntologyStoreError("Not a Zerkalo ontology store.")
-    if doc.get("version") != STORE_VERSION:
+    if doc.get("version") != STORE_VERSION or isinstance(doc.get("version"), bool):
         raise OntologyStoreError(f"Unsupported store version {doc.get('version')!r} (expected {STORE_VERSION}).")
     state = doc.get("state")
     if not isinstance(state, dict) or any(k not in state for k in _STATE_KEYS):

@@ -151,6 +151,9 @@ def test_format_version_and_garbage_are_rejected(tmp_path):
     doc["version"] = 99
     with pytest.raises(OntologyStoreError, match="version"):
         loads_registry(json.dumps(doc))
+    doc["version"] = True  # JSON true == 1 in Python, but is not a version number
+    with pytest.raises(OntologyStoreError, match="version"):
+        loads_registry(json.dumps(doc))
     with pytest.raises(FileNotFoundError):
         load_registry(tmp_path / "missing.json")
 
