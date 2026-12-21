@@ -221,3 +221,40 @@ def test_non_object_audit_or_lineage_entries_raise_store_error(key, value):
     doc["state"][key] = value
     with pytest.raises(OntologyStoreError):
         loads_registry(_resealed(doc))
+
+
+def _cardinality_registry(cardinality):
+    reg = OntologyRegistry()
+    reg.register_object_type(ObjectType("Box", "box_id", {"box_id": "int"}))
+    reg.register_link_type(LinkType("Next", "Box", "Box", cardinality=cardinality))
+    for i in (1, 2, 3):
+        reg.put_object("Box", {"box_id": i})
+    return reg
+
+
+def test_duplicate_stored_links_are_rejected():
+    doc = json.loads(dump_registry(_cardinality_registry("many-to-many")))
+    link = {"link_type": "Next", "source": 1, "target": 2}
+    doc["state"]["links"] = [link, dict(link)]
+    with pytest.raises(OntologyStoreError, match="duplicates"):
+        loads_registry(_resealed(doc), _cardinality_registry("many-to-many"))
+
+
+@pytest.mark.parametrize("cardinality,links,match", [
+    ("one-to-many", [(1, 3), (2, 3)], "two sources"),
+    ("many-to-one", [(1, 2), (1, 3)], "two targets"),
+    ("one-to-one", [(1, 2), (1, 3)], "two targets"),
+])
+def test_stored_links_must_respect_cardinality(cardinality, links, match):
+    doc = json.loads(dump_registry(_cardinality_registry(cardinality)))
+    doc["state"]["links"] = [{"link_type": "Next", "source": s, "target": t} for s, t in links]
+    with pytest.raises(OntologyStoreError, match=match):
+        loads_registry(_resealed(doc), _cardinality_registry(cardinality))
+
+
+def test_valid_one_to_many_store_still_loads():
+    reg = _cardinality_registry("one-to-many")
+    reg.put_link("Next", 1, 2)
+    reg.put_link("Next", 1, 3)
+    loaded = loads_registry(dump_registry(reg), _cardinality_registry("one-to-many"))
+    assert len(loaded.links) == 2

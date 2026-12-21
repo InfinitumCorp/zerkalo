@@ -122,6 +122,9 @@ def _validate_stored(registry: OntologyRegistry, state: Dict[str, Any]) -> Dict[
 
     if not isinstance(state["links"], list):
         raise OntologyStoreError("Store 'links' must be a list.")
+    seen_links = set()
+    targets_used: set = set()
+    sources_used: set = set()
     for i, link in enumerate(state["links"]):
         if not isinstance(link, dict) or set(link) != {"link_type", "source", "target"}:
             raise OntologyStoreError(f"Stored link {i} is malformed.")
@@ -135,6 +138,19 @@ def _validate_stored(registry: OntologyRegistry, state: Dict[str, Any]) -> Dict[
             raise OntologyStoreError(f"Stored link {i} ({lt.name}) points from missing {lt.source_type} {link['source']!r}.")
         if link["target"] not in objects.get(lt.target_type, {}):
             raise OntologyStoreError(f"Stored link {i} ({lt.name}) points to missing {lt.target_type} {link['target']!r}.")
+        ident = (lt.name, link["source"], link["target"])
+        if ident in seen_links:
+            raise OntologyStoreError(f"Stored link {i} ({lt.name}) duplicates an earlier link.")
+        seen_links.add(ident)
+        # Same rules put_link enforces on write: a stored file must not smuggle past them.
+        if lt.cardinality in ("one-to-one", "one-to-many"):
+            if (lt.name, link["target"]) in targets_used:
+                raise OntologyStoreError(f"Stored link {i} breaks {lt.cardinality} link '{lt.name}': {lt.target_type} {link['target']!r} has two sources.")
+            targets_used.add((lt.name, link["target"]))
+        if lt.cardinality in ("one-to-one", "many-to-one"):
+            if (lt.name, link["source"]) in sources_used:
+                raise OntologyStoreError(f"Stored link {i} breaks {lt.cardinality} link '{lt.name}': {lt.source_type} {link['source']!r} has two targets.")
+            sources_used.add((lt.name, link["source"]))
     return objects
 
 
