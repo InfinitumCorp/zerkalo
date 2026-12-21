@@ -57,7 +57,9 @@ engine.search_objects("Agent", {"stance": {"gte": 0.5}}, order_by="stance_shift"
 
 ## 5. Domain Seeding and API Access
 
-Pre-seeded with real Zerkalo domain models. Usable via Python API, CLI, and agent tool bindings.
+Pre-seeded with real Zerkalo domain models (the Device/MetricStream/AlertRule types plus the
+Zerkalo run domain in §6). Agents use the governed tool/REST surface in §8; Python callers can
+use `OntologyRegistry`, `OntologyQueryEngine`, `OntologyAgentAPI` and the store directly.
 
 ## 6. The Zerkalo Run Domain (`zerkalo/ontology/zerkalo_domain.py`)
 
@@ -103,3 +105,85 @@ The ontology state is kept in one JSON store file, `ontology.json` by default (`
 - After a load, new writes continue the same audit chain (the first new entry's `prev_hash` is the stored tail hash).
 
 Tests: `tests/test_ontology_store.py`.
+
+## 8. Agent Surface: MCP-style Tools and REST (`zerkalo/ontology/agent_api.py`)
+
+`OntologyAgentAPI(registry=None, store_path=None)` wraps a registry (a fresh
+`seed_zerkalo_ontology()` when none is given) and exposes one policy-aware surface to AI
+agents. `open_api(path)` opens the API on a store file (`open_registry`), so an agent process
+can be restarted without losing state. When `store_path` is set, a successful (non-dry-run)
+action commit is written to the store with `save_registry`.
+
+**Tools** (`api.tools()` returns the descriptors, `api.mcp_list_tools()` the MCP `tools/list`
+shape). Each has a name, description and JSON-Schema `inputSchema` with
+`additionalProperties: false`; unknown tools and unknown arguments are rejected.
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `ontology.describe` | - | object types (schema, version, metadata), link types, metrics, action descriptors |
+| `ontology.describe_type` | `type` | that type's schema, touching links, metrics, bound actions |
+| `ontology.search` | `type`, `filters?`, `order_by?`, `descending?`, `limit?` | matching objects the caller may see |
+| `ontology.neighbors` | `type`, `pk`, `direction?` (`out`/`in`/`both`), `link_types?` | one-hop neighbours with their visible objects |
+| `ontology.paths` | `type`, `pk`, `max_depth?` (1..6), `direction?`, `link_types?`, `target_type?`, `limit?` | multi-hop paths (list of steps) |
+| `ontology.reachable` | same as paths without `limit` | distinct reachable objects with shortest depth |
+| `ontology.metric` | `metric`, `group_by?`, `filters?` | the governed metric value (or `{group: value}`) |
+| `ontology.lineage` | `node?`, `direction?` (`downstream`/`upstream`) | all lineage edges, or impact / provenance of a node |
+| `ontology.action` | `action`, `params?`, `dry_run?` | `execute_action` result (planned change set or committed) |
+| `ontology.audit` | `limit?` (0..1000) | recent audit entries, `chain_intact`, `first_bad_index` |
+
+**Calling:** `api.call_tool(name, arguments, context)` returns
+`{"ok": true, "result": ...}` or `{"ok": false, "error": {"code", "message"}}`;
+`api.mcp_call(...)` wraps the same in MCP `tools/call` content shape (`isError`). Error codes:
+`invalid_argument`, `unknown_tool`, `policy_denied`, `precondition_failed`, `ontology_error`,
+`internal_error`. A numeric string is accepted as `pk` for an `int` primary key.
+
+**Policies apply to every read.** Search, neighbours, reachable and metric rows come from
+`read_objects` (row policies drop hidden rows, column policies drop hidden columns).
+Filtering, ordering, grouping or aggregating on a column the caller may not read raises
+`policy_denied` instead of leaking through a count, so a governed metric only ever aggregates
+the rows and columns its caller can see. Actions run through `execute_action`, so parameter
+types, action policies, row policies, preconditions, column write checks, dry-run and the
+hash-chained audit log all apply unchanged. Reading the audit log needs role `admin` or
+`auditor`.
+
+**REST router:** `handle_http(api, method, path, body=None, context=None)` is pure (no sockets)
+and returns `(status, payload)`; statuses are 200, 400 (`invalid_argument`/`ontology_error`),
+403 (`policy_denied`), 404 (`unknown_tool`/unknown route), 409 (`precondition_failed`), 500.
+
+| Method | Path | Equivalent tool |
+|---|---|---|
+| GET | `/ontology/health` | `{"status": "ok", "api_version": ...}` |
+| GET | `/ontology/tools` | `tools()` |
+| POST | `/ontology/tools/<tool>` | body = tool arguments, e.g. `{"type": "Agent"}` |
+| GET | `/ontology/types` | `ontology.describe` |
+| GET | `/ontology/types/<type>` | `ontology.describe_type` |
+| POST | `/ontology/search` | body = search arguments |
+| GET/POST | `/ontology/neighbors` | query `type`, `pk`, `direction`, `link_types=a,b` |
+| GET/POST | `/ontology/paths` | query `type`, `pk`, `max_depth`, `direction`, `link_types`, `target_type`, `limit` |
+| GET/POST | `/ontology/reachable` | same as paths without `limit` |
+| GET/POST | `/ontology/metric` | query/body `metric`, `group_by`, `filters` |
+| GET | `/ontology/lineage?node=&direction=` | `ontology.lineage` |
+| POST | `/ontology/actions/<action>` | body `{"params": {...}, "dry_run": false}`; the path names the action |
+| GET | `/ontology/audit?limit=` | `ontology.audit` |
+
+**Local HTTP server:** `make_server(api, host="127.0.0.1", port=0, context_provider=None)`
+(stdlib `ThreadingHTTPServer`) and `make_handler(...)` serve the router. It binds loopback by
+default, writes no request logs, and takes the caller context only from
+`context_provider(headers)`: request headers are never trusted as roles, so without a provider
+every call has an empty context (guest). Put real authentication in front of it before
+exposing it beyond localhost.
+
+```python
+from zerkalo.ontology.agent_api import open_api, make_server
+api = open_api("runs/ontology.json")
+api.call_tool("ontology.search", {"type": "Agent", "filters": {"stance": {"gte": 0.5}}},
+              {"role": "analyst"})
+api.call_tool("ontology.action", {"action": "SetForecastConfidence",
+              "params": {"forecast_id": "run1:forecast", "confidence": "high"}, "dry_run": True},
+              {"role": "analyst"})
+server = make_server(api, port=8765, context_provider=my_authenticator)
+```
+
+Tests: `tests/test_ontology_agent_api.py` (tool descriptors, policy-filtered queries and
+metrics, action validation/denial, audit roles, persistence round-trip, router statuses and a
+live loopback HTTP round-trip).
