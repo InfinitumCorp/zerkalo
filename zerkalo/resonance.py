@@ -1,7 +1,7 @@
 """Resonance analysis: quantifying the persistence and amplification of messages.
 
-This module tracks how specific message vectors propagate through the synthetic
-public, measuring the 'echo' effect across simulation rounds.
+This module calculates the 'resonance score' of messages across simulation rounds,
+tracking how initial sentiment shifts propagate through the synthetic public.
 """
 
 from __future__ import annotations
@@ -9,50 +9,49 @@ from __future__ import annotations
 from typing import TypedDict
 from pydantic import BaseModel, Field
 
-class ResonanceMetric(BaseModel):
-    """Quantifies the persistence of a message vector."""
+class ResonanceMetrics(BaseModel):
+    """Calculated resonance metrics for a specific message sequence."""
     message_id: str
-    amplification_factor: float = Field(..., ge=0.0)
+    persistence: float = Field(..., ge=0.0, le=1.0)
+    amplification: float = Field(..., ge=0.0)
     decay_rate: float = Field(..., ge=0.0, le=1.0)
-    persistence_score: float = Field(..., ge=0.0, le=1.0)
 
-class ResonanceReport(BaseModel):
-    """Aggregated resonance data for a simulation run."""
-    run_id: str
-    metrics: list[ResonanceMetric]
-
-def calculate_resonance(timeline: list[dict]) -> ResonanceReport:
-    """Analyze message propagation across simulation rounds."""
-    if not timeline:
-        return ResonanceReport(run_id="unknown", metrics=[])
-
-    # Extract unique messages and their support delta per round
-    message_impacts: dict[str, list[float]] = {}
+def calculate_resonance(timeline: list[dict]) -> list[ResonanceMetrics]:
+    """Analyze message impact across rounds.
+    
+    Persistence: Ratio of rounds where message influence > 0.
+    Amplification: Average change in support delta per round.
+    Decay: Rate at which influence drops after peak.
+    """
+    results = []
+    # Group by message_id if present in timeline entries
+    messages = {}
     for entry in timeline:
-        msgs = entry.get("messages", [])
-        for msg in msgs:
-            mid = msg.get("id", "unknown")
-            impact = msg.get("impact", 0.0)
-            if mid not in message_impacts:
-                message_impacts[mid] = []
-            message_impacts[mid].append(impact)
+        msg_id = entry.get("message_id", "default")
+        if msg_id not in messages:
+            messages[msg_id] = []
+        messages[msg_id].append(entry)
 
-    metrics = []
-    for mid, impacts in message_impacts.items():
-        if not impacts:
+    for mid, entries in messages.items():
+        if len(entries) < 2:
+            results.append(ResonanceMetrics(message_id=mid, persistence=0.0, amplification=0.0, decay_rate=0.0))
             continue
-        
-        avg_impact = sum(impacts) / len(impacts)
-        # Persistence: how often the message reappears
-        persistence = len(impacts) / len(timeline)
-        # Decay: simple linear slope of impact over time
-        decay = 1.0 - (impacts[-1] / max(impacts) if max(impacts) > 0 else 1.0)
-        
-        metrics.append(ResonanceMetric(
-            message_id=mid,
-            amplification_factor=avg_impact,
-            decay_rate=decay,
-            persistence_score=persistence
-        ))
 
-    return ResonanceReport(run_id="current", metrics=metrics)
+        supports = [e.get("support", 0.0) for e in entries]
+        persistence = len([s for s in supports if s > 0]) / len(supports)
+        
+        deltas = [supports[i] - supports[i-1] for i in range(1, len(supports))]
+        amplification = sum(d for d in deltas if d > 0) / len(deltas)
+        
+        peak_idx = supports.index(max(supports))
+        decay = 0.0
+        if peak_idx < len(supports) - 1:
+            decay = (supports[peak_idx] - supports[-1]) / (len(supports) - peak_idx)
+            
+        results.append(ResonanceMetrics(
+            message_id=mid,
+            persistence=persistence,
+            amplification=amplification,
+            decay_rate=decay
+        ))
+    return results
