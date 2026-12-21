@@ -208,6 +208,8 @@ def loads_registry(text: str, registry: Optional[OntologyRegistry] = None) -> On
             raise OntologyStoreError(f"Stored schema history is for unregistered type '{type_name}'.")
         if not isinstance(hist, list) or not all(isinstance(h, dict) for h in hist):
             raise OntologyStoreError(f"Stored schema history for '{type_name}' must be a list of objects.")
+        if not all(isinstance(h.get("schema_version"), int) and not isinstance(h.get("schema_version"), bool) for h in hist):
+            raise OntologyStoreError(f"Stored schema history for '{type_name}' needs an integer 'schema_version' in every entry.")
 
     registry.objects = objects
     registry.links = state["links"]
