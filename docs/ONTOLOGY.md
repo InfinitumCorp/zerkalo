@@ -17,7 +17,7 @@ Rules enforced by `OntologyRegistry` (`zerkalo/ontology/core.py`):
 
 ## 2. Lineage and Provenance Graph
 
-Tracks upstream data sources, transformations, ontology objects, and downstream consumers. Supports automated impact analysis (`impact_analysis(node)`) to determine all dependent objects when an upstream schema or entity changes. The inverse, `upstream_of(node)`, returns provenance: every file field, ontology field or metric a node is derived from.
+Tracks upstream data sources, transformations, ontology objects, and downstream consumers. Supports automated impact analysis (`impact_analysis(node)`) to determine all dependent objects when an upstream schema or entity changes. The inverse, `upstream_of(node)`, returns provenance: every file field, ontology field or metric a node is derived from. Every edge carries a `recorded_at` UTC audit timestamp; duplicates (same upstream, downstream, type) are ignored. `export_graph()` returns the whole graph as JSON (`nodes` with kind source_field/source/field/object and in/out degree, `edges`, `roots`, `leaves`); agents get it with `ontology.lineage {"graph": true}`.
 
 ## 3. Governed Action Types and Agent Bindings
 

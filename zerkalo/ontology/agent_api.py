@@ -117,6 +117,7 @@ TOOLS: List[Dict[str, Any]] = [
           {
               "node": {"type": "string"},
               "direction": {"type": "string", "enum": ["downstream", "upstream"]},
+              "graph": {"type": "boolean"},
           }, []),
     _tool("ontology.action",
           "Run a governed action. dry_run=true returns the planned change set and commits nothing. "
@@ -397,6 +398,8 @@ class OntologyAgentAPI:
 
     def _tool_lineage(self, args: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
         node = args.get("node")
+        if args.get("graph") is True:
+            return self.registry.lineage.export_graph()
         if node is None:
             return {"edges": copy.deepcopy(self.registry.lineage.edges),
                     "count": len(self.registry.lineage.edges)}

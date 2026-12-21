@@ -413,3 +413,18 @@ def test_http_server_end_to_end():
         srv.shutdown()
         srv.server_close()
         thread.join(timeout=5)
+
+
+def test_lineage_graph_export_and_timestamps():
+    from zerkalo.ontology.core import LineageGraph
+    g = LineageGraph()
+    g.add_edge("file:a.json#x", "Run.x", "ingest")
+    g.add_edge("file:a.json#x", "Run.x", "ingest")  # duplicate ignored
+    g.add_edge("Run.x", "Run", "derive")
+    assert len(g.edges) == 2 and all("recorded_at" in e for e in g.edges)
+    out = g.export_graph()
+    assert out["roots"] == ["file:a.json#x"] and out["leaves"] == ["Run"]
+    kinds = {n["id"]: n["kind"] for n in out["nodes"]}
+    assert kinds == {"file:a.json#x": "source_field", "Run.x": "field", "Run": "object"}
+    import json
+    json.dumps(out)
