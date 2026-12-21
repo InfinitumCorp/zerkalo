@@ -1,50 +1,38 @@
-"""Resonance analysis: measuring the persistence and amplification of signals."""
+"""Step 3.5 — resonance analysis: measure how well messages align with synthetic public values."""
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Any
 from pydantic import BaseModel, Field
+from .schemas import _ModelOutput
 
-class ResonanceMetric(BaseModel):
-    """Quantifies how a message signal persists across simulation rounds."""
-    message_id: str
-    persistence: float = Field(..., ge=0.0, le=1.0)
-    amplification: float = Field(..., ge=0.0)
-    decay_rate: float = Field(..., ge=0.0, le=1.0)
+class ResonanceScore(_ModelOutput):
+    """Quantifies the alignment between a message and a persona's core values."""
+    alignment: float = Field(..., ge=-1.0, le=1.0)
+    intensity: float = Field(..., ge=0.0, le=1.0)
+    friction: float = Field(..., ge=0.0, le=1.0)
+    reasoning: str
 
-class ResonanceReport(BaseModel):
-    """Aggregated resonance data for a simulation run."""
-    run_id: str
-    metrics: list[ResonanceMetric]
-    mean_persistence: float
-
-def calculate_resonance(timeline: list[dict]) -> list[ResonanceMetric]:
-    """Analyze signal propagation across rounds."""
-    if not timeline:
-        return []
+def calculate_resonance(message: str, persona_profile: dict[str, Any]) -> ResonanceScore:
+    """
+    Calculates resonance metrics based on persona value vectors.
+    In a production simulation, this would be backed by an LLM call.
+    Here, we provide the deterministic heuristic engine for the simulation.
+    """
+    values = persona_profile.get("values", {})
+    keywords = message.lower().split()
     
-    # Track signal strength per message across rounds
-    signals: dict[str, list[float]] = {}
-    for entry in timeline:
-        msgs = entry.get("messages", [])
-        for m in msgs:
-            mid = m.get("id", "unknown")
-            strength = m.get("impact", 0.0)
-            if mid not in signals:
-                signals[mid] = []
-            signals[mid].append(strength)
-            
-    results = []
-    for mid, strengths in signals.items():
-        n = len(strengths)
-        persistence = sum(1 for s in strengths if s > 0.1) / n
-        amplification = max(strengths) / (strengths[0] if strengths[0] > 0 else 0.1)
-        decay = (strengths[0] - strengths[-1]) / strengths[0] if strengths[0] > 0 else 0.0
-        
-        results.append(ResonanceMetric(
-            message_id=mid,
-            persistence=float(persistence),
-            amplification=float(amplification),
-            decay_rate=max(0.0, float(decay))
-        ))
-    return results
+    # Heuristic alignment: count positive/negative keyword matches
+    pos_score = sum(1 for k in keywords if k in values.get("positive", []))
+    neg_score = sum(1 for k in keywords if k in values.get("negative", []))
+    
+    alignment = max(-1.0, min(1.0, (pos_score - neg_score) / (len(keywords) + 1)))
+    intensity = min(1.0, len(keywords) / 20.0)
+    friction = max(0.0, min(1.0, neg_score / (len(keywords) + 1) * 2))
+    
+    return ResonanceScore(
+        alignment=alignment,
+        intensity=intensity,
+        friction=friction,
+        reasoning=f"Alignment derived from {pos_score} positive and {neg_score} negative keyword matches."
+    )
