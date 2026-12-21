@@ -450,3 +450,12 @@ def test_tool_descriptors_are_unique_and_strict():
     for t in api.tools():
         assert t["inputSchema"]["additionalProperties"] is False
         assert t["description"]
+
+
+def test_http_router_rejects_bad_integer_and_wrong_method(api):
+    status, payload = handle_http(api, "GET", "/ontology/paths?type=Post&pk=run1:post:0&max_depth=abc", None, GUEST)
+    assert status == 400 and payload["error"]["code"] == "invalid_argument"
+    status, payload = handle_http(api, "DELETE", "/ontology/types", None, GUEST)
+    assert status == 404 and payload["ok"] is False
+    status, payload = handle_http(api, "GET", "/ontology/search", None, GUEST)
+    assert status == 404
