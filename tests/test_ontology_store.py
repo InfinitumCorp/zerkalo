@@ -258,3 +258,19 @@ def test_valid_one_to_many_store_still_loads():
     reg.put_link("Next", 1, 3)
     loaded = loads_registry(dump_registry(reg), _cardinality_registry("one-to-many"))
     assert len(loaded.links) == 2
+
+
+@pytest.mark.parametrize("key,value", [
+    ("lineage", [{"upstream": 1, "downstream": "b", "type": "x"}]),
+    ("lineage", [{"downstream": "b"}]),
+    ("column_policies", {"Nope": {}}),
+    ("column_policies", {"Run": {"no_such_prop": {"read": None, "write": None}}}),
+    ("column_policies", {"Run": "x"}),
+    ("schema_history", {"Run": "x"}),
+    ("schema_history", {"Run": [1]}),
+])
+def test_malformed_lineage_policies_history_raise_store_error(key, value):
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    doc["state"][key] = value
+    with pytest.raises(OntologyStoreError):
+        loads_registry(_resealed(doc))

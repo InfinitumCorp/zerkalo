@@ -188,6 +188,20 @@ def loads_registry(text: str, registry: Optional[OntologyRegistry] = None) -> On
     if not isinstance(state["lineage"], list) or not all(isinstance(e, dict) for e in state["lineage"]) or not isinstance(state["schema_history"], dict) \
             or not isinstance(state["column_policies"], dict):
         raise OntologyStoreError("Store lineage/schema_history/column_policies have the wrong shape.")
+    for i, edge in enumerate(state["lineage"]):
+        if not all(isinstance(edge.get(k), str) for k in ("upstream", "downstream")):
+            raise OntologyStoreError(f"Stored lineage edge {i} needs string 'upstream' and 'downstream'.")
+    for type_name, props in state["column_policies"].items():
+        if type_name not in registry.object_types or not isinstance(props, dict):
+            raise OntologyStoreError(f"Stored column policies for '{type_name}' are malformed or for an unregistered type.")
+        for prop, rule in props.items():
+            if prop not in registry.object_types[type_name].properties or not isinstance(rule, dict) \
+                    or set(rule) != {"read", "write"} \
+                    or not all(v is None or (isinstance(v, list) and all(isinstance(r, str) for r in v)) for v in rule.values()):
+                raise OntologyStoreError(f"Stored column policy {type_name}.{prop} is malformed.")
+    for type_name, hist in state["schema_history"].items():
+        if not isinstance(hist, list) or not all(isinstance(h, dict) for h in hist):
+            raise OntologyStoreError(f"Stored schema history for '{type_name}' must be a list of objects.")
 
     registry.objects = objects
     registry.links = state["links"]
