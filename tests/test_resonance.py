@@ -1,26 +1,25 @@
 import pytest
-from zerkalo.resonance import calculate_resonance
+from zerkalo.resonance import calculate_resonance, analyze_run_resonance
 
-def test_resonance_calculation():
-    runs = [
-        {"themes": ["polarization", "economic_anxiety"]},
-        {"themes": ["polarization", "media_distrust"]},
-        {"themes": ["polarization", "economic_anxiety"]}
+def test_calculate_resonance():
+    assert calculate_resonance(0.5, 0.5) == 0.25
+    assert calculate_resonance(-0.5, 0.5) == -0.25
+    assert calculate_resonance(1.0, 1.0) == 1.0
+    assert calculate_resonance(-1.0, 1.0) == -1.0
+
+def test_analyze_run_resonance():
+    timeline = [
+        {"round": 1, "resonance": 0.2},
+        {"round": 2, "resonance": 0.4},
+        {"round": 3, "resonance": 0.3}
     ]
-    
-    report = calculate_resonance(runs)
-    
-    # polarization appears in 3/3 runs
-    polarization = next(s for s in report.signals if s.pattern_id == "polarization")
-    assert polarization.consistency == 1.0
-    
-    # economic_anxiety appears in 2/3 runs
-    econ = next(s for s in report.signals if s.pattern_id == "economic_anxiety")
-    assert econ.consistency > 0.6
-    
-    assert len(report.signals) >= 2
+    report = analyze_run_resonance(timeline)
+    assert report.mean_alignment == pytest.approx(0.3)
+    assert report.peak_intensity == 0.4
+    assert report.volatility == 0.1
 
-def test_empty_resonance():
-    report = calculate_resonance([])
-    assert report.confidence_score == 0.0
-    assert len(report.signals) == 0
+def test_empty_timeline():
+    report = analyze_run_resonance([])
+    assert report.mean_alignment == 0.0
+    assert report.peak_intensity == 0.0
+    assert report.volatility == 0.0

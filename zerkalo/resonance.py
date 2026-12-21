@@ -1,52 +1,38 @@
-"""Resonance analysis for cross-simulation signal alignment.
-
-Identifies consistent patterns across multiple Zerkalo runs to distinguish
-stochastic noise from structural systemic bias.
-"""
+"""Resonance analysis: measuring how well messages align with synthetic public sentiment."""
 
 from __future__ import annotations
 
-from typing import Any
-from pydantic import BaseModel, Field
-from .schemas import _ModelOutput
+from typing import TypedDict
+from pydantic import BaseModel
 
-class ResonanceSignal(_ModelOutput):
-    """A detected pattern across simulation runs."""
-    pattern_id: str
-    strength: float = Field(..., ge=0.0, le=1.0)
-    consistency: float = Field(..., ge=0.0, le=1.0)
-    description: str
+class ResonanceScore(BaseModel):
+    """Quantifies the alignment between a message and a segment's core values."""
+    alignment: float  # -1.0 to 1.0
+    intensity: float  # 0.0 to 1.0
+    persistence: float  # 0.0 to 1.0
 
-class ResonanceReport(_ModelOutput):
-    """Aggregated resonance analysis."""
-    signals: list[ResonanceSignal]
-    confidence_score: float = Field(..., ge=0.0, le=1.0)
+class ResonanceReport(BaseModel):
+    """Aggregated resonance metrics for a simulation run."""
+    mean_alignment: float
+    peak_intensity: float
+    volatility: float
 
-def calculate_resonance(runs: list[dict[str, Any]]) -> ResonanceReport:
-    """Analyze multiple run summaries for recurring themes."""
-    if not runs:
-        return ResonanceReport(signals=[], confidence_score=0.0)
+def calculate_resonance(sentiment: float, message_vector: float) -> float:
+    """Calculate raw resonance as the product of sentiment alignment and intensity."""
+    return max(-1.0, min(1.0, sentiment * message_vector))
 
-    # Simple frequency-based signal detection
-    theme_counts: dict[str, int] = {}
-    for run in runs:
-        themes = run.get("themes", [])
-        for theme in themes:
-            theme_counts[theme] = theme_counts.get(theme, 0) + 1
-
-    signals = []
-    total_runs = len(runs)
-    for theme, count in theme_counts.items():
-        consistency = count / total_runs
-        if consistency > 0.3:  # Threshold for signal significance
-            signals.append(ResonanceSignal(
-                pattern_id=theme.lower().replace(" ", "_"),
-                strength=consistency,
-                consistency=consistency,
-                description=f"Recurring theme observed in {count} of {total_runs} simulations."
-            ))
-
+def analyze_run_resonance(timeline: list[dict]) -> ResonanceReport:
+    """Analyze the resonance trajectory across simulation rounds."""
+    if not timeline:
+        return ResonanceReport(mean_alignment=0.0, peak_intensity=0.0, volatility=0.0)
+    
+    alignments = [t.get("resonance", 0.0) for t in timeline]
+    mean_alignment = sum(alignments) / len(alignments)
+    peak_intensity = max([abs(a) for a in alignments], default=0.0)
+    volatility = (max(alignments) - min(alignments)) / 2.0 if alignments else 0.0
+    
     return ResonanceReport(
-        signals=signals,
-        confidence_score=sum(s.strength for s in signals) / len(signals) if signals else 0.0
+        mean_alignment=mean_alignment,
+        peak_intensity=peak_intensity,
+        volatility=volatility
     )
