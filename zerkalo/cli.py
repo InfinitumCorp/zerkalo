@@ -952,6 +952,9 @@ def _main(argv: list[str] | None) -> int:
                     help="mark down an author's second and later drafts")
     rk.add_argument("--json", action="store_true", help="print the ranking as JSON, with every contribution")
 
+    from .ontology.cli import add_parser as _add_ontology_parser
+    _add_ontology_parser(sub)
+
     n = sub.add_parser("init", help="scaffold a scenario folder")
     n.add_argument("dir")
 
@@ -959,6 +962,9 @@ def _main(argv: list[str] | None) -> int:
     if a.cmd != "settings":
         set_cli_geo_override(getattr(a, "geo_routing", None))
     try:
+        if a.cmd == "ontology":
+            from .ontology.cli import cmd_ontology
+            return cmd_ontology(a)
         if a.cmd == "init":
             return cmd_init(a)
         if a.cmd == "check":

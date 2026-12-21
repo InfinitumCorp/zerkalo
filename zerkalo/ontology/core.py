@@ -287,9 +287,36 @@ class LineageGraph:
         self.edges: List[Dict[str, str]] = [] # list of {"upstream": ..., "downstream": ..., "type": ...}
 
     def add_edge(self, upstream: str, downstream: str, edge_type: str = "data_flow"):
-        edge = {"upstream": upstream, "downstream": downstream, "type": edge_type}
-        if edge not in self.edges:
-            self.edges.append(edge)
+        for e in self.edges:
+            if e["upstream"] == upstream and e["downstream"] == downstream and e["type"] == edge_type:
+                return
+        # recorded_at is the audit timestamp of when the edge entered the graph.
+        self.edges.append({"upstream": upstream, "downstream": downstream, "type": edge_type,
+                           "recorded_at": datetime.now(timezone.utc).isoformat()})
+
+    @staticmethod
+    def node_kind(node: str) -> str:
+        """Classify a lineage node: file field, source, ontology field, or object/metric/consumer."""
+        if node.startswith("file:"):
+            return "source_field"
+        if ":" in node:
+            return "source"
+        if "." in node:
+            return "field"
+        return "object"
+
+    def export_graph(self) -> Dict[str, Any]:
+        """The whole lineage as JSON-safe {nodes, edges}; nodes carry kind and degree counts."""
+        nodes: Dict[str, Dict[str, Any]] = {}
+        for e in self.edges:
+            for n in (e["upstream"], e["downstream"]):
+                nodes.setdefault(n, {"id": n, "kind": self.node_kind(n), "in": 0, "out": 0})
+            nodes[e["upstream"]]["out"] += 1
+            nodes[e["downstream"]]["in"] += 1
+        return {"nodes": [nodes[k] for k in sorted(nodes)],
+                "edges": copy.deepcopy(self.edges),
+                "roots": sorted(k for k, v in nodes.items() if v["in"] == 0),
+                "leaves": sorted(k for k, v in nodes.items() if v["out"] == 0)}
 
     def impact_analysis(self, node: str) -> Set[str]:
         impacted = set()

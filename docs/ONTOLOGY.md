@@ -17,7 +17,7 @@ Rules enforced by `OntologyRegistry` (`zerkalo/ontology/core.py`):
 
 ## 2. Lineage and Provenance Graph
 
-Tracks upstream data sources, transformations, ontology objects, and downstream consumers. Supports automated impact analysis (`impact_analysis(node)`) to determine all dependent objects when an upstream schema or entity changes. The inverse, `upstream_of(node)`, returns provenance: every file field, ontology field or metric a node is derived from.
+Tracks upstream data sources, transformations, ontology objects, and downstream consumers. Supports automated impact analysis (`impact_analysis(node)`) to determine all dependent objects when an upstream schema or entity changes. The inverse, `upstream_of(node)`, returns provenance: every file field, ontology field or metric a node is derived from. Every edge carries a `recorded_at` UTC audit timestamp; duplicates (same upstream, downstream, type) are ignored. `export_graph()` returns the whole graph as JSON (`nodes` with kind source_field/source/field/object and in/out degree, `edges`, `roots`, `leaves`); agents get it with `ontology.lineage {"graph": true}`.
 
 ## 3. Governed Action Types and Agent Bindings
 
@@ -187,3 +187,13 @@ server = make_server(api, port=8765, context_provider=my_authenticator)
 Tests: `tests/test_ontology_agent_api.py` (tool descriptors, policy-filtered queries and
 metrics, action validation/denial, audit roles, persistence round-trip, router statuses and a
 live loopback HTTP round-trip).
+
+## 9. Command line
+
+`zerkalo ontology [--store FILE] [--role ROLE] [--user NAME] <command>`:
+
+- `tools`: print the MCP-style tool descriptors as JSON.
+- `call TOOL --args '{...}'`: call one tool through the agent API (policies, dry-run and audit apply). Exit code 0 on success, 1 on a structured error, 2 on bad input.
+- `serve [--port N]`: serve the REST surface on 127.0.0.1 with the `--role` context for every caller.
+
+The default role is `viewer`, which cannot write or read the audit log.
