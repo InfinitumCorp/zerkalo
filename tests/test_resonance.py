@@ -1,21 +1,27 @@
 import pytest
-from zerkalo.resonance import calculate_cosine_similarity, evaluate_resonance
+from zerkalo.resonance import calculate_resonance, analyze_impact
 
-def test_cosine_similarity():
-    # Orthogonal
-    assert calculate_cosine_similarity([1, 0], [0, 1]) == 0.0
-    # Identical
-    assert pytest.approx(calculate_cosine_similarity([1, 2], [1, 2])) == 1.0
-    # Opposite
-    assert pytest.approx(calculate_cosine_similarity([1, 0], [-1, 0])) == -1.0
-    # Empty
-    assert calculate_cosine_similarity([], []) == 0.0
+def test_calculate_resonance():
+    # High support, low volatility
+    assert calculate_resonance(0.8, 0.2, 0.1) == pytest.approx(0.54)
+    # High volatility dampens resonance
+    assert calculate_resonance(0.8, 0.2, 0.9) == pytest.approx(0.06)
 
-def test_evaluate_resonance():
-    msg_vec = [0.5, 0.5]
-    cluster_vec = [0.5, 0.5]
-    result = evaluate_resonance(msg_vec, cluster_vec)
+def test_analyze_impact():
+    proposition = "Universal Basic Income"
+    fault_lines = ["Economic Inequality", "Government Trust"]
+    metrics = {
+        "support": 0.6,
+        "opposition": 0.3,
+        "volatility": 0.2,
+        "intensity": 0.7,
+        "alignment": 0.8
+    }
     
-    assert result.score > 0.99
-    assert 0.0 <= result.confidence <= 1.0
-    assert "similarity" in result.reasoning
+    report = analyze_impact(proposition, fault_lines, metrics)
+    
+    assert report.proposition == proposition
+    assert len(report.scores) == 2
+    assert report.overall_resonance == pytest.approx(0.24)
+    assert report.scores[0].fault_line == "Economic Inequality"
+    assert report.scores[0].intensity == 0.7
