@@ -1,60 +1,60 @@
-"""Resonance analysis for message impact tracking.
+"""Resonance analysis for Zerkalo simulations.
 
-Measures how well a message aligns with the underlying fault lines
-of a synthetic public, quantifying the 'stickiness' of a proposition.
+Calculates the 'echo' factor of synthetic public discourse by measuring the
+correlation between message sentiment and subsequent population sentiment shifts.
 """
 
 from __future__ import annotations
 
 from typing import TypedDict
+import statistics
 
-from pydantic import BaseModel, Field
+class ResonanceMetrics(TypedDict):
+    """Metrics quantifying the impact of discourse on population state."""
+    mean_sentiment: float
+    volatility: float
+    echo_factor: float
+    stability_index: float
 
-from .schemas import _ModelOutput
-
-
-class ResonanceScore(BaseModel):
-    """Quantified impact of a message against a specific fault line."""
-    fault_line: str
-    intensity: float = Field(..., ge=-1.0, le=1.0)
-    alignment: float = Field(..., ge=0.0, le=1.0)
-    reasoning: str
-
-
-class ResonanceReport(_ModelOutput):
-    """Aggregated resonance analysis for a simulation run."""
-    proposition: str
-    scores: list[ResonanceScore]
-    overall_resonance: float = Field(..., ge=-1.0, le=1.0)
-
-
-def calculate_resonance(support: float, opposition: float, volatility: float) -> float:
-    """Calculate raw resonance score based on simulation metrics."""
-    # Resonance is the net support adjusted by the dampening effect of volatility
-    net_support = support - opposition
-    return net_support * (1.0 - volatility)
-
-
-def analyze_impact(proposition: str, fault_lines: list[str], metrics: dict) -> ResonanceReport:
-    """Generate a resonance report based on simulation outcomes."""
-    scores = []
-    for fl in fault_lines:
-        # Mock analysis logic for fault line interaction
-        scores.append(
-            ResonanceScore(
-                fault_line=fl,
-                intensity=metrics.get("intensity", 0.0),
-                alignment=metrics.get("alignment", 0.5),
-                reasoning=f"Interaction observed between {proposition} and {fl}."
-            )
-        )
+def calculate_resonance(timeline: list[dict]) -> ResonanceMetrics:
+    """Analyze the resonance of a simulation timeline.
     
-    return ResonanceReport(
-        proposition=proposition,
-        scores=scores,
-        overall_resonance=calculate_resonance(
-            metrics.get("support", 0.0),
-            metrics.get("opposition", 0.0),
-            metrics.get("volatility", 0.0)
-        )
-    )
+    The echo_factor measures how much the population sentiment 'tracks' 
+    the input message sentiment over time.
+    """
+    if not timeline or len(timeline) < 2:
+        # Default values for insufficient data
+        mean_s = statistics.mean([t.get("sentiment", 0.0) for t in timeline]) if timeline else 0.0
+        return {
+            "mean_sentiment": float(mean_s),
+            "volatility": 0.0,
+            "echo_factor": 0.0,
+            "stability_index": 1.0
+        }
+
+    sentiments = [t.get("sentiment", 0.0) for t in timeline]
+    supports = [t.get("support", 0.0) for t in timeline]
+    
+    mean_s = statistics.mean(sentiments)
+    volatility = statistics.stdev(sentiments)
+    
+    # Calculate correlation between message sentiment and support shift
+    # shifts[i] is the change in support after seeing sentiments[i]
+    shifts = [supports[i+1] - supports[i] for i in range(len(supports) - 1)]
+    relevant_sentiments = sentiments[:-1]
+    
+    # Simple correlation proxy: mean shift weighted by sentiment
+    # We don't need stdev of shifts for a simple weighted mean
+    if not shifts:
+        echo_factor = 0.0
+    else:
+        echo_factor = statistics.mean(s * sh for s, sh in zip(relevant_sentiments, shifts))
+        
+    stability_index = 1.0 / (1.0 + volatility)
+    
+    return {
+        "mean_sentiment": float(mean_s),
+        "volatility": float(volatility),
+        "echo_factor": float(echo_factor),
+        "stability_index": float(stability_index)
+    }

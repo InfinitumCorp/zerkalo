@@ -1,27 +1,40 @@
 import pytest
-from zerkalo.resonance import calculate_resonance, analyze_impact
+from zerkalo.resonance import calculate_resonance
 
-def test_calculate_resonance():
-    # High support, low volatility
-    assert calculate_resonance(0.8, 0.2, 0.1) == pytest.approx(0.54)
-    # High volatility dampens resonance
-    assert calculate_resonance(0.8, 0.2, 0.9) == pytest.approx(0.06)
+def test_resonance_basic_calculation():
+    timeline = [
+        {"round": 1, "sentiment": 0.5, "support": 0.4},
+        {"round": 2, "sentiment": 0.6, "support": 0.5},
+        {"round": 3, "sentiment": 0.7, "support": 0.7}
+    ]
+    metrics = calculate_resonance(timeline)
+    
+    assert metrics["mean_sentiment"] == pytest.approx(0.6)
+    assert metrics["echo_factor"] > 0
+    assert 0 <= metrics["stability_index"] <= 1
 
-def test_analyze_impact():
-    proposition = "Universal Basic Income"
-    fault_lines = ["Economic Inequality", "Government Trust"]
-    metrics = {
-        "support": 0.6,
-        "opposition": 0.3,
-        "volatility": 0.2,
-        "intensity": 0.7,
-        "alignment": 0.8
-    }
+def test_resonance_empty_input():
+    metrics = calculate_resonance([])
+    assert metrics["mean_sentiment"] == 0.0
+    assert metrics["echo_factor"] == 0.0
+    assert metrics["stability_index"] == 1.0
+
+def test_resonance_stability_inverse_volatility():
+    # Two points: one shift. stdev(sentiments) works, stdev(shifts) would fail.
+    stable = calculate_resonance([
+        {"sentiment": 0.1, "support": 0.5}, 
+        {"sentiment": 0.1, "support": 0.5}
+    ])
+    volatile = calculate_resonance([
+        {"sentiment": 0.9, "support": 0.5}, 
+        {"sentiment": -0.9, "support": 0.5}
+    ])
     
-    report = analyze_impact(proposition, fault_lines, metrics)
-    
-    assert report.proposition == proposition
-    assert len(report.scores) == 2
-    assert report.overall_resonance == pytest.approx(0.24)
-    assert report.scores[0].fault_line == "Economic Inequality"
-    assert report.scores[0].intensity == 0.7
+    assert stable["stability_index"] > volatile["stability_index"]
+    assert stable["volatility"] < volatile["volatility"]
+
+def test_resonance_single_point():
+    metrics = calculate_resonance([{"sentiment": 0.5, "support": 0.5}])
+    assert metrics["mean_sentiment"] == 0.5
+    assert metrics["volatility"] == 0.0
+    assert metrics["echo_factor"] == 0.0
