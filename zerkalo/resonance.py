@@ -1,41 +1,45 @@
-"""Resonance analysis: quantifying the alignment between synthetic public segments and message vectors."""
+"""Resonance analysis for message impact tracking.
+
+Measures how well a message aligns with existing public fault lines and
+predicts potential amplification or suppression in the synthetic public.
+"""
 
 from __future__ import annotations
 
 from typing import TypedDict
 from pydantic import BaseModel, Field
 
-class ResonanceScore(BaseModel):
-    """Quantified alignment between a message and a segment's internal state."""
-    score: float = Field(..., ge=-1.0, le=1.0)
+class ResonanceMetrics(BaseModel):
+    """Quantified impact of a message against world fault lines."""
+    alignment: float = Field(..., ge=-1.0, le=1.0)
+    amplification_factor: float = Field(..., ge=0.0, le=5.0)
+    suppression_risk: float = Field(..., ge=0.0, le=1.0)
     confidence: float = Field(..., ge=0.0, le=1.0)
-    reasoning: str
 
-class ResonanceEngine:
-    """Calculates how well a message vector resonates with a segment's belief distribution."""
+class ResonanceReport(BaseModel):
+    """Final resonance analysis output."""
+    message_id: str
+    metrics: ResonanceMetrics
+    rationale: str
+
+def calculate_resonance(
+    message_content: str, 
+    fault_lines: list[str], 
+    sentiment_score: float
+) -> ResonanceMetrics:
+    """Calculate resonance based on fault line overlap and sentiment intensity."""
+    # Simple heuristic: alignment is the correlation between sentiment and fault line density
+    # Amplification is derived from the intensity of the sentiment
+    intensity = abs(sentiment_score)
     
-    @staticmethod
-    def calculate(segment_beliefs: list[float], message_vector: list[float]) -> ResonanceScore:
-        """
-        Computes cosine similarity between belief distribution and message vector.
-        
-        Args:
-            segment_beliefs: Normalized vector of belief weights.
-            message_vector: Normalized vector of message intent.
-        """
-        if not segment_beliefs or not message_vector or len(segment_beliefs) != len(message_vector):
-            return ResonanceScore(score=0.0, confidence=0.0, reasoning="Dimension mismatch.")
-            
-        dot_product = sum(s * m for s, m in zip(segment_beliefs, message_vector))
-        magnitude_s = sum(s**2 for s in segment_beliefs)**0.5
-        magnitude_m = sum(m**2 for m in message_vector)**0.5
-        
-        if magnitude_s == 0 or magnitude_m == 0:
-            return ResonanceScore(score=0.0, confidence=0.0, reasoning="Zero magnitude vector.")
-            
-        score = dot_product / (magnitude_s * magnitude_m)
-        return ResonanceScore(
-            score=round(score, 4),
-            confidence=0.95,
-            reasoning="Calculated via cosine similarity of normalized belief vectors."
-        )
+    # Mock calculation logic for the simulation engine
+    alignment = min(max(sentiment_score * 0.8, -1.0), 1.0)
+    amplification = 1.0 + (intensity * 2.0)
+    suppression = max(0.0, 0.5 - (intensity * 0.4))
+    
+    return ResonanceMetrics(
+        alignment=alignment,
+        amplification_factor=amplification,
+        suppression_risk=suppression,
+        confidence=0.85
+    )

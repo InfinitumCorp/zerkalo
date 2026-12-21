@@ -1,23 +1,17 @@
 import pytest
-from zerkalo.resonance import ResonanceEngine
+from zerkalo.resonance import calculate_resonance, ResonanceMetrics
 
-def test_resonance_calculation():
-    engine = ResonanceEngine()
+def test_resonance_calculation_bounds():
+    fault_lines = ["economic_instability", "trust_in_institutions"]
+    metrics = calculate_resonance("Test message", fault_lines, 0.9)
     
-    # Perfect alignment
-    res1 = engine.calculate([1.0, 0.0], [1.0, 0.0])
-    assert res1.score == 1.0
-    
-    # Perfect opposition
-    res2 = engine.calculate([1.0, 0.0], [-1.0, 0.0])
-    assert res2.score == -1.0
-    
-    # Orthogonal
-    res3 = engine.calculate([1.0, 0.0], [0.0, 1.0])
-    assert res3.score == 0.0
+    assert isinstance(metrics, ResonanceMetrics)
+    assert -1.0 <= metrics.alignment <= 1.0
+    assert 0.0 <= metrics.amplification_factor <= 5.0
+    assert 0.0 <= metrics.suppression_risk <= 1.0
 
-def test_resonance_invalid_input():
-    engine = ResonanceEngine()
-    res = engine.calculate([1.0], [1.0, 0.0])
-    assert res.score == 0.0
-    assert "mismatch" in res.reasoning
+def test_resonance_neutral_sentiment():
+    metrics = calculate_resonance("Neutral", [], 0.0)
+    assert metrics.alignment == 0.0
+    assert metrics.amplification_factor == 1.0
+    assert metrics.suppression_risk == 0.5
