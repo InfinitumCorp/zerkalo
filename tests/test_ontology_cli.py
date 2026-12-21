@@ -48,3 +48,11 @@ def test_store_roundtrip_via_cli(capsys, tmp_path):
     store = str(tmp_path / "onto.json")
     code, cap = _run(capsys, "--store", store, "call", "ontology.describe")
     assert code == 0
+
+
+def test_readme_points_to_ontology_doc():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    assert "docs/ONTOLOGY.md" in (root / "README.md").read_text(encoding="utf-8")
+    assert (root / "docs" / "ONTOLOGY.md").is_file()
