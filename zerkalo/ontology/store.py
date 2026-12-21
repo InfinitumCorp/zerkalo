@@ -213,6 +213,8 @@ def loads_registry(text: str, registry: Optional[OntologyRegistry] = None) -> On
         versions = [h["schema_version"] for h in hist]
         if any(later <= earlier for earlier, later in zip(versions, versions[1:])):
             raise OntologyStoreError(f"Stored schema history for '{type_name}' must have strictly increasing schema_version.")
+        if versions and versions[-1] > registry.object_types[type_name].schema_version:
+            raise OntologyStoreError(f"Stored schema history for '{type_name}' is ahead of the registered schema v{registry.object_types[type_name].schema_version}.")
 
     registry.objects = objects
     registry.links = state["links"]

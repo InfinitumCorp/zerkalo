@@ -280,6 +280,7 @@ def test_valid_one_to_many_store_still_loads():
     ("schema_history", {"Run": [{"schema_version": True}]}),
     ("schema_history", {"Run": [{"schema_version": 2}, {"schema_version": 1}]}),
     ("schema_history", {"Run": [{"schema_version": 1}, {"schema_version": 1}]}),
+    ("schema_history", {"Run": [{"schema_version": 99}]}),
 ])
 def test_malformed_lineage_policies_history_raise_store_error(key, value):
     doc = json.loads(dump_registry(seed_zerkalo_ontology()))
