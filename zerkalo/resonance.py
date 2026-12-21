@@ -1,38 +1,44 @@
-"""Resonance analysis: measuring how well messages align with synthetic public sentiment."""
+"""Resonance analysis for Zerkalo simulations.
+
+Calculates the 'echo' factor of a proposition across synthetic segments,
+measuring how effectively a message propagates versus dissipating into noise.
+"""
 
 from __future__ import annotations
 
-from typing import TypedDict
-from pydantic import BaseModel
+from typing import Any
+from pydantic import BaseModel, Field
 
-class ResonanceScore(BaseModel):
-    """Quantifies the alignment between a message and a segment's core values."""
-    alignment: float  # -1.0 to 1.0
-    intensity: float  # 0.0 to 1.0
-    persistence: float  # 0.0 to 1.0
+class ResonanceMetrics(BaseModel):
+    """Quantified impact of a proposition across the simulation timeline."""
+    mean_amplitude: float = Field(..., ge=0.0, le=1.0)
+    persistence: float = Field(..., ge=0.0, le=1.0)
+    signal_noise_ratio: float = Field(..., ge=0.0)
+    is_resonant: bool
 
-class ResonanceReport(BaseModel):
-    """Aggregated resonance metrics for a simulation run."""
-    mean_alignment: float
-    peak_intensity: float
-    volatility: float
-
-def calculate_resonance(sentiment: float, message_vector: float) -> float:
-    """Calculate raw resonance as the product of sentiment alignment and intensity."""
-    return max(-1.0, min(1.0, sentiment * message_vector))
-
-def analyze_run_resonance(timeline: list[dict]) -> ResonanceReport:
-    """Analyze the resonance trajectory across simulation rounds."""
+def calculate_resonance(timeline: list[dict[str, Any]]) -> ResonanceMetrics:
+    """Analyze timeline data to determine if a proposition gained traction."""
     if not timeline:
-        return ResonanceReport(mean_alignment=0.0, peak_intensity=0.0, volatility=0.0)
+        return ResonanceMetrics(
+            mean_amplitude=0.0, persistence=0.0, signal_noise_ratio=0.0, is_resonant=False
+        )
+
+    supports = [t.get("support", 0.0) for t in timeline]
+    amplitudes = [abs(supports[i] - supports[i-1]) for i in range(1, len(supports))]
     
-    alignments = [t.get("resonance", 0.0) for t in timeline]
-    mean_alignment = sum(alignments) / len(alignments)
-    peak_intensity = max([abs(a) for a in alignments], default=0.0)
-    volatility = (max(alignments) - min(alignments)) / 2.0 if alignments else 0.0
+    mean_amp = sum(amplitudes) / len(amplitudes) if amplitudes else 0.0
     
-    return ResonanceReport(
-        mean_alignment=mean_alignment,
-        peak_intensity=peak_intensity,
-        volatility=volatility
+    # Persistence: how long support stays above initial state
+    initial = supports[0]
+    persisted = sum(1 for s in supports if s > initial) / len(supports)
+    
+    # SNR: variance of support vs variance of noise (approximated by round-to-round delta)
+    variance = (max(supports) - min(supports)) or 1.0
+    snr = variance / (mean_amp + 0.01)
+    
+    return ResonanceMetrics(
+        mean_amplitude=mean_amp,
+        persistence=persisted,
+        signal_noise_ratio=snr,
+        is_resonant=mean_amp > 0.05 and persisted > 0.3
     )

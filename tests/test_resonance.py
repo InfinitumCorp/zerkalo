@@ -1,25 +1,24 @@
 import pytest
-from zerkalo.resonance import calculate_resonance, analyze_run_resonance
+from zerkalo.resonance import calculate_resonance
 
-def test_calculate_resonance():
-    assert calculate_resonance(0.5, 0.5) == 0.25
-    assert calculate_resonance(-0.5, 0.5) == -0.25
-    assert calculate_resonance(1.0, 1.0) == 1.0
-    assert calculate_resonance(-1.0, 1.0) == -1.0
-
-def test_analyze_run_resonance():
+def test_resonance_calculation_basic():
     timeline = [
-        {"round": 1, "resonance": 0.2},
-        {"round": 2, "resonance": 0.4},
-        {"round": 3, "resonance": 0.3}
+        {"round": 0, "support": 0.5},
+        {"round": 1, "support": 0.55},
+        {"round": 2, "support": 0.6},
+        {"round": 3, "support": 0.58},
     ]
-    report = analyze_run_resonance(timeline)
-    assert report.mean_alignment == pytest.approx(0.3)
-    assert report.peak_intensity == 0.4
-    assert report.volatility == 0.1
+    metrics = calculate_resonance(timeline)
+    assert metrics.mean_amplitude > 0
+    assert isinstance(metrics.is_resonant, bool)
 
-def test_empty_timeline():
-    report = analyze_run_resonance([])
-    assert report.mean_alignment == 0.0
-    assert report.peak_intensity == 0.0
-    assert report.volatility == 0.0
+def test_resonance_empty_timeline():
+    metrics = calculate_resonance([])
+    assert metrics.mean_amplitude == 0.0
+    assert metrics.is_resonant is False
+
+def test_resonance_flat_line():
+    timeline = [{"round": i, "support": 0.5} for i in range(5)]
+    metrics = calculate_resonance(timeline)
+    assert metrics.mean_amplitude == 0.0
+    assert metrics.is_resonant is False
