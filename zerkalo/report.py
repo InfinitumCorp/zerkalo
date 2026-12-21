@@ -11,6 +11,7 @@ from . import inf5
 from .llm import LLM
 from .rundata import check_summary, check_timeline, read_json, write_artifact
 from .schemas import ForecastReport, scrub
+from .entropy import analyze_timeline_entropy, format_entropy_report
 
 SYSTEM = (
     "You are the lead analyst for Zerkalo, a public-opinion simulation engine. You turn simulation "
