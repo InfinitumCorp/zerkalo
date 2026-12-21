@@ -243,6 +243,12 @@ fallback draws from a per-(round, agent) RNG, so completion order never changes 
 labels must be unique (case-insensitive) and cannot be `baseline`. Segment shares are normalised so
 the population size is exact, and must not sum to zero.
 
+## Ontology (Databricks-style semantic layer)
+
+Zerkalo ships a governed ontology of its own domain: object types, typed links, governed metrics,
+lineage, policy-checked actions with dry-run and a hash-chained audit log, plus an MCP-style tool and
+loopback REST surface for AI agents. Try `zerkalo ontology tools`. See [docs/ONTOLOGY.md](docs/ONTOLOGY.md).
+
 ## Develop
 
 ```bash
