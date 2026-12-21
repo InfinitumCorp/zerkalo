@@ -1,38 +1,45 @@
-"""Step 3.5 — resonance analysis: measure how well messages align with synthetic public values."""
+"""Resonance analysis: measuring the amplification of signals across synthetic publics."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TypedDict
 from pydantic import BaseModel, Field
-from .schemas import _ModelOutput
 
-class ResonanceScore(_ModelOutput):
-    """Quantifies the alignment between a message and a persona's core values."""
-    alignment: float = Field(..., ge=-1.0, le=1.0)
-    intensity: float = Field(..., ge=0.0, le=1.0)
-    friction: float = Field(..., ge=0.0, le=1.0)
-    reasoning: str
+class ResonanceMetrics(BaseModel):
+    """Quantified impact of a message across the simulation timeline."""
+    amplitude: float = Field(..., ge=0.0, le=1.0)
+    persistence: float = Field(..., ge=0.0, le=1.0)
+    diffusion: float = Field(..., ge=0.0, le=1.0)
+    feedback_loop_index: float = Field(..., ge=0.0, le=1.0)
 
-def calculate_resonance(message: str, persona_profile: dict[str, Any]) -> ResonanceScore:
+def calculate_resonance(timeline: list[dict]) -> ResonanceMetrics:
     """
-    Calculates resonance metrics based on persona value vectors.
-    In a production simulation, this would be backed by an LLM call.
-    Here, we provide the deterministic heuristic engine for the simulation.
+    Analyzes the timeline to determine how effectively a message resonated.
+    Amplitude: Peak support delta.
+    Persistence: Duration of support above baseline.
+    Diffusion: Rate of change in support across rounds.
+    Feedback: Variance in support stability.
     """
-    values = persona_profile.get("values", {})
-    keywords = message.lower().split()
+    if not timeline:
+        return ResonanceMetrics(amplitude=0, persistence=0, diffusion=0, feedback_loop_index=0)
+
+    supports = [t.get("support", 0.0) for t in timeline]
+    peak = max(supports)
+    baseline = supports[0]
     
-    # Heuristic alignment: count positive/negative keyword matches
-    pos_score = sum(1 for k in keywords if k in values.get("positive", []))
-    neg_score = sum(1 for k in keywords if k in values.get("negative", []))
+    amplitude = max(0.0, peak - baseline)
+    persistence = sum(1 for s in supports if s >= (baseline + amplitude * 0.5)) / len(supports)
     
-    alignment = max(-1.0, min(1.0, (pos_score - neg_score) / (len(keywords) + 1)))
-    intensity = min(1.0, len(keywords) / 20.0)
-    friction = max(0.0, min(1.0, neg_score / (len(keywords) + 1) * 2))
+    diffs = [abs(supports[i] - supports[i-1]) for i in range(1, len(supports))]
+    diffusion = sum(diffs) / len(diffs) if diffs else 0.0
     
-    return ResonanceScore(
-        alignment=alignment,
-        intensity=intensity,
-        friction=friction,
-        reasoning=f"Alignment derived from {pos_score} positive and {neg_score} negative keyword matches."
+    # Feedback loop index: inverse of variance in support changes
+    variance = sum((d - diffusion) ** 2 for d in diffs) / len(diffs) if len(diffs) > 1 else 1.0
+    feedback = 1.0 / (1.0 + variance)
+    
+    return ResonanceMetrics(
+        amplitude=float(min(1.0, amplitude)),
+        persistence=float(persistence),
+        diffusion=float(min(1.0, diffusion)),
+        feedback_loop_index=float(feedback)
     )
