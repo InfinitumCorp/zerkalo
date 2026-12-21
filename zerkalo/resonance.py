@@ -1,43 +1,41 @@
-"""Quantify the alignment between message vectors and public segment sentiment."""
+"""Resonance analysis: quantifying the alignment between synthetic public segments and message vectors."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TypedDict
 from pydantic import BaseModel, Field
 
 class ResonanceScore(BaseModel):
-    """Calculated alignment score between a message and a segment."""
-    segment_id: str
-    alignment: float = Field(..., ge=-1.0, le=1.0)
+    """Quantified alignment between a message and a segment's internal state."""
+    score: float = Field(..., ge=-1.0, le=1.0)
     confidence: float = Field(..., ge=0.0, le=1.0)
     reasoning: str
 
-def calculate_resonance(message_sentiment: float, segment_bias: float, volatility: float) -> float:
-    """
-    Calculate resonance as the inverse of the distance between message and segment,
-    adjusted by segment volatility.
+class ResonanceEngine:
+    """Calculates how well a message vector resonates with a segment's belief distribution."""
     
-    Resonance = 1 - |message - bias| * (1 + volatility)
-    Clamped to [-1.0, 1.0].
-    """
-    diff = abs(message_sentiment - segment_bias)
-    score = 1.0 - (diff * (1.0 + volatility))
-    return max(-1.0, min(1.0, score))
-
-def analyze_resonance(message_data: dict[str, float], segments: list[dict[str, Any]]) -> list[ResonanceScore]:
-    """Map message sentiment across all segments."""
-    results = []
-    msg_val = message_data.get("sentiment", 0.0)
-    
-    for seg in segments:
-        bias = seg.get("bias", 0.0)
-        vol = seg.get("volatility", 0.1)
-        score = calculate_resonance(msg_val, bias, vol)
+    @staticmethod
+    def calculate(segment_beliefs: list[float], message_vector: list[float]) -> ResonanceScore:
+        """
+        Computes cosine similarity between belief distribution and message vector.
         
-        results.append(ResonanceScore(
-            segment_id=str(seg.get("id", "unknown")),
-            alignment=score,
-            confidence=1.0 - vol,
-            reasoning=f"Message {msg_val:.2f} vs Segment {bias:.2f} with {vol:.2f} volatility."
-        ))
-    return results
+        Args:
+            segment_beliefs: Normalized vector of belief weights.
+            message_vector: Normalized vector of message intent.
+        """
+        if not segment_beliefs or not message_vector or len(segment_beliefs) != len(message_vector):
+            return ResonanceScore(score=0.0, confidence=0.0, reasoning="Dimension mismatch.")
+            
+        dot_product = sum(s * m for s, m in zip(segment_beliefs, message_vector))
+        magnitude_s = sum(s**2 for s in segment_beliefs)**0.5
+        magnitude_m = sum(m**2 for m in message_vector)**0.5
+        
+        if magnitude_s == 0 or magnitude_m == 0:
+            return ResonanceScore(score=0.0, confidence=0.0, reasoning="Zero magnitude vector.")
+            
+        score = dot_product / (magnitude_s * magnitude_m)
+        return ResonanceScore(
+            score=round(score, 4),
+            confidence=0.95,
+            reasoning="Calculated via cosine similarity of normalized belief vectors."
+        )
