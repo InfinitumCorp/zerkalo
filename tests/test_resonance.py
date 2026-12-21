@@ -1,29 +1,30 @@
 import pytest
-from zerkalo.resonance import ResonanceEngine
+from zerkalo.resonance import calculate_resonance, ResonanceMetric
 
 def test_resonance_calculation():
-    world = {
-        "segments": {
-            "s1": {"profile": {"trust": 0.8, "urgency": -0.2}},
-            "s2": {"profile": {"trust": -0.5, "urgency": 0.9}}
-        }
-    }
-    engine = ResonanceEngine(world)
-    message = {"trust": 1.0, "urgency": 0.5}
+    history = [
+        {"message_id": "m1", "impact": 0.8},
+        {"message_id": "m1", "impact": 0.6},
+        {"message_id": "m2", "impact": 0.2},
+    ]
     
-    scores = engine.calculate(message)
-    assert len(scores) == 2
+    results = calculate_resonance(history)
+    assert len(results) == 2
     
-    # s1: ((1.0 * 0.8 * 1.0) + (0.5 * -0.2 * 0.5)) / (1.0 + 0.5)
-    # (0.8 - 0.05) / 1.5 = 0.75 / 1.5 = 0.5
-    assert scores[0].alignment == 0.5
+    m1 = next(r for r in results if r.message_id == "m1")
+    assert m1.amplification == 0.7
+    assert m1.persistence > 0
     
-    # s2: ((1.0 * -0.5 * 1.0) + (0.5 * 0.9 * 0.5)) / (1.0 + 0.5)
-    # (-0.5 + 0.225) / 1.5 = -0.275 / 1.5 = -0.18333...
-    assert -0.19 < scores[1].alignment < -0.18
+    m2 = next(r for r in results if r.message_id == "m2")
+    assert m2.amplification == 0.2
 
-def test_resonance_empty_profile():
-    world = {"segments": {"s1": {"profile": {}}}}
-    engine = ResonanceEngine(world)
-    scores = engine.calculate({"trust": 1.0})
-    assert scores[0].alignment == 0.0
+def test_empty_history():
+    assert calculate_resonance([]) == []
+
+def test_decay_logic():
+    history = [
+        {"message_id": "m1", "impact": 1.0},
+        {"message_id": "m1", "impact": 0.5},
+    ]
+    results = calculate_resonance(history)
+    assert results[0].decay_rate > 0

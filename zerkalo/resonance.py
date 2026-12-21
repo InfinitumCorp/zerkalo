@@ -1,47 +1,54 @@
-"""Resonance engine: measures the alignment between message vectors and audience segments."""
+"""Resonance analysis: quantifying the persistence and amplification of messages.
+
+This module tracks how specific message vectors propagate through the synthetic
+public, measuring the 'echo' effect across simulation rounds.
+"""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TypedDict
 from pydantic import BaseModel, Field
 
-class ResonanceScore(BaseModel):
-    """Alignment score between a message and a segment."""
-    segment_id: str
-    alignment: float = Field(..., ge=-1.0, le=1.0)
-    confidence: float = Field(..., ge=0.0, le=1.0)
-    reasoning: str
+class ResonanceMetric(BaseModel):
+    """Quantifies the impact of a message vector over time."""
+    message_id: str
+    persistence: float = Field(..., ge=0.0, le=1.0)
+    amplification: float = Field(..., ge=0.0)
+    decay_rate: float = Field(..., ge=0.0, le=1.0)
 
-class ResonanceEngine:
-    """Calculates how well a message resonates with specific world segments."""
-    
-    def __init__(self, world_data: dict[str, Any]):
-        self.world = world_data
-        self.segments = world_data.get("segments", {})
+class ResonanceReport(BaseModel):
+    """Aggregated resonance data for a simulation run."""
+    run_id: str
+    metrics: list[ResonanceMetric]
 
-    def calculate(self, message_vector: dict[str, float]) -> list[ResonanceScore]:
-        """
-        Computes resonance scores using weighted average of dimension alignment.
-        """
-        results = []
-        for sid, segment in self.segments.items():
-            profile = segment.get("profile", {})
-            weighted_sum = 0.0
-            total_weight = 0.0
+def calculate_resonance(history: list[dict]) -> list[ResonanceMetric]:
+    """Calculate resonance metrics based on message propagation history."""
+    if not history:
+        return []
+
+    # Group by message_id
+    messages: dict[str, list[float]] = {}
+    for entry in history:
+        mid = entry.get("message_id", "unknown")
+        impact = entry.get("impact", 0.0)
+        if mid not in messages:
+            messages[mid] = []
+        messages[mid].append(impact)
+
+    results = []
+    for mid, impacts in messages.items():
+        n = len(impacts)
+        if n == 0:
+            continue
             
-            for dim, intensity in message_vector.items():
-                if dim in profile:
-                    # Weight is the absolute intensity of the message dimension
-                    weight = abs(intensity)
-                    # Contribution is the product of intensities
-                    weighted_sum += (intensity * profile[dim]) * weight
-                    total_weight += weight
-            
-            final_score = weighted_sum / total_weight if total_weight > 0 else 0.0
-            results.append(ResonanceScore(
-                segment_id=sid,
-                alignment=max(-1.0, min(1.0, final_score)),
-                confidence=0.85,
-                reasoning=f"Calculated against {len(profile)} dimensions."
-            ))
-        return results
+        persistence = min(1.0, n / 10.0)  # Normalized over 10 rounds
+        amplification = sum(impacts) / n if n > 0 else 0.0
+        decay = 1.0 - (impacts[-1] / max(impacts) if max(impacts) > 0 else 1.0)
+        
+        results.append(ResonanceMetric(
+            message_id=mid,
+            persistence=persistence,
+            amplification=amplification,
+            decay_rate=decay
+        ))
+    return results
