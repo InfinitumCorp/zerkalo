@@ -1,44 +1,58 @@
-"""Resonance analysis for Zerkalo simulations.
+"""Resonance analysis: quantifying the persistence and amplification of messages.
 
-Calculates the 'echo' factor of a proposition across synthetic segments,
-measuring how effectively a message propagates versus dissipating into noise.
+This module tracks how specific message vectors propagate through the synthetic
+public, measuring the 'echo' effect across simulation rounds.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TypedDict
 from pydantic import BaseModel, Field
 
-class ResonanceMetrics(BaseModel):
-    """Quantified impact of a proposition across the simulation timeline."""
-    mean_amplitude: float = Field(..., ge=0.0, le=1.0)
-    persistence: float = Field(..., ge=0.0, le=1.0)
-    signal_noise_ratio: float = Field(..., ge=0.0)
-    is_resonant: bool
+class ResonanceMetric(BaseModel):
+    """Quantifies the persistence of a message vector."""
+    message_id: str
+    amplification_factor: float = Field(..., ge=0.0)
+    decay_rate: float = Field(..., ge=0.0, le=1.0)
+    persistence_score: float = Field(..., ge=0.0, le=1.0)
 
-def calculate_resonance(timeline: list[dict[str, Any]]) -> ResonanceMetrics:
-    """Analyze timeline data to determine if a proposition gained traction."""
+class ResonanceReport(BaseModel):
+    """Aggregated resonance data for a simulation run."""
+    run_id: str
+    metrics: list[ResonanceMetric]
+
+def calculate_resonance(timeline: list[dict]) -> ResonanceReport:
+    """Analyze message propagation across simulation rounds."""
     if not timeline:
-        return ResonanceMetrics(
-            mean_amplitude=0.0, persistence=0.0, signal_noise_ratio=0.0, is_resonant=False
-        )
+        return ResonanceReport(run_id="unknown", metrics=[])
 
-    supports = [t.get("support", 0.0) for t in timeline]
-    amplitudes = [abs(supports[i] - supports[i-1]) for i in range(1, len(supports))]
-    
-    mean_amp = sum(amplitudes) / len(amplitudes) if amplitudes else 0.0
-    
-    # Persistence: how long support stays above initial state
-    initial = supports[0]
-    persisted = sum(1 for s in supports if s > initial) / len(supports)
-    
-    # SNR: variance of support vs variance of noise (approximated by round-to-round delta)
-    variance = (max(supports) - min(supports)) or 1.0
-    snr = variance / (mean_amp + 0.01)
-    
-    return ResonanceMetrics(
-        mean_amplitude=mean_amp,
-        persistence=persisted,
-        signal_noise_ratio=snr,
-        is_resonant=mean_amp > 0.05 and persisted > 0.3
-    )
+    # Extract unique messages and their support delta per round
+    message_impacts: dict[str, list[float]] = {}
+    for entry in timeline:
+        msgs = entry.get("messages", [])
+        for msg in msgs:
+            mid = msg.get("id", "unknown")
+            impact = msg.get("impact", 0.0)
+            if mid not in message_impacts:
+                message_impacts[mid] = []
+            message_impacts[mid].append(impact)
+
+    metrics = []
+    for mid, impacts in message_impacts.items():
+        if not impacts:
+            continue
+        
+        avg_impact = sum(impacts) / len(impacts)
+        # Persistence: how often the message reappears
+        persistence = len(impacts) / len(timeline)
+        # Decay: simple linear slope of impact over time
+        decay = 1.0 - (impacts[-1] / max(impacts) if max(impacts) > 0 else 1.0)
+        
+        metrics.append(ResonanceMetric(
+            message_id=mid,
+            amplification_factor=avg_impact,
+            decay_rate=decay,
+            persistence_score=persistence
+        ))
+
+    return ResonanceReport(run_id="current", metrics=metrics)
