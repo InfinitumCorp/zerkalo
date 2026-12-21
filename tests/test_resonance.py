@@ -2,21 +2,25 @@ import pytest
 from zerkalo.resonance import calculate_resonance
 
 def test_resonance_calculation():
-    # Perfect alignment
-    msg = [1.0, 0.0]
-    public = [[1.0, 0.0], [1.0, 0.0]]
-    res = calculate_resonance(msg, public)
-    assert res.alignment_score == 1.0
-    assert res.volatility_index == 0.0
+    runs = [
+        {"themes": ["polarization", "economic_anxiety"]},
+        {"themes": ["polarization", "media_distrust"]},
+        {"themes": ["polarization", "economic_anxiety"]}
+    ]
     
-    # Mixed alignment
-    msg = [1.0, 0.0]
-    public = [[1.0, 0.0], [-1.0, 0.0]]
-    res = calculate_resonance(msg, public)
-    assert res.alignment_score == 0.0
-    assert res.volatility_index > 0.0
+    report = calculate_resonance(runs)
     
-    # Empty input
-    res = calculate_resonance([1.0], [])
-    assert res.alignment_score == 0.0
-    assert res.confidence == 0.0
+    # polarization appears in 3/3 runs
+    polarization = next(s for s in report.signals if s.pattern_id == "polarization")
+    assert polarization.consistency == 1.0
+    
+    # economic_anxiety appears in 2/3 runs
+    econ = next(s for s in report.signals if s.pattern_id == "economic_anxiety")
+    assert econ.consistency > 0.6
+    
+    assert len(report.signals) >= 2
+
+def test_empty_resonance():
+    report = calculate_resonance([])
+    assert report.confidence_score == 0.0
+    assert len(report.signals) == 0
