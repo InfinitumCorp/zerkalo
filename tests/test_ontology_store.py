@@ -266,6 +266,9 @@ def test_valid_one_to_many_store_still_loads():
 @pytest.mark.parametrize("key,value", [
     ("lineage", [{"upstream": 1, "downstream": "b", "type": "x"}]),
     ("lineage", [{"downstream": "b"}]),
+    ("lineage", [{"upstream": "a", "downstream": "b"}]),
+    ("lineage", [{"upstream": "a", "downstream": "b", "type": 1}]),
+    ("lineage", [{"upstream": "a", "downstream": "b", "type": "x"}] * 2),
     ("column_policies", {"Nope": {}}),
     ("column_policies", {"Run": {"no_such_prop": {"read": None, "write": None}}}),
     ("column_policies", {"Run": "x"}),

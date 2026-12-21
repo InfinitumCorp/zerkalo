@@ -191,6 +191,10 @@ def loads_registry(text: str, registry: Optional[OntologyRegistry] = None) -> On
     for i, edge in enumerate(state["lineage"]):
         if not all(isinstance(edge.get(k), str) for k in ("upstream", "downstream")):
             raise OntologyStoreError(f"Stored lineage edge {i} needs string 'upstream' and 'downstream'.")
+        if not isinstance(edge.get("type"), str):
+            raise OntologyStoreError(f"Stored lineage edge {i} needs a string 'type'.")
+        if edge in state["lineage"][:i]:
+            raise OntologyStoreError(f"Stored lineage edge {i} duplicates an earlier edge.")
     for type_name, props in state["column_policies"].items():
         if type_name not in registry.object_types or not isinstance(props, dict):
             raise OntologyStoreError(f"Stored column policies for '{type_name}' are malformed or for an unregistered type.")
