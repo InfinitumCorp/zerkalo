@@ -428,3 +428,15 @@ def test_lineage_graph_export_and_timestamps():
     assert kinds == {"file:a.json#x": "source_field", "Run.x": "field", "Run": "object"}
     import json
     json.dumps(out)
+
+
+def test_deprecated_type_is_flagged_in_describe_and_blocks_writes(api):
+    from zerkalo.ontology.core import ObjectType, SchemaValidationError
+    ot = api.registry.object_types["Device"]
+    api.registry.register_object_type(ObjectType(
+        ot.name, ot.primary_key, dict(ot.properties), deprecated=True))
+    res = _ok(api.call_tool("ontology.describe", {}, GUEST))
+    assert res["object_types"]["Device"]["deprecated"] is True
+    assert res["object_types"]["Run"]["deprecated"] is False
+    with pytest.raises(SchemaValidationError, match="deprecated"):
+        api.registry.put_object("Device", {ot.primary_key: "d-new"})
