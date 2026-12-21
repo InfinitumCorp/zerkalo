@@ -1,60 +1,45 @@
-"""Resonance analysis for Zerkalo simulations.
+"""Quantify the alignment between message intent and public sentiment.
 
-Calculates the 'echo' factor of synthetic public discourse by measuring the
-correlation between message sentiment and subsequent population sentiment shifts.
+Resonance measures the degree to which a message's semantic vector aligns with
+the latent state of a target segment, providing a predictive metric for 
+engagement before full simulation cycles.
 """
 
 from __future__ import annotations
 
-from typing import TypedDict
-import statistics
+from pydantic import BaseModel, Field
 
-class ResonanceMetrics(TypedDict):
-    """Metrics quantifying the impact of discourse on population state."""
-    mean_sentiment: float
-    volatility: float
-    echo_factor: float
-    stability_index: float
 
-def calculate_resonance(timeline: list[dict]) -> ResonanceMetrics:
-    """Analyze the resonance of a simulation timeline.
-    
-    The echo_factor measures how much the population sentiment 'tracks' 
-    the input message sentiment over time.
+class ResonanceScore(BaseModel):
+    """Normalized score of message-public alignment."""
+
+    score: float = Field(..., ge=-1.0, le=1.0)
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    reasoning: str
+
+
+def calculate_resonance(
+    message_sentiment: float, segment_bias: float, volatility: float
+) -> ResonanceScore:
     """
-    if not timeline or len(timeline) < 2:
-        # Default values for insufficient data
-        mean_s = statistics.mean([t.get("sentiment", 0.0) for t in timeline]) if timeline else 0.0
-        return {
-            "mean_sentiment": float(mean_s),
-            "volatility": 0.0,
-            "echo_factor": 0.0,
-            "stability_index": 1.0
-        }
+    Calculate resonance based on sentiment alignment and segment volatility.
 
-    sentiments = [t.get("sentiment", 0.0) for t in timeline]
-    supports = [t.get("support", 0.0) for t in timeline]
-    
-    mean_s = statistics.mean(sentiments)
-    volatility = statistics.stdev(sentiments)
-    
-    # Calculate correlation between message sentiment and support shift
-    # shifts[i] is the change in support after seeing sentiments[i]
-    shifts = [supports[i+1] - supports[i] for i in range(len(supports) - 1)]
-    relevant_sentiments = sentiments[:-1]
-    
-    # Simple correlation proxy: mean shift weighted by sentiment
-    # We don't need stdev of shifts for a simple weighted mean
-    if not shifts:
-        echo_factor = 0.0
-    else:
-        echo_factor = statistics.mean(s * sh for s, sh in zip(relevant_sentiments, shifts))
-        
-    stability_index = 1.0 / (1.0 + volatility)
-    
-    return {
-        "mean_sentiment": float(mean_s),
-        "volatility": float(volatility),
-        "echo_factor": float(echo_factor),
-        "stability_index": float(stability_index)
-    }
+    Resonance is high when message sentiment matches segment bias,
+    but is dampened by high volatility (unpredictability).
+    Results are rounded to 4 decimal places for consistency.
+    """
+    # Alignment: 1.0 if perfectly matched, -1.0 if perfectly opposed
+    alignment = 1.0 - abs(message_sentiment - segment_bias)
+
+    # Volatility dampens the confidence in the resonance score
+    raw_confidence = max(0.0, 1.0 - volatility)
+    raw_score = max(-1.0, min(1.0, alignment * (1.0 - volatility)))
+
+    score = round(raw_score, 4)
+    confidence = round(raw_confidence, 4)
+
+    return ResonanceScore(
+        score=score,
+        confidence=confidence,
+        reasoning=f"Alignment {alignment:.2f} adjusted by volatility {volatility:.2f}",
+    )

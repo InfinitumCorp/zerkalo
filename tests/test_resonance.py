@@ -1,40 +1,34 @@
 import pytest
 from zerkalo.resonance import calculate_resonance
 
-def test_resonance_basic_calculation():
-    timeline = [
-        {"round": 1, "sentiment": 0.5, "support": 0.4},
-        {"round": 2, "sentiment": 0.6, "support": 0.5},
-        {"round": 3, "sentiment": 0.7, "support": 0.7}
-    ]
-    metrics = calculate_resonance(timeline)
-    
-    assert metrics["mean_sentiment"] == pytest.approx(0.6)
-    assert metrics["echo_factor"] > 0
-    assert 0 <= metrics["stability_index"] <= 1
 
-def test_resonance_empty_input():
-    metrics = calculate_resonance([])
-    assert metrics["mean_sentiment"] == 0.0
-    assert metrics["echo_factor"] == 0.0
-    assert metrics["stability_index"] == 1.0
+def test_resonance_perfect_alignment():
+    """Test that identical sentiment and zero volatility yields max resonance."""
+    res = calculate_resonance(0.8, 0.8, 0.0)
+    assert res.score == 1.0
+    assert res.confidence == 1.0
 
-def test_resonance_stability_inverse_volatility():
-    # Two points: one shift. stdev(sentiments) works, stdev(shifts) would fail.
-    stable = calculate_resonance([
-        {"sentiment": 0.1, "support": 0.5}, 
-        {"sentiment": 0.1, "support": 0.5}
-    ])
-    volatile = calculate_resonance([
-        {"sentiment": 0.9, "support": 0.5}, 
-        {"sentiment": -0.9, "support": 0.5}
-    ])
-    
-    assert stable["stability_index"] > volatile["stability_index"]
-    assert stable["volatility"] < volatile["volatility"]
 
-def test_resonance_single_point():
-    metrics = calculate_resonance([{"sentiment": 0.5, "support": 0.5}])
-    assert metrics["mean_sentiment"] == 0.5
-    assert metrics["volatility"] == 0.0
-    assert metrics["echo_factor"] == 0.0
+def test_resonance_total_opposition():
+    """Test that opposing sentiments yield negative resonance."""
+    # Alignment = 1.0 - abs(-0.8 - 0.8) = 1.0 - 1.6 = -0.6
+    res = calculate_resonance(-0.8, 0.8, 0.0)
+    assert res.score == pytest.approx(-0.6)
+    assert res.confidence == 1.0
+
+
+def test_resonance_volatility_dampening():
+    """Test that volatility reduces both confidence and the magnitude of the score."""
+    # Alignment = 1.0 - abs(0.5 - 0.5) = 1.0
+    # Score = 1.0 * (1.0 - 0.8) = 0.2
+    res = calculate_resonance(0.5, 0.5, 0.8)
+    assert res.confidence == pytest.approx(0.2)
+    assert res.score == pytest.approx(0.2)
+
+
+def test_resonance_clamping():
+    """Test that extreme values are clamped correctly within Pydantic bounds."""
+    # Extreme misalignment: 1.0 - abs(1.0 - (-1.0)) = 1.0 - 2.0 = -1.0
+    res = calculate_resonance(1.0, -1.0, 0.0)
+    assert res.score == -1.0
+    assert res.confidence == 1.0
