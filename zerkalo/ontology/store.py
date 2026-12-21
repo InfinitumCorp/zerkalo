@@ -162,12 +162,14 @@ def loads_registry(text: str, registry: Optional[OntologyRegistry] = None) -> On
     probe.audit_log = state["audit_log"] if isinstance(state["audit_log"], list) else None
     if probe.audit_log is None:
         raise OntologyStoreError("Store 'audit_log' must be a list.")
+    if not all(isinstance(e, dict) for e in probe.audit_log):
+        raise OntologyStoreError("Store 'audit_log' entries must be objects.")
     bad = probe.verify_audit_chain()
     if bad is not None:
         raise OntologyStoreError(f"Store audit log entry {bad} breaks the hash chain.")
 
     objects = _validate_stored(registry, state)
-    if not isinstance(state["lineage"], list) or not isinstance(state["schema_history"], dict) \
+    if not isinstance(state["lineage"], list) or not all(isinstance(e, dict) for e in state["lineage"]) or not isinstance(state["schema_history"], dict) \
             or not isinstance(state["column_policies"], dict):
         raise OntologyStoreError("Store lineage/schema_history/column_policies have the wrong shape.")
 

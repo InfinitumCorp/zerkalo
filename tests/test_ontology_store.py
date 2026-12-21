@@ -213,3 +213,11 @@ def test_open_registry_wraps_unreadable_store(tmp_path):
     p.write_bytes(b"\xff\xfe\x00 not json")
     with pytest.raises(OntologyStoreError):
         open_registry(p)
+
+
+@pytest.mark.parametrize("key,value", [("audit_log", [1]), ("audit_log", ["x"]), ("lineage", [1]), ("lineage", ["a"])])
+def test_non_object_audit_or_lineage_entries_raise_store_error(key, value):
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    doc["state"][key] = value
+    with pytest.raises(OntologyStoreError):
+        loads_registry(_resealed(doc))
