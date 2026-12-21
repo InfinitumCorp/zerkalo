@@ -218,6 +218,12 @@ def loads_registry(text: str, registry: Optional[OntologyRegistry] = None) -> On
         if versions and versions[-1] > registry.object_types[type_name].schema_version:
             raise OntologyStoreError(f"Stored schema history for '{type_name}' is ahead of the registered schema v{registry.object_types[type_name].schema_version}.")
 
+        current = registry.object_types[type_name]
+        for h in hist:
+            if h["schema_version"] == current.schema_version and \
+                    {k: v for k, v in h.items() if k != "schema_version"} != json.loads(json.dumps(current.schema())):
+                raise OntologyStoreError(f"Stored schema history for '{type_name}' disagrees with the registered schema v{current.schema_version}.")
+
     registry.objects = objects
     registry.links = state["links"]
     registry.lineage.edges = state["lineage"]

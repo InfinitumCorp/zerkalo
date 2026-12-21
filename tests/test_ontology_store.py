@@ -263,6 +263,14 @@ def test_valid_one_to_many_store_still_loads():
     assert len(loaded.links) == 2
 
 
+def test_schema_history_disagreeing_with_registered_schema_raises():
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    entry = doc["state"]["schema_history"]["Run"][-1]
+    entry["properties"] = {**entry["properties"], "tampered": "string"}
+    with pytest.raises(OntologyStoreError):
+        loads_registry(_resealed(doc))
+
+
 @pytest.mark.parametrize("key,value", [
     ("lineage", [{"upstream": 1, "downstream": "b", "type": "x"}]),
     ("lineage", [{"downstream": "b"}]),
