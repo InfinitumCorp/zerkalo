@@ -1,0 +1,50 @@
+import json
+
+from zerkalo.cli import main
+
+
+def _run(capsys, *argv):
+    code = main(["ontology", *argv])
+    return code, capsys.readouterr()
+
+
+def test_tools_lists_descriptors(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    names = {t["name"] for t in json.loads(cap.out)["tools"]}
+    assert {"ontology.describe", "ontology.action", "ontology.audit"} <= names
+
+
+def test_call_describe(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe")
+    assert code == 0
+    assert json.loads(cap.out)["ok"] is True
+
+
+def test_call_unknown_tool_exits_1(capsys):
+    code, cap = _run(capsys, "call", "ontology.nope")
+    assert code == 1
+    assert json.loads(cap.out)["error"]["code"] == "unknown_tool"
+
+
+def test_bad_args_json_exits_2(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe", "--args", "{nope")
+    assert code == 2
+    assert "JSON" in cap.err
+    code, cap = _run(capsys, "call", "ontology.describe", "--args", "[1]")
+    assert code == 2
+
+
+def test_default_role_cannot_read_audit_but_admin_can(capsys):
+    code, cap = _run(capsys, "call", "ontology.audit")
+    assert code == 1
+    assert json.loads(cap.out)["error"]["code"] == "policy_denied"
+    code, cap = _run(capsys, "--role", "admin", "call", "ontology.audit")
+    assert code == 0
+    assert json.loads(cap.out)["result"]["chain_intact"] is True
+
+
+def test_store_roundtrip_via_cli(capsys, tmp_path):
+    store = str(tmp_path / "onto.json")
+    code, cap = _run(capsys, "--store", store, "call", "ontology.describe")
+    assert code == 0
