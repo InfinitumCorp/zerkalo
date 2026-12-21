@@ -122,8 +122,14 @@ def _validate_stored(registry: OntologyRegistry, state: Dict[str, Any]) -> Dict[
 
     if not isinstance(state["links"], list):
         raise OntologyStoreError("Store 'links' must be a list.")
+    seen_links = set()
+    targets_used: set = set()
+    sources_used: set = set()
     for i, link in enumerate(state["links"]):
         if not isinstance(link, dict) or set(link) != {"link_type", "source", "target"}:
+            raise OntologyStoreError(f"Stored link {i} is malformed.")
+        if not isinstance(link["link_type"], str) or not all(
+                isinstance(link[k], (str, int)) and not isinstance(link[k], bool) for k in ("source", "target")):
             raise OntologyStoreError(f"Stored link {i} is malformed.")
         lt = registry.link_types.get(link["link_type"])
         if lt is None:
@@ -132,6 +138,19 @@ def _validate_stored(registry: OntologyRegistry, state: Dict[str, Any]) -> Dict[
             raise OntologyStoreError(f"Stored link {i} ({lt.name}) points from missing {lt.source_type} {link['source']!r}.")
         if link["target"] not in objects.get(lt.target_type, {}):
             raise OntologyStoreError(f"Stored link {i} ({lt.name}) points to missing {lt.target_type} {link['target']!r}.")
+        ident = (lt.name, link["source"], link["target"])
+        if ident in seen_links:
+            raise OntologyStoreError(f"Stored link {i} ({lt.name}) duplicates an earlier link.")
+        seen_links.add(ident)
+        # Same rules put_link enforces on write: a stored file must not smuggle past them.
+        if lt.cardinality in ("one-to-one", "one-to-many"):
+            if (lt.name, link["target"]) in targets_used:
+                raise OntologyStoreError(f"Stored link {i} breaks {lt.cardinality} link '{lt.name}': {lt.target_type} {link['target']!r} has two sources.")
+            targets_used.add((lt.name, link["target"]))
+        if lt.cardinality in ("one-to-one", "many-to-one"):
+            if (lt.name, link["source"]) in sources_used:
+                raise OntologyStoreError(f"Stored link {i} breaks {lt.cardinality} link '{lt.name}': {lt.source_type} {link['source']!r} has two targets.")
+            sources_used.add((lt.name, link["source"]))
     return objects
 
 
@@ -147,7 +166,7 @@ def loads_registry(text: str, registry: Optional[OntologyRegistry] = None) -> On
         raise OntologyStoreError(f"Store is not valid JSON: {exc}") from exc
     if not isinstance(doc, dict) or doc.get("format") != STORE_FORMAT:
         raise OntologyStoreError("Not a Zerkalo ontology store.")
-    if doc.get("version") != STORE_VERSION:
+    if doc.get("version") != STORE_VERSION or isinstance(doc.get("version"), bool):
         raise OntologyStoreError(f"Unsupported store version {doc.get('version')!r} (expected {STORE_VERSION}).")
     state = doc.get("state")
     if not isinstance(state, dict) or any(k not in state for k in _STATE_KEYS):
@@ -159,14 +178,51 @@ def loads_registry(text: str, registry: Optional[OntologyRegistry] = None) -> On
     probe.audit_log = state["audit_log"] if isinstance(state["audit_log"], list) else None
     if probe.audit_log is None:
         raise OntologyStoreError("Store 'audit_log' must be a list.")
+    if not all(isinstance(e, dict) for e in probe.audit_log):
+        raise OntologyStoreError("Store 'audit_log' entries must be objects.")
     bad = probe.verify_audit_chain()
     if bad is not None:
         raise OntologyStoreError(f"Store audit log entry {bad} breaks the hash chain.")
 
     objects = _validate_stored(registry, state)
-    if not isinstance(state["lineage"], list) or not isinstance(state["schema_history"], dict) \
+    if not isinstance(state["lineage"], list) or not all(isinstance(e, dict) for e in state["lineage"]) or not isinstance(state["schema_history"], dict) \
             or not isinstance(state["column_policies"], dict):
         raise OntologyStoreError("Store lineage/schema_history/column_policies have the wrong shape.")
+    for i, edge in enumerate(state["lineage"]):
+        if not all(isinstance(edge.get(k), str) for k in ("upstream", "downstream")):
+            raise OntologyStoreError(f"Stored lineage edge {i} needs string 'upstream' and 'downstream'.")
+        if not isinstance(edge.get("type"), str):
+            raise OntologyStoreError(f"Stored lineage edge {i} needs a string 'type'.")
+        if edge in state["lineage"][:i]:
+            raise OntologyStoreError(f"Stored lineage edge {i} duplicates an earlier edge.")
+    for type_name, props in state["column_policies"].items():
+        if type_name not in registry.object_types or not isinstance(props, dict):
+            raise OntologyStoreError(f"Stored column policies for '{type_name}' are malformed or for an unregistered type.")
+        for prop, rule in props.items():
+            if prop not in registry.object_types[type_name].properties or not isinstance(rule, dict) \
+                    or set(rule) != {"read", "write"} \
+                    or not all(v is None or (isinstance(v, list) and all(isinstance(r, str) for r in v)) for v in rule.values()):
+                raise OntologyStoreError(f"Stored column policy {type_name}.{prop} is malformed.")
+    for type_name, hist in state["schema_history"].items():
+        if type_name not in registry.object_types:
+            raise OntologyStoreError(f"Stored schema history is for unregistered type '{type_name}'.")
+        if not isinstance(hist, list) or not all(isinstance(h, dict) for h in hist):
+            raise OntologyStoreError(f"Stored schema history for '{type_name}' must be a list of objects.")
+        if not all(isinstance(h.get("schema_version"), int) and not isinstance(h.get("schema_version"), bool) for h in hist):
+            raise OntologyStoreError(f"Stored schema history for '{type_name}' needs an integer 'schema_version' in every entry.")
+        versions = [h["schema_version"] for h in hist]
+        if any(v < 1 for v in versions):
+            raise OntologyStoreError(f"Stored schema history for '{type_name}' needs schema_version >= 1.")
+        if any(later <= earlier for earlier, later in zip(versions, versions[1:])):
+            raise OntologyStoreError(f"Stored schema history for '{type_name}' must have strictly increasing schema_version.")
+        if versions and versions[-1] > registry.object_types[type_name].schema_version:
+            raise OntologyStoreError(f"Stored schema history for '{type_name}' is ahead of the registered schema v{registry.object_types[type_name].schema_version}.")
+
+        current = registry.object_types[type_name]
+        for h in hist:
+            if h["schema_version"] == current.schema_version and \
+                    {k: v for k, v in h.items() if k != "schema_version"} != json.loads(json.dumps(current.schema())):
+                raise OntologyStoreError(f"Stored schema history for '{type_name}' disagrees with the registered schema v{current.schema_version}.")
 
     registry.objects = objects
     registry.links = state["links"]
@@ -183,7 +239,7 @@ def load_registry(path, registry: Optional[OntologyRegistry] = None) -> Ontology
         text = read_text(Path(path))
     except FileNotFoundError:
         raise
-    except (OSError, RunDataError) as exc:
+    except (OSError, RunDataError, UnicodeDecodeError) as exc:
         raise OntologyStoreError(f"{path} cannot be read: {exc}") from exc
     return loads_registry(text, registry)
 
@@ -195,7 +251,7 @@ def open_registry(path, factory: Optional[Callable[[], OntologyRegistry]] = None
         factory = seed_zerkalo_ontology
     registry = factory()
     if Path(path).is_file():
-        loads_registry(read_text(Path(path)), registry)
+        load_registry(path, registry)
     return registry
 
 

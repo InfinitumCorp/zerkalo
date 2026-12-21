@@ -151,6 +151,9 @@ def test_format_version_and_garbage_are_rejected(tmp_path):
     doc["version"] = 99
     with pytest.raises(OntologyStoreError, match="version"):
         loads_registry(json.dumps(doc))
+    doc["version"] = True  # JSON true == 1 in Python, but is not a version number
+    with pytest.raises(OntologyStoreError, match="version"):
+        loads_registry(json.dumps(doc))
     with pytest.raises(FileNotFoundError):
         load_registry(tmp_path / "missing.json")
 
@@ -189,3 +192,108 @@ def test_ingested_run_store_reloads_into_engine(tmp_path):
     back = load_registry(save_registry(reg, tmp_path / "s" / "o.json"))
     eng = OntologyQueryEngine(back)
     assert eng.aggregate_metric("TotalEngagement") == OntologyQueryEngine(reg).aggregate_metric("TotalEngagement")
+
+
+def _resealed(doc):
+    import hashlib
+    from zerkalo.ontology.store import _canonical
+    doc["checksum"] = hashlib.sha256(_canonical(doc["state"]).encode("utf-8")).hexdigest()
+    return json.dumps(doc)
+
+
+@pytest.mark.parametrize("field,value", [("source", ["x"]), ("target", {"a": 1}), ("link_type", ["t"]), ("source", True)])
+def test_unhashable_or_odd_link_fields_raise_store_error(field, value):
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    link = {"link_type": "x", "source": "a", "target": "b"}
+    link[field] = value
+    doc["state"]["links"] = [link]
+    with pytest.raises(OntologyStoreError):
+        loads_registry(_resealed(doc))
+
+
+def test_open_registry_wraps_unreadable_store(tmp_path):
+    p = tmp_path / "ontology.json"
+    p.write_bytes(b"\xff\xfe\x00 not json")
+    with pytest.raises(OntologyStoreError):
+        open_registry(p)
+
+
+@pytest.mark.parametrize("key,value", [("audit_log", [1]), ("audit_log", ["x"]), ("lineage", [1]), ("lineage", ["a"])])
+def test_non_object_audit_or_lineage_entries_raise_store_error(key, value):
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    doc["state"][key] = value
+    with pytest.raises(OntologyStoreError):
+        loads_registry(_resealed(doc))
+
+
+def _cardinality_registry(cardinality):
+    reg = OntologyRegistry()
+    reg.register_object_type(ObjectType("Box", "box_id", {"box_id": "int"}))
+    reg.register_link_type(LinkType("Next", "Box", "Box", cardinality=cardinality))
+    for i in (1, 2, 3):
+        reg.put_object("Box", {"box_id": i})
+    return reg
+
+
+def test_duplicate_stored_links_are_rejected():
+    doc = json.loads(dump_registry(_cardinality_registry("many-to-many")))
+    link = {"link_type": "Next", "source": 1, "target": 2}
+    doc["state"]["links"] = [link, dict(link)]
+    with pytest.raises(OntologyStoreError, match="duplicates"):
+        loads_registry(_resealed(doc), _cardinality_registry("many-to-many"))
+
+
+@pytest.mark.parametrize("cardinality,links,match", [
+    ("one-to-many", [(1, 3), (2, 3)], "two sources"),
+    ("many-to-one", [(1, 2), (1, 3)], "two targets"),
+    ("one-to-one", [(1, 2), (1, 3)], "two targets"),
+])
+def test_stored_links_must_respect_cardinality(cardinality, links, match):
+    doc = json.loads(dump_registry(_cardinality_registry(cardinality)))
+    doc["state"]["links"] = [{"link_type": "Next", "source": s, "target": t} for s, t in links]
+    with pytest.raises(OntologyStoreError, match=match):
+        loads_registry(_resealed(doc), _cardinality_registry(cardinality))
+
+
+def test_valid_one_to_many_store_still_loads():
+    reg = _cardinality_registry("one-to-many")
+    reg.put_link("Next", 1, 2)
+    reg.put_link("Next", 1, 3)
+    loaded = loads_registry(dump_registry(reg), _cardinality_registry("one-to-many"))
+    assert len(loaded.links) == 2
+
+
+def test_schema_history_disagreeing_with_registered_schema_raises():
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    entry = doc["state"]["schema_history"]["Run"][-1]
+    entry["properties"] = {**entry["properties"], "tampered": "string"}
+    with pytest.raises(OntologyStoreError):
+        loads_registry(_resealed(doc))
+
+
+@pytest.mark.parametrize("key,value", [
+    ("lineage", [{"upstream": 1, "downstream": "b", "type": "x"}]),
+    ("lineage", [{"downstream": "b"}]),
+    ("lineage", [{"upstream": "a", "downstream": "b"}]),
+    ("lineage", [{"upstream": "a", "downstream": "b", "type": 1}]),
+    ("lineage", [{"upstream": "a", "downstream": "b", "type": "x"}] * 2),
+    ("column_policies", {"Nope": {}}),
+    ("column_policies", {"Run": {"no_such_prop": {"read": None, "write": None}}}),
+    ("column_policies", {"Run": "x"}),
+    ("schema_history", {"Run": "x"}),
+    ("schema_history", {"Run": [1]}),
+    ("schema_history", {"Nope": []}),
+    ("schema_history", {"Run": [{}]}),
+    ("schema_history", {"Run": [{"schema_version": "1"}]}),
+    ("schema_history", {"Run": [{"schema_version": True}]}),
+    ("schema_history", {"Run": [{"schema_version": 2}, {"schema_version": 1}]}),
+    ("schema_history", {"Run": [{"schema_version": 1}, {"schema_version": 1}]}),
+    ("schema_history", {"Run": [{"schema_version": 0}]}),
+    ("schema_history", {"Run": [{"schema_version": -1}, {"schema_version": 1}]}),
+    ("schema_history", {"Run": [{"schema_version": 99}]}),
+])
+def test_malformed_lineage_policies_history_raise_store_error(key, value):
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    doc["state"][key] = value
+    with pytest.raises(OntologyStoreError):
+        loads_registry(_resealed(doc))
