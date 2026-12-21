@@ -200,6 +200,8 @@ def loads_registry(text: str, registry: Optional[OntologyRegistry] = None) -> On
                     or not all(v is None or (isinstance(v, list) and all(isinstance(r, str) for r in v)) for v in rule.values()):
                 raise OntologyStoreError(f"Stored column policy {type_name}.{prop} is malformed.")
     for type_name, hist in state["schema_history"].items():
+        if type_name not in registry.object_types:
+            raise OntologyStoreError(f"Stored schema history is for unregistered type '{type_name}'.")
         if not isinstance(hist, list) or not all(isinstance(h, dict) for h in hist):
             raise OntologyStoreError(f"Stored schema history for '{type_name}' must be a list of objects.")
 
