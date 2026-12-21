@@ -125,6 +125,9 @@ def _validate_stored(registry: OntologyRegistry, state: Dict[str, Any]) -> Dict[
     for i, link in enumerate(state["links"]):
         if not isinstance(link, dict) or set(link) != {"link_type", "source", "target"}:
             raise OntologyStoreError(f"Stored link {i} is malformed.")
+        if not isinstance(link["link_type"], str) or not all(
+                isinstance(link[k], (str, int)) and not isinstance(link[k], bool) for k in ("source", "target")):
+            raise OntologyStoreError(f"Stored link {i} is malformed.")
         lt = registry.link_types.get(link["link_type"])
         if lt is None:
             raise OntologyStoreError(f"Stored link {i} has unregistered type '{link['link_type']}'.")
@@ -183,7 +186,7 @@ def load_registry(path, registry: Optional[OntologyRegistry] = None) -> Ontology
         text = read_text(Path(path))
     except FileNotFoundError:
         raise
-    except (OSError, RunDataError) as exc:
+    except (OSError, RunDataError, UnicodeDecodeError) as exc:
         raise OntologyStoreError(f"{path} cannot be read: {exc}") from exc
     return loads_registry(text, registry)
 
@@ -195,7 +198,7 @@ def open_registry(path, factory: Optional[Callable[[], OntologyRegistry]] = None
         factory = seed_zerkalo_ontology
     registry = factory()
     if Path(path).is_file():
-        loads_registry(read_text(Path(path)), registry)
+        load_registry(path, registry)
     return registry
 
 

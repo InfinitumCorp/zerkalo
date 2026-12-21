@@ -189,3 +189,27 @@ def test_ingested_run_store_reloads_into_engine(tmp_path):
     back = load_registry(save_registry(reg, tmp_path / "s" / "o.json"))
     eng = OntologyQueryEngine(back)
     assert eng.aggregate_metric("TotalEngagement") == OntologyQueryEngine(reg).aggregate_metric("TotalEngagement")
+
+
+def _resealed(doc):
+    import hashlib
+    from zerkalo.ontology.store import _canonical
+    doc["checksum"] = hashlib.sha256(_canonical(doc["state"]).encode("utf-8")).hexdigest()
+    return json.dumps(doc)
+
+
+@pytest.mark.parametrize("field,value", [("source", ["x"]), ("target", {"a": 1}), ("link_type", ["t"]), ("source", True)])
+def test_unhashable_or_odd_link_fields_raise_store_error(field, value):
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    link = {"link_type": "x", "source": "a", "target": "b"}
+    link[field] = value
+    doc["state"]["links"] = [link]
+    with pytest.raises(OntologyStoreError):
+        loads_registry(_resealed(doc))
+
+
+def test_open_registry_wraps_unreadable_store(tmp_path):
+    p = tmp_path / "ontology.json"
+    p.write_bytes(b"\xff\xfe\x00 not json")
+    with pytest.raises(OntologyStoreError):
+        open_registry(p)
