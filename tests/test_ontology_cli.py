@@ -56,3 +56,11 @@ def test_readme_points_to_ontology_doc():
     root = Path(__file__).resolve().parent.parent
     assert "docs/ONTOLOGY.md" in (root / "README.md").read_text(encoding="utf-8")
     assert (root / "docs" / "ONTOLOGY.md").is_file()
+
+
+def test_search_via_cli_returns_ok_envelope(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe_type", "--args", '{"type": "NoSuchType"}')
+    out = json.loads(cap.out)
+    assert code == 1
+    assert out["ok"] is False
+    assert "error" in out
