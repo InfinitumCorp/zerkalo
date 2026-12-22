@@ -470,3 +470,12 @@ def test_call_tool_rejects_unknown_tool_and_arguments(api):
     assert r["ok"] is False and r["error"]["code"] == "invalid_argument"
     m = api.mcp_call("ontology.nope")
     assert m["isError"] is True
+
+
+def test_audit_tool_denied_for_guest_and_limit_bounds(api):
+    denied = api.call_tool("ontology.audit", {}, GUEST)
+    assert denied["ok"] is False
+    ok = api.call_tool("ontology.audit", {"limit": 0}, ADMIN)
+    assert ok["ok"] is True
+    too_big = api.call_tool("ontology.audit", {"limit": 10**9}, ADMIN)
+    assert too_big["ok"] is False and too_big["error"]["code"] == "invalid_argument"
