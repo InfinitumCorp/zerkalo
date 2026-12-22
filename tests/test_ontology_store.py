@@ -332,3 +332,12 @@ def test_save_then_load_preserves_object_types(tmp_path):
     save_registry(reg, path)
     again = load_registry(path)
     assert sorted(t.name for t in again.object_types.values()) == sorted(t.name for t in reg.object_types.values())
+
+
+def test_save_then_load_preserves_link_types_and_metrics(tmp_path):
+    reg = seed_zerkalo_ontology()
+    path = tmp_path / "onto2.json"
+    save_registry(reg, path)
+    again = load_registry(path)
+    assert sorted(map(str, again.link_types)) == sorted(map(str, reg.link_types))
+    assert sorted(map(str, again.metrics)) == sorted(map(str, reg.metrics))
