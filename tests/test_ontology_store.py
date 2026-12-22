@@ -341,3 +341,13 @@ def test_save_then_load_preserves_link_types_and_metrics(tmp_path):
     again = load_registry(path)
     assert sorted(map(str, again.link_types)) == sorted(map(str, reg.link_types))
     assert sorted(map(str, again.metrics)) == sorted(map(str, reg.metrics))
+
+
+def test_save_twice_is_byte_identical_and_overwrites(tmp_path):
+    reg = seed_zerkalo_ontology()
+    path = tmp_path / "onto3.json"
+    save_registry(reg, path)
+    first = path.read_bytes()
+    save_registry(reg, path)
+    assert path.read_bytes() == first
+    assert not list(tmp_path.glob("*.tmp"))
