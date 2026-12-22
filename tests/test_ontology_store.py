@@ -324,3 +324,11 @@ def test_dump_is_deterministic_and_stable_across_reload():
     first = dump_registry(reg)
     assert dump_registry(reg) == first
     assert dump_registry(loads_registry(first)) == first
+
+
+def test_save_then_load_preserves_object_types(tmp_path):
+    reg = seed_zerkalo_ontology()
+    path = tmp_path / "onto.json"
+    save_registry(reg, path)
+    again = load_registry(path)
+    assert sorted(t.name for t in again.object_types.values()) == sorted(t.name for t in reg.object_types.values())
