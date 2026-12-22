@@ -317,3 +317,10 @@ def test_load_missing_file_raises_and_open_registry_uses_factory(tmp_path):
 def test_loads_registry_rejects_non_json_text():
     with pytest.raises(OntologyStoreError):
         loads_registry("this is not json {")
+
+
+def test_dump_is_deterministic_and_stable_across_reload():
+    reg = seed_zerkalo_ontology()
+    first = dump_registry(reg)
+    assert dump_registry(reg) == first
+    assert dump_registry(loads_registry(first)) == first
