@@ -64,3 +64,9 @@ def test_search_via_cli_returns_ok_envelope(capsys):
     assert code == 1
     assert out["ok"] is False
     assert "error" in out
+
+
+def test_call_non_object_args_json_rejected_without_stdout(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe", "--args", "\"x\"")
+    assert code == 2
+    assert cap.out == ""
