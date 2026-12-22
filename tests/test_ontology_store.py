@@ -304,3 +304,16 @@ def test_lineage_export_graph_survives_round_trip(tmp_path):
     path = save_registry(reg, tmp_path / "lin.json")
     back = load_registry(path)
     assert back.lineage.export_graph() == reg.lineage.export_graph()
+
+
+def test_load_missing_file_raises_and_open_registry_uses_factory(tmp_path):
+    missing = tmp_path / "nope" / DEFAULT_STORE_NAME
+    with pytest.raises(FileNotFoundError):
+        load_registry(missing)
+    reg = open_registry(missing, _int_registry)
+    assert "Box" in reg.object_types
+
+
+def test_loads_registry_rejects_non_json_text():
+    with pytest.raises(OntologyStoreError):
+        loads_registry("this is not json {")
