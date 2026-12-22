@@ -479,3 +479,34 @@ def test_audit_tool_denied_for_guest_and_limit_bounds(api):
     assert ok["ok"] is True
     too_big = api.call_tool("ontology.audit", {"limit": 10**9}, ADMIN)
     assert too_big["ok"] is False and too_big["error"]["code"] == "invalid_argument"
+
+
+def test_paths_and_reachable_reject_out_of_range_depth(api):
+    types = api.call_tool("ontology.describe", {}, ADMIN)
+    assert types["ok"] is True
+    for tool in ("ontology.paths", "ontology.reachable"):
+        for bad in (0, -1, 10**6, True, "2"):
+            res = api.call_tool(tool, {"type": "Run", "pk": "x", "max_depth": bad}, ADMIN)
+            assert res["ok"] is False
+            assert res["error"]["code"] in ("invalid_argument", "not_found", "validation_error")
+
+
+def test_mcp_call_success_shape_and_list_tools(api):
+    ok = api.mcp_call("ontology.describe", {}, ADMIN)
+    assert ok["isError"] is False
+    assert len(ok["content"]) == 1 and ok["content"][0]["type"] == "text"
+    assert isinstance(json.loads(ok["content"][0]["text"]), dict)
+    listed = api.mcp_list_tools()
+    assert [t["name"] for t in listed["tools"]] == [t["name"] for t in api.tools()]
+    bad = api.mcp_call("ontology.describe", {"bogus": 1}, ADMIN)
+    assert bad["isError"] is True
+    assert json.loads(bad["content"][0]["text"])["code"] == "invalid_argument"
+
+
+def test_every_tool_is_documented():
+    from pathlib import Path
+
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "ONTOLOGY.md").read_text(encoding="utf-8")
+    api = OntologyAgentAPI(seed_zerkalo_ontology())
+    missing = [t["name"] for t in api.tools() if t["name"] not in doc]
+    assert not missing, missing
