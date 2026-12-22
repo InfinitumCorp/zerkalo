@@ -317,3 +317,27 @@ def test_load_missing_file_raises_and_open_registry_uses_factory(tmp_path):
 def test_loads_registry_rejects_non_json_text():
     with pytest.raises(OntologyStoreError):
         loads_registry("this is not json {")
+
+
+def test_dump_is_deterministic_and_stable_across_reload():
+    reg = seed_zerkalo_ontology()
+    first = dump_registry(reg)
+    assert dump_registry(reg) == first
+    assert dump_registry(loads_registry(first)) == first
+
+
+def test_save_then_load_preserves_object_types(tmp_path):
+    reg = seed_zerkalo_ontology()
+    path = tmp_path / "onto.json"
+    save_registry(reg, path)
+    again = load_registry(path)
+    assert sorted(t.name for t in again.object_types.values()) == sorted(t.name for t in reg.object_types.values())
+
+
+def test_save_then_load_preserves_link_types_and_metrics(tmp_path):
+    reg = seed_zerkalo_ontology()
+    path = tmp_path / "onto2.json"
+    save_registry(reg, path)
+    again = load_registry(path)
+    assert sorted(map(str, again.link_types)) == sorted(map(str, reg.link_types))
+    assert sorted(map(str, again.metrics)) == sorted(map(str, reg.metrics))
