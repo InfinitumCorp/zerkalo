@@ -297,3 +297,10 @@ def test_malformed_lineage_policies_history_raise_store_error(key, value):
     doc["state"][key] = value
     with pytest.raises(OntologyStoreError):
         loads_registry(_resealed(doc))
+
+
+def test_lineage_export_graph_survives_round_trip(tmp_path):
+    reg = seed_zerkalo_ontology()
+    path = save_registry(reg, tmp_path / "lin.json")
+    back = load_registry(path)
+    assert back.lineage.export_graph() == reg.lineage.export_graph()

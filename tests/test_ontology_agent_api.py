@@ -459,3 +459,23 @@ def test_http_router_rejects_bad_integer_and_wrong_method(api):
     assert status == 404 and payload["ok"] is False
     status, payload = handle_http(api, "GET", "/ontology/search", None, GUEST)
     assert status == 404
+
+
+def test_call_tool_rejects_unknown_tool_and_arguments(api):
+    r = api.call_tool("ontology.nope", {})
+    assert r["ok"] is False and r["error"]["code"] == "unknown_tool"
+    r = api.call_tool("ontology.describe", {"bogus": 1})
+    assert r["ok"] is False and r["error"]["code"] == "invalid_argument"
+    r = api.call_tool("ontology.describe", ["x"])
+    assert r["ok"] is False and r["error"]["code"] == "invalid_argument"
+    m = api.mcp_call("ontology.nope")
+    assert m["isError"] is True
+
+
+def test_audit_tool_denied_for_guest_and_limit_bounds(api):
+    denied = api.call_tool("ontology.audit", {}, GUEST)
+    assert denied["ok"] is False
+    ok = api.call_tool("ontology.audit", {"limit": 0}, ADMIN)
+    assert ok["ok"] is True
+    too_big = api.call_tool("ontology.audit", {"limit": 10**9}, ADMIN)
+    assert too_big["ok"] is False and too_big["error"]["code"] == "invalid_argument"
