@@ -479,3 +479,13 @@ def test_audit_tool_denied_for_guest_and_limit_bounds(api):
     assert ok["ok"] is True
     too_big = api.call_tool("ontology.audit", {"limit": 10**9}, ADMIN)
     assert too_big["ok"] is False and too_big["error"]["code"] == "invalid_argument"
+
+
+def test_paths_and_reachable_reject_out_of_range_depth(api):
+    types = api.call_tool("ontology.describe", {}, ADMIN)
+    assert types["ok"] is True
+    for tool in ("ontology.paths", "ontology.reachable"):
+        for bad in (0, -1, 10**6, True, "2"):
+            res = api.call_tool(tool, {"type": "Run", "pk": "x", "max_depth": bad}, ADMIN)
+            assert res["ok"] is False
+            assert res["error"]["code"] in ("invalid_argument", "not_found", "validation_error")
