@@ -489,3 +489,15 @@ def test_paths_and_reachable_reject_out_of_range_depth(api):
             res = api.call_tool(tool, {"type": "Run", "pk": "x", "max_depth": bad}, ADMIN)
             assert res["ok"] is False
             assert res["error"]["code"] in ("invalid_argument", "not_found", "validation_error")
+
+
+def test_mcp_call_success_shape_and_list_tools(api):
+    ok = api.mcp_call("ontology.describe", {}, ADMIN)
+    assert ok["isError"] is False
+    assert len(ok["content"]) == 1 and ok["content"][0]["type"] == "text"
+    assert isinstance(json.loads(ok["content"][0]["text"]), dict)
+    listed = api.mcp_list_tools()
+    assert [t["name"] for t in listed["tools"]] == [t["name"] for t in api.tools()]
+    bad = api.mcp_call("ontology.describe", {"bogus": 1}, ADMIN)
+    assert bad["isError"] is True
+    assert json.loads(bad["content"][0]["text"])["code"] == "invalid_argument"
