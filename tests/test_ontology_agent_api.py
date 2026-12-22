@@ -501,3 +501,12 @@ def test_mcp_call_success_shape_and_list_tools(api):
     bad = api.mcp_call("ontology.describe", {"bogus": 1}, ADMIN)
     assert bad["isError"] is True
     assert json.loads(bad["content"][0]["text"])["code"] == "invalid_argument"
+
+
+def test_every_tool_is_documented():
+    from pathlib import Path
+
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "ONTOLOGY.md").read_text(encoding="utf-8")
+    api = OntologyAgentAPI(seed_zerkalo_ontology())
+    missing = [t["name"] for t in api.tools() if t["name"] not in doc]
+    assert not missing, missing
