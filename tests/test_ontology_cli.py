@@ -106,3 +106,9 @@ def test_call_lineage_unknown_object_is_error_envelope(capsys):
     code, cap = _run(capsys, "call", "ontology.lineage", "--args", '{"type": "NoSuchType", "id": "x"}')
     assert code == 1
     assert json.loads(cap.out)["ok"] is False
+
+
+def test_call_audit_without_role_is_policy_denied(capsys):
+    code, cap = _run(capsys, "call", "ontology.audit")
+    assert code == 1
+    assert json.loads(cap.out)["error"]["code"] == "policy_denied"
