@@ -137,3 +137,9 @@ def test_serve_out_of_range_port_exits_2(capsys):
     code, cap = _run(capsys, "serve", "--port", "70000")
     assert code == 2
     assert cap.out == ""
+
+
+def test_call_paths_unknown_type_is_error_envelope(capsys):
+    code, cap = _run(capsys, "call", "ontology.paths", "--args", '{"type": "NoSuchType", "id": "x", "target_type": "NoSuchType", "target_id": "y"}')
+    assert code == 1
+    assert json.loads(cap.out)["ok"] is False
