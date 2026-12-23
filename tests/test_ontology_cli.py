@@ -150,3 +150,10 @@ def test_call_action_unknown_is_error_envelope(capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is False
     assert rc != 2
+
+
+def test_call_unknown_tool_envelope_has_no_stderr_traceback(capsys):
+    code, cap = _run(capsys, "call", "ontology.nope", "--args", "{}")
+    assert code == 1
+    assert json.loads(cap.out)["ok"] is False
+    assert "Traceback" not in cap.err
