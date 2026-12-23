@@ -195,3 +195,10 @@ def test_tools_output_is_single_json_document_without_stderr(capsys):
     assert code == 0
     assert cap.err == ""
     json.loads(cap.out)
+
+
+def test_call_unknown_tool_output_is_single_json_document_without_stderr(capsys):
+    code, cap = _run(capsys, "call", "ontology.nope")
+    assert code == 1
+    assert cap.err == ""
+    assert json.loads(cap.out)["ok"] is False
