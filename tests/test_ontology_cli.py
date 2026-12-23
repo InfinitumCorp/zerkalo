@@ -175,3 +175,9 @@ def test_call_describe_is_deterministic_across_runs(capsys):
     _, first = _run(capsys, "call", "ontology.describe")
     _, second = _run(capsys, "call", "ontology.describe")
     assert first.out == second.out
+
+
+def test_tools_output_is_deterministic_across_runs(capsys):
+    _, a = _run(capsys, "tools")
+    _, b = _run(capsys, "tools")
+    assert a.out == b.out
