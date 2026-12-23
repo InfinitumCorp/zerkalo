@@ -362,3 +362,10 @@ def test_save_then_load_preserves_objects_and_audit_chain(tmp_path):
     assert {t: sorted(map(str, o)) for t, o in loaded.objects.items()} == \
         {t: sorted(map(str, o)) for t, o in reg.objects.items()}
     assert dump_registry(loaded) == dump_registry(reg)
+
+
+def test_save_creates_missing_parent_directories(tmp_path):
+    target = tmp_path / "a" / "b" / DEFAULT_STORE_NAME
+    path = save_registry(_int_registry(), target)
+    assert path.is_file()
+    assert dump_registry(load_registry(path, _int_registry())) == dump_registry(_int_registry())
