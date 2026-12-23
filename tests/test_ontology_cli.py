@@ -82,3 +82,27 @@ def test_call_malformed_args_json_exits_2_without_stdout(capsys):
     code, cap = _run(capsys, "call", "ontology.search", "--args", "{not json")
     assert code == 2
     assert cap.out == ""
+
+
+def test_call_describe_type_unknown_is_error_envelope(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe_type", "--args", '{"name": "NoSuchType"}')
+    assert code == 1
+    assert json.loads(cap.out)["ok"] is False
+
+
+def test_call_neighbors_unknown_object_is_error_envelope(capsys):
+    code, cap = _run(capsys, "call", "ontology.neighbors", "--args", '{"type": "NoSuchType", "id": "x"}')
+    assert code == 1
+    assert json.loads(cap.out)["ok"] is False
+
+
+def test_call_search_unknown_type_is_error_envelope(capsys):
+    code, cap = _run(capsys, "call", "ontology.search", "--args", '{"type": "NoSuchType"}')
+    assert code == 1
+    assert json.loads(cap.out)["ok"] is False
+
+
+def test_call_lineage_unknown_object_is_error_envelope(capsys):
+    code, cap = _run(capsys, "call", "ontology.lineage", "--args", '{"type": "NoSuchType", "id": "x"}')
+    assert code == 1
+    assert json.loads(cap.out)["ok"] is False
