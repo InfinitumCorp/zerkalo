@@ -157,3 +157,15 @@ def test_call_unknown_tool_envelope_has_no_stderr_traceback(capsys):
     assert code == 1
     assert json.loads(cap.out)["ok"] is False
     assert "Traceback" not in cap.err
+
+
+def test_tools_descriptors_have_names_and_schemas(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    tools = json.loads(cap.out)["tools"]
+    assert len(tools) >= 10
+    names = [t["name"] for t in tools]
+    assert len(names) == len(set(names))
+    for t in tools:
+        assert t["name"].startswith("ontology.")
+        assert isinstance(t.get("description"), str) and t["description"]
