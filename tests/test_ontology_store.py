@@ -351,3 +351,14 @@ def test_save_twice_is_byte_identical_and_overwrites(tmp_path):
     save_registry(reg, path)
     assert path.read_bytes() == first
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_save_then_load_preserves_objects_and_audit_chain(tmp_path):
+    make_run(tmp_path, "run1")
+    reg = seed_zerkalo_ontology()
+    ingest_runs(reg, tmp_path)
+    path = save_registry(reg, default_store_path(tmp_path / "store"))
+    loaded = load_registry(path)
+    assert {t: sorted(map(str, o)) for t, o in loaded.objects.items()} == \
+        {t: sorted(map(str, o)) for t, o in reg.objects.items()}
+    assert dump_registry(loaded) == dump_registry(reg)
