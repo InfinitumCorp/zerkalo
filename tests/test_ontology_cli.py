@@ -169,3 +169,9 @@ def test_tools_descriptors_have_names_and_schemas(capsys):
     for t in tools:
         assert t["name"].startswith("ontology.")
         assert isinstance(t.get("description"), str) and t["description"]
+
+
+def test_call_describe_is_deterministic_across_runs(capsys):
+    _, first = _run(capsys, "call", "ontology.describe")
+    _, second = _run(capsys, "call", "ontology.describe")
+    assert first.out == second.out
