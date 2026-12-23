@@ -202,3 +202,11 @@ def test_call_unknown_tool_output_is_single_json_document_without_stderr(capsys)
     assert code == 1
     assert cap.err == ""
     assert json.loads(cap.out)["ok"] is False
+
+
+def test_tools_names_are_unique_and_namespaced(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    names = [t["name"] for t in json.loads(cap.out)["tools"]]
+    assert len(names) == len(set(names))
+    assert all(n.startswith("ontology.") for n in names)
