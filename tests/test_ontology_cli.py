@@ -118,3 +118,9 @@ def test_call_unknown_tool_is_error_envelope(capsys):
     code, cap = _run(capsys, "call", "ontology.nope")
     assert code == 1
     assert json.loads(cap.out)["ok"] is False
+
+
+def test_call_metric_unknown_name_is_error_envelope(capsys):
+    code, cap = _run(capsys, "call", "ontology.metric", "--args", '{"name": "no_such_metric"}')
+    assert code == 1
+    assert json.loads(cap.out)["ok"] is False
