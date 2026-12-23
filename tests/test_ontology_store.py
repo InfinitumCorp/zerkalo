@@ -341,3 +341,58 @@ def test_save_then_load_preserves_link_types_and_metrics(tmp_path):
     again = load_registry(path)
     assert sorted(map(str, again.link_types)) == sorted(map(str, reg.link_types))
     assert sorted(map(str, again.metrics)) == sorted(map(str, reg.metrics))
+
+
+def test_save_twice_is_byte_identical_and_overwrites(tmp_path):
+    reg = seed_zerkalo_ontology()
+    path = tmp_path / "onto3.json"
+    save_registry(reg, path)
+    first = path.read_bytes()
+    save_registry(reg, path)
+    assert path.read_bytes() == first
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_save_then_load_preserves_objects_and_audit_chain(tmp_path):
+    make_run(tmp_path, "run1")
+    reg = seed_zerkalo_ontology()
+    ingest_runs(reg, tmp_path)
+    path = save_registry(reg, default_store_path(tmp_path / "store"))
+    loaded = load_registry(path)
+    assert {t: sorted(map(str, o)) for t, o in loaded.objects.items()} == \
+        {t: sorted(map(str, o)) for t, o in reg.objects.items()}
+    assert dump_registry(loaded) == dump_registry(reg)
+
+
+def test_save_creates_missing_parent_directories(tmp_path):
+    target = tmp_path / "a" / "b" / DEFAULT_STORE_NAME
+    path = save_registry(_int_registry(), target)
+    assert path.is_file()
+    assert dump_registry(load_registry(path, _int_registry())) == dump_registry(_int_registry())
+
+
+def test_loads_registry_rejects_wrong_format_and_unsupported_version():
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    for bad in ({**doc, "format": "other"}, {**doc, "version": 999}, {**doc, "version": True}, [1, 2]):
+        with pytest.raises(OntologyStoreError):
+            loads_registry(json.dumps(bad))
+
+
+def test_loads_registry_rejects_incomplete_state_and_bad_checksum():
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    with pytest.raises(OntologyStoreError):
+        loads_registry(json.dumps({**doc, "state": {}}))
+    with pytest.raises(OntologyStoreError):
+        loads_registry(json.dumps({**doc, "checksum": "0" * 64}))
+
+
+def test_loaded_registry_still_validates_writes(tmp_path):
+    from zerkalo.ontology.core import SchemaValidationError
+    reg = _int_registry()
+    reg.put_object("Box", {"box_id": 1, "label": "a"})
+    path = save_registry(reg, tmp_path / "o.json")
+    loaded = load_registry(path, _int_registry())
+    with pytest.raises(SchemaValidationError):
+        loaded.put_object("Box", {"box_id": "not-int", "label": "b"})
+    loaded.put_object("Box", {"box_id": 2, "label": "b"})
+    assert len(loaded.objects["Box"]) == 2
