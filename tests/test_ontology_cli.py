@@ -188,3 +188,10 @@ def test_call_describe_output_is_single_json_document_without_stderr(capsys):
     assert code == 0
     assert cap.err == ""
     assert isinstance(json.loads(cap.out), dict)
+
+
+def test_tools_output_is_single_json_document_without_stderr(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    assert cap.err == ""
+    json.loads(cap.out)
