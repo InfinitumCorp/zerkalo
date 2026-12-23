@@ -181,3 +181,10 @@ def test_tools_output_is_deterministic_across_runs(capsys):
     _, a = _run(capsys, "tools")
     _, b = _run(capsys, "tools")
     assert a.out == b.out
+
+
+def test_call_describe_output_is_single_json_document_without_stderr(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe")
+    assert code == 0
+    assert cap.err == ""
+    assert isinstance(json.loads(cap.out), dict)
