@@ -384,3 +384,15 @@ def test_loads_registry_rejects_incomplete_state_and_bad_checksum():
         loads_registry(json.dumps({**doc, "state": {}}))
     with pytest.raises(OntologyStoreError):
         loads_registry(json.dumps({**doc, "checksum": "0" * 64}))
+
+
+def test_loaded_registry_still_validates_writes(tmp_path):
+    from zerkalo.ontology.core import SchemaValidationError
+    reg = _int_registry()
+    reg.put_object("Box", {"box_id": 1, "label": "a"})
+    path = save_registry(reg, tmp_path / "o.json")
+    loaded = load_registry(path, _int_registry())
+    with pytest.raises(SchemaValidationError):
+        loaded.put_object("Box", {"box_id": "not-int", "label": "b"})
+    loaded.put_object("Box", {"box_id": 2, "label": "b"})
+    assert len(loaded.objects["Box"]) == 2
