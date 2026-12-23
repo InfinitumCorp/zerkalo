@@ -143,3 +143,10 @@ def test_call_paths_unknown_type_is_error_envelope(capsys):
     code, cap = _run(capsys, "call", "ontology.paths", "--args", '{"type": "NoSuchType", "id": "x", "target_type": "NoSuchType", "target_id": "y"}')
     assert code == 1
     assert json.loads(cap.out)["ok"] is False
+
+
+def test_call_action_unknown_is_error_envelope(capsys):
+    rc = main(["ontology", "call", "ontology.action", "--args", '{"action": "NoSuchAction", "dry_run": true}'])
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is False
+    assert rc != 2
