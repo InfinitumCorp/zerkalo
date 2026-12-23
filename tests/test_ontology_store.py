@@ -369,3 +369,18 @@ def test_save_creates_missing_parent_directories(tmp_path):
     path = save_registry(_int_registry(), target)
     assert path.is_file()
     assert dump_registry(load_registry(path, _int_registry())) == dump_registry(_int_registry())
+
+
+def test_loads_registry_rejects_wrong_format_and_unsupported_version():
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    for bad in ({**doc, "format": "other"}, {**doc, "version": 999}, {**doc, "version": True}, [1, 2]):
+        with pytest.raises(OntologyStoreError):
+            loads_registry(json.dumps(bad))
+
+
+def test_loads_registry_rejects_incomplete_state_and_bad_checksum():
+    doc = json.loads(dump_registry(seed_zerkalo_ontology()))
+    with pytest.raises(OntologyStoreError):
+        loads_registry(json.dumps({**doc, "state": {}}))
+    with pytest.raises(OntologyStoreError):
+        loads_registry(json.dumps({**doc, "checksum": "0" * 64}))
