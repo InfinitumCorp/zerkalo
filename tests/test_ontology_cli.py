@@ -88,3 +88,9 @@ def test_call_describe_type_unknown_is_error_envelope(capsys):
     code, cap = _run(capsys, "call", "ontology.describe_type", "--args", '{"name": "NoSuchType"}')
     assert code == 1
     assert json.loads(cap.out)["ok"] is False
+
+
+def test_call_neighbors_unknown_object_is_error_envelope(capsys):
+    code, cap = _run(capsys, "call", "ontology.neighbors", "--args", '{"type": "NoSuchType", "id": "x"}')
+    assert code == 1
+    assert json.loads(cap.out)["ok"] is False
