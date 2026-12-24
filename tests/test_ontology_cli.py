@@ -233,3 +233,13 @@ def test_tools_input_schemas_are_object_typed(capsys):
     for tool in json.loads(cap.out)["tools"]:
         schema = tool.get("inputSchema", tool.get("input_schema"))
         assert schema.get("type") == "object"
+
+
+def test_tools_required_fields_are_declared_properties(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        schema = tool.get("inputSchema", tool.get("input_schema"))
+        props = schema.get("properties", {})
+        for name in schema.get("required", []):
+            assert name in props
