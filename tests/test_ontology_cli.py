@@ -202,3 +202,34 @@ def test_call_unknown_tool_output_is_single_json_document_without_stderr(capsys)
     assert code == 1
     assert cap.err == ""
     assert json.loads(cap.out)["ok"] is False
+
+
+def test_tools_names_are_unique_and_namespaced(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    names = [t["name"] for t in json.loads(cap.out)["tools"]]
+    assert len(names) == len(set(names))
+    assert all(n.startswith("ontology.") for n in names)
+
+
+def test_call_audit_denied_output_is_single_json_document_without_stderr(capsys):
+    code, cap = _run(capsys, "call", "ontology.audit")
+    assert code == 1
+    assert cap.err == ""
+    assert json.loads(cap.out)["ok"] is False
+
+
+def test_tools_each_descriptor_has_description_and_input_schema(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        assert tool["description"]
+        assert isinstance(tool.get("inputSchema", tool.get("input_schema")), dict)
+
+
+def test_tools_input_schemas_are_object_typed(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        schema = tool.get("inputSchema", tool.get("input_schema"))
+        assert schema.get("type") == "object"
