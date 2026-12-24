@@ -250,3 +250,10 @@ def test_tools_descriptor_names_are_nonempty_strings(capsys):
     assert code == 0
     for tool in json.loads(cap.out)["tools"]:
         assert isinstance(tool["name"], str) and tool["name"].strip()
+
+
+def test_tools_descriptors_have_nonempty_descriptions(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        assert isinstance(tool.get("description"), str) and tool["description"].strip()
