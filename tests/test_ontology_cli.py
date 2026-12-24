@@ -225,3 +225,11 @@ def test_tools_each_descriptor_has_description_and_input_schema(capsys):
     for tool in json.loads(cap.out)["tools"]:
         assert tool["description"]
         assert isinstance(tool.get("inputSchema", tool.get("input_schema")), dict)
+
+
+def test_tools_input_schemas_are_object_typed(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        schema = tool.get("inputSchema", tool.get("input_schema"))
+        assert schema.get("type") == "object"
