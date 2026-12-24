@@ -243,3 +243,10 @@ def test_tools_required_fields_are_declared_properties(capsys):
         props = schema.get("properties", {})
         for name in schema.get("required", []):
             assert name in props
+
+
+def test_tools_descriptor_names_are_nonempty_strings(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        assert isinstance(tool["name"], str) and tool["name"].strip()
