@@ -266,3 +266,12 @@ def test_tools_required_fields_have_no_duplicates(capsys):
         schema = tool.get("inputSchema", tool.get("input_schema"))
         req = schema.get("required", [])
         assert len(req) == len(set(req))
+
+
+def test_tools_property_schemas_are_dicts(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        schema = tool.get("inputSchema", tool.get("input_schema"))
+        for prop in schema.get("properties", {}).values():
+            assert isinstance(prop, dict)
