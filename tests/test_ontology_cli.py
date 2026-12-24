@@ -233,3 +233,45 @@ def test_tools_input_schemas_are_object_typed(capsys):
     for tool in json.loads(cap.out)["tools"]:
         schema = tool.get("inputSchema", tool.get("input_schema"))
         assert schema.get("type") == "object"
+
+
+def test_tools_required_fields_are_declared_properties(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        schema = tool.get("inputSchema", tool.get("input_schema"))
+        props = schema.get("properties", {})
+        for name in schema.get("required", []):
+            assert name in props
+
+
+def test_tools_descriptor_names_are_nonempty_strings(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        assert isinstance(tool["name"], str) and tool["name"].strip()
+
+
+def test_tools_descriptors_have_nonempty_descriptions(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        assert isinstance(tool.get("description"), str) and tool["description"].strip()
+
+
+def test_tools_required_fields_have_no_duplicates(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        schema = tool.get("inputSchema", tool.get("input_schema"))
+        req = schema.get("required", [])
+        assert len(req) == len(set(req))
+
+
+def test_tools_property_schemas_are_dicts(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        schema = tool.get("inputSchema", tool.get("input_schema"))
+        for prop in schema.get("properties", {}).values():
+            assert isinstance(prop, dict)
