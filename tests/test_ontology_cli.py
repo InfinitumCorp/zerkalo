@@ -217,3 +217,11 @@ def test_call_audit_denied_output_is_single_json_document_without_stderr(capsys)
     assert code == 1
     assert cap.err == ""
     assert json.loads(cap.out)["ok"] is False
+
+
+def test_tools_each_descriptor_has_description_and_input_schema(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        assert tool["description"]
+        assert isinstance(tool.get("inputSchema", tool.get("input_schema")), dict)
