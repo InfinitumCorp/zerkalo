@@ -345,3 +345,9 @@ def test_tool_names_match_mcp_charset(capsys):
     _, cap = _run(capsys, "tools")
     for t in json.loads(cap.out)["tools"]:
         assert re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}", t["name"]), t["name"]
+
+
+def test_tools_list_is_nonempty(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    assert len(json.loads(cap.out)["tools"]) >= 1
