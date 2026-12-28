@@ -325,3 +325,9 @@ def test_every_advertised_tool_has_a_handler(capsys):
         _code, cap = _run(capsys, "call", name)
         body = json.loads(cap.out)
         assert body.get("error", {}).get("code") != "unknown_tool", name
+
+
+def test_tool_descriptions_are_unique(capsys):
+    _, cap = _run(capsys, "tools")
+    descriptions = [t["description"] for t in json.loads(cap.out)["tools"]]
+    assert len(descriptions) == len(set(descriptions))
