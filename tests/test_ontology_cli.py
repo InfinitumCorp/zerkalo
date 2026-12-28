@@ -331,3 +331,9 @@ def test_tool_descriptions_are_unique(capsys):
     _, cap = _run(capsys, "tools")
     descriptions = [t["description"] for t in json.loads(cap.out)["tools"]]
     assert len(descriptions) == len(set(descriptions))
+
+
+def test_tools_output_is_deterministic(capsys):
+    _, first = _run(capsys, "tools")
+    _, second = _run(capsys, "tools")
+    assert first.out == second.out
