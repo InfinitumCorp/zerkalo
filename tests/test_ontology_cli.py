@@ -337,3 +337,11 @@ def test_tools_output_is_deterministic(capsys):
     _, first = _run(capsys, "tools")
     _, second = _run(capsys, "tools")
     assert first.out == second.out
+
+
+def test_tool_names_match_mcp_charset(capsys):
+    import re
+
+    _, cap = _run(capsys, "tools")
+    for t in json.loads(cap.out)["tools"]:
+        assert re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}", t["name"]), t["name"]
