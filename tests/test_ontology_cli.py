@@ -315,3 +315,13 @@ def test_tools_required_is_list_of_strings(capsys):
         required = tool["input_schema"].get("required", []) if "input_schema" in tool else tool.get("inputSchema", {}).get("required", [])
         assert isinstance(required, list)
         assert all(isinstance(r, str) for r in required)
+
+
+def test_every_advertised_tool_has_a_handler(capsys):
+    code, cap = _run(capsys, "tools")
+    names = [t["name"] for t in json.loads(cap.out)["tools"]]
+    assert names
+    for name in names:
+        _code, cap = _run(capsys, "call", name)
+        body = json.loads(cap.out)
+        assert body.get("error", {}).get("code") != "unknown_tool", name
