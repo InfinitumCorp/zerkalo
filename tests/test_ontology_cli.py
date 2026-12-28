@@ -425,3 +425,11 @@ def test_call_unknown_tool_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_reachable_unknown_type_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.reachable", "--args", json.dumps({"type": "NoSuchType", "pk": "x"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
