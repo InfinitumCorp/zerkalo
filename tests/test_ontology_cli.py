@@ -381,3 +381,11 @@ def test_call_rejects_non_object_args_with_exit_2(capsys):
     assert code == 2
     assert "JSON object" in cap.err
     assert cap.out == ""
+
+
+def test_neighbors_unknown_type_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.neighbors", "--args", json.dumps({"type": "NoSuchType", "pk": "x"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
