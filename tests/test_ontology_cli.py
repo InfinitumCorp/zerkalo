@@ -402,3 +402,10 @@ def test_call_missing_required_argument_exits_1_with_invalid_argument(capsys):
     code, cap = _run(capsys, "call", "ontology.search")
     assert code == 1
     assert json.loads(cap.out)["error"]["code"] == "invalid_argument"
+
+
+def test_serve_port_above_range_exits_2(capsys):
+    code, cap = _run(capsys, "serve", "--port", "65536")
+    assert code == 2
+    assert "--port must be 0..65535" in cap.err
+    assert cap.out == ""
