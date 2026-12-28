@@ -275,3 +275,12 @@ def test_tools_property_schemas_are_dicts(capsys):
         schema = tool.get("inputSchema", tool.get("input_schema"))
         for prop in schema.get("properties", {}).values():
             assert isinstance(prop, dict)
+
+
+def test_call_action_unknown_with_store_does_not_create_store_file(capsys, tmp_path):
+    store = tmp_path / "onto.json"
+    code, cap = _run(capsys, "--store", str(store), "call", "ontology.action",
+                     "--args", json.dumps({"action": "NoSuchAction", "params": {}, "dry_run": True}))
+    assert code == 1
+    assert json.loads(cap.out)["ok"] is False
+    assert not store.exists()
