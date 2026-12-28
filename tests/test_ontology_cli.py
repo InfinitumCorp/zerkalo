@@ -307,3 +307,11 @@ def test_tools_input_schema_has_no_additional_unknown_top_level_type(capsys):
         props = tool["inputSchema"].get("properties", {})
         assert all(isinstance(k, str) and k for k in props)
         assert all("type" in v or "enum" in v or "oneOf" in v or "anyOf" in v for v in props.values()), tool["name"]
+
+
+def test_tools_required_is_list_of_strings(capsys):
+    _, cap = _run(capsys, "tools")
+    for tool in json.loads(cap.out)["tools"]:
+        required = tool["input_schema"].get("required", []) if "input_schema" in tool else tool.get("inputSchema", {}).get("required", [])
+        assert isinstance(required, list)
+        assert all(isinstance(r, str) for r in required)
