@@ -351,3 +351,11 @@ def test_tools_list_is_nonempty(capsys):
     code, cap = _run(capsys, "tools")
     assert code == 0
     assert len(json.loads(cap.out)["tools"]) >= 1
+
+
+def test_every_tool_declares_object_input_schema(capsys):
+    _, cap = _run(capsys, "tools")
+    for t in json.loads(cap.out)["tools"]:
+        schema = t.get("inputSchema") or t.get("input_schema")
+        assert isinstance(schema, dict), t["name"]
+        assert schema.get("type") == "object", t["name"]
