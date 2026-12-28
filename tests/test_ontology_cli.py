@@ -441,3 +441,11 @@ def test_metric_unknown_metric_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"] == "invalid_argument"
+
+
+def test_lineage_invalid_direction_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.lineage", "--args", json.dumps({"node": "x", "direction": "sideways"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
