@@ -284,3 +284,10 @@ def test_call_action_unknown_with_store_does_not_create_store_file(capsys, tmp_p
     assert code == 1
     assert json.loads(cap.out)["ok"] is False
     assert not store.exists()
+
+
+def test_tools_names_are_unique(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    names = [t["name"] for t in json.loads(cap.out)["tools"]]
+    assert len(names) == len(set(names))
