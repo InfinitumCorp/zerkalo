@@ -389,3 +389,16 @@ def test_neighbors_unknown_type_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_serve_negative_port_exits_2(capsys):
+    code, cap = _run(capsys, "serve", "--port", "-1")
+    assert code == 2
+    assert "--port must be 0..65535" in cap.err
+    assert cap.out == ""
+
+
+def test_call_missing_required_argument_exits_1_with_invalid_argument(capsys):
+    code, cap = _run(capsys, "call", "ontology.search")
+    assert code == 1
+    assert json.loads(cap.out)["error"]["code"] == "invalid_argument"
