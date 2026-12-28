@@ -367,3 +367,17 @@ def test_search_unknown_type_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_call_rejects_non_json_args_with_exit_2(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe", "--args", "{not json")
+    assert code == 2
+    assert "must be JSON" in cap.err
+    assert cap.out == ""
+
+
+def test_call_rejects_non_object_args_with_exit_2(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe", "--args", "[1, 2]")
+    assert code == 2
+    assert "JSON object" in cap.err
+    assert cap.out == ""
