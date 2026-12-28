@@ -409,3 +409,11 @@ def test_serve_port_above_range_exits_2(capsys):
     assert code == 2
     assert "--port must be 0..65535" in cap.err
     assert cap.out == ""
+
+
+def test_describe_type_unknown_type_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe_type", "--args", json.dumps({"type": "NoSuchType"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
