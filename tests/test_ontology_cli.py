@@ -433,3 +433,11 @@ def test_reachable_unknown_type_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_metric_unknown_metric_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.metric", "--args", json.dumps({"metric": "NoSuch"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"] == "invalid_argument"
