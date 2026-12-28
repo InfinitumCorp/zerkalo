@@ -449,3 +449,25 @@ def test_lineage_invalid_direction_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_action_on_missing_forecast_exits_1_with_precondition_failed(capsys):
+    args = json.dumps({"action": "SetForecastConfidence",
+                       "params": {"forecast_id": "nope", "confidence": "high"}})
+    code, cap = _run(capsys, "--role", "admin", "call", "ontology.action", "--args", args)
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"] == "precondition_failed"
+    assert "forecast_id exists" in body["error"]["message"]
+
+
+def test_action_for_default_role_fails_role_precondition(capsys):
+    args = json.dumps({"action": "SetForecastConfidence",
+                       "params": {"forecast_id": "nope", "confidence": "high"}, "dry_run": True})
+    code, cap = _run(capsys, "call", "ontology.action", "--args", args)
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"] == "precondition_failed"
+    assert "role in analyst,admin" in body["error"]["message"]
