@@ -275,3 +275,95 @@ def test_tools_property_schemas_are_dicts(capsys):
         schema = tool.get("inputSchema", tool.get("input_schema"))
         for prop in schema.get("properties", {}).values():
             assert isinstance(prop, dict)
+
+
+def test_call_action_unknown_with_store_does_not_create_store_file(capsys, tmp_path):
+    store = tmp_path / "onto.json"
+    code, cap = _run(capsys, "--store", str(store), "call", "ontology.action",
+                     "--args", json.dumps({"action": "NoSuchAction", "params": {}, "dry_run": True}))
+    assert code == 1
+    assert json.loads(cap.out)["ok"] is False
+    assert not store.exists()
+
+
+def test_tools_names_are_unique(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    names = [t["name"] for t in json.loads(cap.out)["tools"]]
+    assert len(names) == len(set(names))
+
+
+def test_tools_descriptor_names_are_namespaced(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        assert tool["name"].startswith("ontology.")
+
+
+def test_tools_input_schema_has_no_additional_unknown_top_level_type(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    for tool in json.loads(cap.out)["tools"]:
+        props = tool["inputSchema"].get("properties", {})
+        assert all(isinstance(k, str) and k for k in props)
+        assert all("type" in v or "enum" in v or "oneOf" in v or "anyOf" in v for v in props.values()), tool["name"]
+
+
+def test_tools_required_is_list_of_strings(capsys):
+    _, cap = _run(capsys, "tools")
+    for tool in json.loads(cap.out)["tools"]:
+        required = tool["input_schema"].get("required", []) if "input_schema" in tool else tool.get("inputSchema", {}).get("required", [])
+        assert isinstance(required, list)
+        assert all(isinstance(r, str) for r in required)
+
+
+def test_every_advertised_tool_has_a_handler(capsys):
+    code, cap = _run(capsys, "tools")
+    names = [t["name"] for t in json.loads(cap.out)["tools"]]
+    assert names
+    for name in names:
+        _code, cap = _run(capsys, "call", name)
+        body = json.loads(cap.out)
+        assert body.get("error", {}).get("code") != "unknown_tool", name
+
+
+def test_tool_descriptions_are_unique(capsys):
+    _, cap = _run(capsys, "tools")
+    descriptions = [t["description"] for t in json.loads(cap.out)["tools"]]
+    assert len(descriptions) == len(set(descriptions))
+
+
+def test_tools_output_is_deterministic(capsys):
+    _, first = _run(capsys, "tools")
+    _, second = _run(capsys, "tools")
+    assert first.out == second.out
+
+
+def test_tool_names_match_mcp_charset(capsys):
+    import re
+
+    _, cap = _run(capsys, "tools")
+    for t in json.loads(cap.out)["tools"]:
+        assert re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}", t["name"]), t["name"]
+
+
+def test_tools_list_is_nonempty(capsys):
+    code, cap = _run(capsys, "tools")
+    assert code == 0
+    assert len(json.loads(cap.out)["tools"]) >= 1
+
+
+def test_every_tool_declares_object_input_schema(capsys):
+    _, cap = _run(capsys, "tools")
+    for t in json.loads(cap.out)["tools"]:
+        schema = t.get("inputSchema") or t.get("input_schema")
+        assert isinstance(schema, dict), t["name"]
+        assert schema.get("type") == "object", t["name"]
+
+
+def test_search_unknown_type_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.search", "--args", json.dumps({"type": "NoSuchType"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
