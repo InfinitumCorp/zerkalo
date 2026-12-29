@@ -575,3 +575,11 @@ def test_reachable_missing_arguments_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_metric_missing_arguments_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.metric", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
