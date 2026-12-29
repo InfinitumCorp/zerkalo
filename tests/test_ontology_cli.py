@@ -510,3 +510,19 @@ def test_search_missing_type_argument_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_audit_for_default_role_is_policy_denied(capsys):
+    code, cap = _run(capsys, "call", "ontology.audit")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"] == "policy_denied"
+
+
+def test_paths_missing_arguments_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.paths", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
