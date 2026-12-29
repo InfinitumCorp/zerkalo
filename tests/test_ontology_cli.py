@@ -557,3 +557,13 @@ def test_call_rejects_json_null_and_scalar_args_with_exit_2(capsys):
         assert code == 2
         assert "JSON object" in cap.err
         assert cap.out == ""
+
+
+def test_lineage_unknown_node_returns_empty_downstream_set(capsys):
+    code, cap = _run(capsys, "call", "ontology.lineage", "--args", json.dumps({"node": "no-such-node"}))
+    assert code == 0
+    body = json.loads(cap.out)
+    assert body["ok"] is True
+    assert body["result"]["count"] == 0
+    assert body["result"]["nodes"] == []
+    assert body["result"]["direction"] == "downstream"
