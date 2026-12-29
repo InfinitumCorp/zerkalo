@@ -549,3 +549,11 @@ def test_lineage_without_arguments_returns_full_graph(capsys):
     assert code == 0
     body = json.loads(cap.out)
     assert body["ok"] is True
+
+
+def test_call_rejects_json_null_and_scalar_args_with_exit_2(capsys):
+    for bad in ("null", "5", '"x"'):
+        code, cap = _run(capsys, "call", "ontology.describe", "--args", bad)
+        assert code == 2
+        assert "JSON object" in cap.err
+        assert cap.out == ""
