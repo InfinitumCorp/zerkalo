@@ -367,3 +367,185 @@ def test_search_unknown_type_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_call_rejects_non_json_args_with_exit_2(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe", "--args", "{not json")
+    assert code == 2
+    assert "must be JSON" in cap.err
+    assert cap.out == ""
+
+
+def test_call_rejects_non_object_args_with_exit_2(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe", "--args", "[1, 2]")
+    assert code == 2
+    assert "JSON object" in cap.err
+    assert cap.out == ""
+
+
+def test_neighbors_unknown_type_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.neighbors", "--args", json.dumps({"type": "NoSuchType", "pk": "x"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_serve_negative_port_exits_2(capsys):
+    code, cap = _run(capsys, "serve", "--port", "-1")
+    assert code == 2
+    assert "--port must be 0..65535" in cap.err
+    assert cap.out == ""
+
+
+def test_call_missing_required_argument_exits_1_with_invalid_argument(capsys):
+    code, cap = _run(capsys, "call", "ontology.search")
+    assert code == 1
+    assert json.loads(cap.out)["error"]["code"] == "invalid_argument"
+
+
+def test_serve_port_above_range_exits_2(capsys):
+    code, cap = _run(capsys, "serve", "--port", "65536")
+    assert code == 2
+    assert "--port must be 0..65535" in cap.err
+    assert cap.out == ""
+
+
+def test_describe_type_unknown_type_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe_type", "--args", json.dumps({"type": "NoSuchType"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_call_unknown_tool_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.no_such_tool", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_reachable_unknown_type_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.reachable", "--args", json.dumps({"type": "NoSuchType", "pk": "x"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_metric_unknown_metric_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.metric", "--args", json.dumps({"metric": "NoSuch"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"] == "invalid_argument"
+
+
+def test_lineage_invalid_direction_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.lineage", "--args", json.dumps({"node": "x", "direction": "sideways"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_action_on_missing_forecast_exits_1_with_precondition_failed(capsys):
+    args = json.dumps({"action": "SetForecastConfidence",
+                       "params": {"forecast_id": "nope", "confidence": "high"}})
+    code, cap = _run(capsys, "--role", "admin", "call", "ontology.action", "--args", args)
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"] == "precondition_failed"
+    assert "forecast_id exists" in body["error"]["message"]
+
+
+def test_action_for_default_role_fails_role_precondition(capsys):
+    args = json.dumps({"action": "SetForecastConfidence",
+                       "params": {"forecast_id": "nope", "confidence": "high"}, "dry_run": True})
+    code, cap = _run(capsys, "call", "ontology.action", "--args", args)
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"] == "precondition_failed"
+    assert "role in analyst,admin" in body["error"]["message"]
+
+
+def test_user_flag_does_not_change_role_authorization(capsys):
+    code, cap = _run(capsys, "--user", "alice", "call", "ontology.audit")
+    assert code == 1
+    assert json.loads(cap.out)["error"]["code"] == "policy_denied"
+    code, cap = _run(capsys, "--role", "admin", "--user", "alice", "call", "ontology.audit")
+    assert code == 0
+    assert json.loads(cap.out)["result"]["chain_intact"] is True
+
+
+def test_store_flag_creates_store_and_audit_chain_is_intact(capsys, tmp_path):
+    store = tmp_path / "onto-store"
+    code, cap = _run(capsys, "--store", str(store), "--role", "admin", "call", "ontology.audit")
+    assert code == 0
+    assert json.loads(cap.out)["result"]["chain_intact"] is True
+    code, cap = _run(capsys, "--store", str(store), "call", "ontology.describe")
+    assert code == 0
+    assert json.loads(cap.out)["ok"] is True
+
+
+def test_tools_output_is_deterministic_and_descriptors_well_formed(capsys):
+    _, first = _run(capsys, "tools")
+    _, second = _run(capsys, "tools")
+    assert first.out == second.out
+    tools = json.loads(first.out)["tools"]
+    names = [t["name"] for t in tools]
+    assert len(names) == len(set(names))
+    for t in tools:
+        assert t["name"].startswith("ontology.")
+        assert t.get("description")
+
+
+def test_search_missing_type_argument_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.search", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_audit_for_default_role_is_policy_denied(capsys):
+    code, cap = _run(capsys, "call", "ontology.audit")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"] == "policy_denied"
+
+
+def test_paths_missing_arguments_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.paths", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_describe_type_missing_name_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe_type", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_neighbors_missing_arguments_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.neighbors", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_lineage_without_arguments_returns_full_graph(capsys):
+    code, cap = _run(capsys, "call", "ontology.lineage", "--args", "{}")
+    assert code == 0
+    body = json.loads(cap.out)
+    assert body["ok"] is True
