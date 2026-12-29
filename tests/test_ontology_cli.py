@@ -480,3 +480,13 @@ def test_user_flag_does_not_change_role_authorization(capsys):
     code, cap = _run(capsys, "--role", "admin", "--user", "alice", "call", "ontology.audit")
     assert code == 0
     assert json.loads(cap.out)["result"]["chain_intact"] is True
+
+
+def test_store_flag_creates_store_and_audit_chain_is_intact(capsys, tmp_path):
+    store = tmp_path / "onto-store"
+    code, cap = _run(capsys, "--store", str(store), "--role", "admin", "call", "ontology.audit")
+    assert code == 0
+    assert json.loads(cap.out)["result"]["chain_intact"] is True
+    code, cap = _run(capsys, "--store", str(store), "call", "ontology.describe")
+    assert code == 0
+    assert json.loads(cap.out)["ok"] is True
