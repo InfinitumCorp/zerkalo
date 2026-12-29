@@ -549,3 +549,46 @@ def test_lineage_without_arguments_returns_full_graph(capsys):
     assert code == 0
     body = json.loads(cap.out)
     assert body["ok"] is True
+
+
+def test_call_rejects_json_null_and_scalar_args_with_exit_2(capsys):
+    for bad in ("null", "5", '"x"'):
+        code, cap = _run(capsys, "call", "ontology.describe", "--args", bad)
+        assert code == 2
+        assert "JSON object" in cap.err
+        assert cap.out == ""
+
+
+def test_lineage_unknown_node_returns_empty_downstream_set(capsys):
+    code, cap = _run(capsys, "call", "ontology.lineage", "--args", json.dumps({"node": "no-such-node"}))
+    assert code == 0
+    body = json.loads(cap.out)
+    assert body["ok"] is True
+    assert body["result"]["count"] == 0
+    assert body["result"]["nodes"] == []
+    assert body["result"]["direction"] == "downstream"
+
+
+def test_reachable_missing_arguments_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.reachable", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_metric_missing_arguments_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.metric", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_serve_non_integer_port_exits_2(capsys):
+    try:
+        code = main(["ontology", "serve", "--port", "abc"])
+    except SystemExit as exc:
+        code = exc.code
+    assert code == 2
+    assert capsys.readouterr().out == ""
