@@ -567,3 +567,11 @@ def test_lineage_unknown_node_returns_empty_downstream_set(capsys):
     assert body["result"]["count"] == 0
     assert body["result"]["nodes"] == []
     assert body["result"]["direction"] == "downstream"
+
+
+def test_reachable_missing_arguments_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.reachable", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
