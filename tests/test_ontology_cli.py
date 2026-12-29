@@ -583,3 +583,12 @@ def test_metric_missing_arguments_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_serve_non_integer_port_exits_2(capsys):
+    try:
+        code = main(["ontology", "serve", "--port", "abc"])
+    except SystemExit as exc:
+        code = exc.code
+    assert code == 2
+    assert capsys.readouterr().out == ""
