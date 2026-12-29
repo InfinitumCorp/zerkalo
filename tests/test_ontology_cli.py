@@ -490,3 +490,15 @@ def test_store_flag_creates_store_and_audit_chain_is_intact(capsys, tmp_path):
     code, cap = _run(capsys, "--store", str(store), "call", "ontology.describe")
     assert code == 0
     assert json.loads(cap.out)["ok"] is True
+
+
+def test_tools_output_is_deterministic_and_descriptors_well_formed(capsys):
+    _, first = _run(capsys, "tools")
+    _, second = _run(capsys, "tools")
+    assert first.out == second.out
+    tools = json.loads(first.out)["tools"]
+    names = [t["name"] for t in tools]
+    assert len(names) == len(set(names))
+    for t in tools:
+        assert t["name"].startswith("ontology.")
+        assert t.get("description")
