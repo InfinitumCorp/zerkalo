@@ -471,3 +471,12 @@ def test_action_for_default_role_fails_role_precondition(capsys):
     assert body["ok"] is False
     assert body["error"]["code"] == "precondition_failed"
     assert "role in analyst,admin" in body["error"]["message"]
+
+
+def test_user_flag_does_not_change_role_authorization(capsys):
+    code, cap = _run(capsys, "--user", "alice", "call", "ontology.audit")
+    assert code == 1
+    assert json.loads(cap.out)["error"]["code"] == "policy_denied"
+    code, cap = _run(capsys, "--role", "admin", "--user", "alice", "call", "ontology.audit")
+    assert code == 0
+    assert json.loads(cap.out)["result"]["chain_intact"] is True
