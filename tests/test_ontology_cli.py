@@ -534,3 +534,18 @@ def test_describe_type_missing_name_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_neighbors_missing_arguments_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.neighbors", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
+
+
+def test_lineage_without_arguments_returns_full_graph(capsys):
+    code, cap = _run(capsys, "call", "ontology.lineage", "--args", "{}")
+    assert code == 0
+    body = json.loads(cap.out)
+    assert body["ok"] is True
