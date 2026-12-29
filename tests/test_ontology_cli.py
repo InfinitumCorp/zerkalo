@@ -502,3 +502,11 @@ def test_tools_output_is_deterministic_and_descriptors_well_formed(capsys):
     for t in tools:
         assert t["name"].startswith("ontology.")
         assert t.get("description")
+
+
+def test_search_unknown_type_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.search", "--args", json.dumps({"type": "NoSuchType"}))
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
