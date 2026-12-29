@@ -526,3 +526,11 @@ def test_paths_missing_arguments_exits_1_with_structured_error(capsys):
     body = json.loads(cap.out)
     assert body["ok"] is False
     assert body["error"]["code"]
+
+
+def test_describe_type_missing_name_exits_1_with_structured_error(capsys):
+    code, cap = _run(capsys, "call", "ontology.describe_type", "--args", "{}")
+    assert code == 1
+    body = json.loads(cap.out)
+    assert body["ok"] is False
+    assert body["error"]["code"]
